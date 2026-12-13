@@ -220,6 +220,24 @@ public class TournamentManager {
     private record PreviewReturn(ResourceKey<Level> dimension,
                                  double x, double y, double z, float yaw, float pitch) {}
 
+    /**
+     * Live solo preview/practice run started by {@code /relic parkour <course>}.
+     * Tournament matches keep their own state; this is only for Phase.IDLE.
+     */
+    private static final class PreviewSession {
+        final String courseName;
+        final ResourceKey<Level> dimension;
+        final long startTick;
+        int checkpointIndex = -1;
+        final Set<Integer> reached = new HashSet<>();
+
+        PreviewSession(String courseName, ResourceKey<Level> dimension, long startTick) {
+            this.courseName = courseName;
+            this.dimension = dimension;
+            this.startTick = startTick;
+        }
+    }
+
     /** A destination that may live in a different level than the source. */
     private record EvacSpot(ServerLevel level, BlockPos pos) {}
 
@@ -242,6 +260,7 @@ public class TournamentManager {
     /** True when the active course is a preloaded .mca map and must never be wiped. */
     private boolean activeCoursePlacedInDimension = false;
     private final Map<UUID, PreviewReturn> previewReturns = new HashMap<>();
+    private final Map<UUID, PreviewSession> previewSessions = new HashMap<>();
     private final List<CheckpointInstance> parkourCheckpointInstances = new ArrayList<>();
     /** Per-player sequential checkpoint progress; -1 means "at spawn". */
     private final Map<UUID, Integer> parkourCheckpointIndex = new HashMap<>();
@@ -540,22 +559,27 @@ public class TournamentManager {
     private void returnPreviewers(MinecraftServer server) {
         if (server == null || previewReturns.isEmpty()) return;
         for (UUID id : new ArrayList<>(previewReturns.keySet())) {
-            PreviewReturn spot = previewReturns.remove(id);
-            ServerPlayer player = server.getPlayerList().getPlayer(id);
-            if (player == null || spot == null) continue;
-            ServerLevel dest = server.getLevel(spot.dimension());
-            if (dest == null) dest = server.overworld();
-            dest.getChunkAt(BlockPos.containing(spot.x(), spot.y(), spot.z()));
-            GrimExemption.grant(player);
-            player.teleportTo(dest, spot.x(), spot.y(), spot.z(), Set.of(),
-                    spot.yaw(), spot.pitch(), false);
-            player.setDeltaMovement(Vec3.ZERO);
-            player.resetFallDistance();
-            player.setTicksFrozen(0);
-            player.sendSystemMessage(Component.literal(
-                            "[Relicbound] Returned you to your pre-preview spot.")
-                    .withStyle(ChatFormatting.AQUA));
+            returnPreviewer(server, id);
         }
+    }
+
+    /** Restores one previewer (on completion, cancel, or a rogue dimension hop). */
+    private void returnPreviewer(MinecraftServer server, UUID id) {
+        PreviewReturn spot = previewReturns.remove(id);
+        ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(id);
+        if (player == null || spot == null) return;
+        ServerLevel dest = server.getLevel(spot.dimension());
+        if (dest == null) dest = server.overworld();
+        dest.getChunkAt(BlockPos.containing(spot.x(), spot.y(), spot.z()));
+        GrimExemption.grant(player);
+        player.teleportTo(dest, spot.x(), spot.y(), spot.z(), Set.of(),
+                spot.yaw(), spot.pitch(), false);
+        player.setDeltaMovement(Vec3.ZERO);
+        player.resetFallDistance();
+        player.setTicksFrozen(0);
+        player.sendSystemMessage(Component.literal(
+                        "[Relicbound] Returned you to your pre-preview spot.")
+                .withStyle(ChatFormatting.AQUA));
     }
 
     /** Moves leftover non-participants off a preloaded course before teardown. */
@@ -824,8 +848,14 @@ public class TournamentManager {
             // pads and fall immunity so it can be tested without a match.
             if (parkourFinish != null) {
                 for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    if (previewSessions.containsKey(p.getUUID())) continue;
                     if (isInParkourPreview(p)) applyParkourPadEffects(p);
                 }
+            }
+            // Solo preview/practice runs track checkpoints, recover from void
+            // falls, and complete cleanly at the finish pad.
+            if (!previewSessions.isEmpty()) {
+                tickParkourPreviews(server, tick);
             }
             // Keep the finish pad and checkpoints glowing after /relic parkour.
             if (parkourFinish != null && tick % 10 == 0) {
@@ -867,9 +897,16 @@ public class TournamentManager {
             if (mode == Mode.PARKOUR && parkourFinish != null) {
                 if (tick % 10 == 0) spawnParkourGuidanceParticles(parkourLevel(server), tick);
                 List<BlockPos> sequence = parkourCheckpointSequence();
+                ServerLevel raceLevel = parkourLevel(server);
                 for (UUID id : participants) {
                     ServerPlayer p = server.getPlayerList().getPlayer(id);
                     if (p == null) continue;
+                    // A rogue portal/teleport must never strand a racer in
+                    // another dimension: yank them back to their checkpoint.
+                    if (!p.level().dimension().equals(raceLevel.dimension())) {
+                        resetParkourToCheckpoint(raceLevel, p);
+                        continue;
+                    }
                     // Elytra/Hang Glider shortcuts are not part of the race.
                     if (p.isFallFlying()) {
                         p.stopFallFlying();
@@ -886,7 +923,7 @@ public class TournamentManager {
                                 || (activeParkourCourse.resetOnWater() && p.isInWater()));
                     // Fall / hazard recovery: back to the last checkpoint (or spawn).
                     if (p.getY() < threshold || inHazard) {
-                        resetParkourToCheckpoint(parkourLevel(server), p);
+                        resetParkourToCheckpoint(raceLevel, p);
                         continue;
                     }
                     // Sequential, forward-only checkpoint detection. A player can
@@ -909,9 +946,8 @@ public class TournamentManager {
                         }
                     }
                     double radius = activeParkourCourse != null
-                            ? activeParkourCourse.finish().radius() : 3.0;
-                    double radiusSq = radius * radius;
-                    if (p.blockPosition().distSqr(parkourFinish) <= radiusSq) {
+                            ? activeParkourCourse.finish().radius() : ParkourCourse.DEFAULT_FINISH_RADIUS;
+                    if (isAtParkourFinish(p.blockPosition(), parkourFinish, radius)) {
                         // Require at least one intermediate checkpoint when the
                         // course actually has one.
                         boolean reachedRequired = sequence.isEmpty()
@@ -2659,28 +2695,188 @@ public class TournamentManager {
     private void resetParkourToCheckpoint(ServerLevel level, ServerPlayer p) {
         UUID id = p.getUUID();
         int idx = parkourCheckpointIndex.getOrDefault(id, -1);
-        BlockPos target;
-        float yaw;
-        String message;
+        BlockPos target = null;
+        float yaw = 0.0f;
+        String message = null;
         if (activeParkourCourse != null && idx >= 0 && idx < parkourCheckpointInstances.size()) {
             CheckpointInstance cp = parkourCheckpointInstances.get(idx);
             target = cp.pos();
             yaw = cp.yaw();
             message = "[Parkour] Back to checkpoint " + (idx + 1) + "/" + parkourCheckpointInstances.size();
-        } else if (parkourSpawnPoint != null) {
+        }
+        if (target == null && idx >= 0) {
+            // Procedural / legacy courses keep their pads in a plain list.
+            List<BlockPos> sequence = parkourCheckpointSequence();
+            if (idx < sequence.size()) {
+                target = sequence.get(idx);
+                message = "[Parkour] Back to checkpoint " + (idx + 1) + "/" + sequence.size();
+            }
+        }
+        if (target == null && parkourSpawnPoint != null) {
             target = parkourSpawnPoint;
             yaw = parkourSpawnYaw;
             message = "[Parkour] Back to the start!";
-        } else {
+        }
+        if (target == null) {
             target = parkourCheckpoints.getOrDefault(id,
                     new BlockPos(0, RelicboundMod.CONFIG.parkourY + 1, 0));
-            yaw = 0.0f;
             message = "[Parkour] Back to checkpoint!";
         }
         teleportToParkourSpot(p, level, target, yaw);
         level.playSound(null, p.blockPosition(), SoundEvents.ENDERMAN_TELEPORT,
                 SoundSource.PLAYERS, 0.6f, 1.2f);
         p.sendSystemMessage(Component.literal(message).withStyle(ChatFormatting.YELLOW), true);
+    }
+
+    /**
+     * Generous finish detection shared by races and solo practice. A player is
+     * on the pad when they are within {@code max(radius, 3.5)} blocks
+     * horizontally and between two blocks below and four above the pad's
+     * feet-level Y (stairs, slabs and jump landings all count).
+     */
+    static boolean isAtParkourFinish(BlockPos playerPos, BlockPos finish, double radius) {
+        if (playerPos == null || finish == null) return false;
+        return ParkourCourse.isWithinFinish(playerPos.getX(), playerPos.getY(), playerPos.getZ(),
+                finish.getX(), finish.getY(), finish.getZ(), radius);
+    }
+
+    /**
+     * Starts a solo preview/practice run for the player who just ran
+     * {@code /relic parkour <course>}: records their return spot, teleports
+     * them to the course start and tracks checkpoints until they finish.
+     */
+    public boolean enterParkourPreview(ServerPlayer player) {
+        if (player == null || phase != Phase.IDLE) return false;
+        if (parkourSpawnPoint == null || activeParkourLevel == null) return false;
+        MinecraftServer server = player.level().getServer();
+        if (server == null) return false;
+        recordPreviewReturn(player);
+        String courseName = activeParkourCourse != null ? activeParkourCourse.name() : "Parkour Course";
+        previewSessions.put(player.getUUID(),
+                new PreviewSession(courseName, activeParkourLevel.dimension(), server.getTickCount()));
+        parkourCheckpointIndex.put(player.getUUID(), -1);
+        parkourReachedCheckpoints.put(player.getUUID(), new HashSet<>());
+        teleportToParkourSpot(player, activeParkourLevel, parkourSpawnPoint,
+                parkourSpawnYaw, parkourSpawnPitch);
+        player.sendSystemMessage(Component.literal(
+                        "[Parkour] Practice run started: " + courseName
+                                + ". Checkpoints save automatically and void falls reset you — "
+                                + "reach the finish pad to complete! /relic stop to leave.")
+                .withStyle(ChatFormatting.AQUA));
+        return true;
+    }
+
+    /** True while the player has an active solo preview/practice session. */
+    public boolean hasPreviewSession(UUID id) {
+        return id != null && previewSessions.containsKey(id);
+    }
+
+    /** Live finish pad for the active course (used by tests/tools). */
+    public BlockPos getParkourFinish() {
+        return parkourFinish;
+    }
+
+    /** World-space checkpoint pad for the active course (used by tests). */
+    public BlockPos getParkourCheckpoint(int index) {
+        if (index < 0) return null;
+        if (index < parkourCheckpointInstances.size()) {
+            return parkourCheckpointInstances.get(index).pos();
+        }
+        if (index < parkourCheckpointPositions.size()) {
+            return parkourCheckpointPositions.get(index);
+        }
+        return null;
+    }
+
+    /** Solo practice tick: checkpoints, hazards, rogue dimensions and finish. */
+    private void tickParkourPreviews(MinecraftServer server, long tick) {
+        ServerLevel level = parkourLevel(server);
+        for (UUID id : new ArrayList<>(previewSessions.keySet())) {
+            PreviewSession session = previewSessions.get(id);
+            ServerPlayer p = server.getPlayerList().getPlayer(id);
+            if (session == null) {
+                previewSessions.remove(id);
+                continue;
+            }
+            if (p == null) {
+                previewSessions.remove(id);
+                parkourCheckpointIndex.remove(id);
+                parkourReachedCheckpoints.remove(id);
+                continue;
+            }
+            // A portal or command must never strand a practice runner in
+            // another dimension; snap straight back to the checkpoint.
+            if (!p.level().dimension().equals(session.dimension)) {
+                p.sendSystemMessage(Component.literal(
+                                "[Parkour] Prevented a dimension change — back to your checkpoint!")
+                        .withStyle(ChatFormatting.RED), true);
+                resetParkourToCheckpoint(level, p);
+                continue;
+            }
+            if (p.isFallFlying()) p.stopFallFlying();
+            if (applyParkourPadEffects(p)) continue;
+            int idx = parkourCheckpointIndex.getOrDefault(id, -1);
+            int threshold = parkourFallThreshold(idx);
+            boolean inHazard = activeParkourCourse != null
+                    && ((activeParkourCourse.resetOnLava() && p.isInLava())
+                        || (activeParkourCourse.resetOnWater() && p.isInWater()));
+            if (p.getY() < threshold || inHazard) {
+                resetParkourToCheckpoint(level, p);
+                continue;
+            }
+            List<BlockPos> sequence = parkourCheckpointSequence();
+            for (int i = idx + 1; i < sequence.size(); i++) {
+                BlockPos cp = sequence.get(i);
+                if (p.blockPosition().distSqr(cp) <= 9) {
+                    parkourCheckpointIndex.put(id, i);
+                    parkourCheckpoints.put(id, cp);
+                    Set<BlockPos> reached = parkourReachedCheckpoints
+                            .computeIfAbsent(id, k -> new HashSet<>());
+                    for (int j = 0; j <= i; j++) reached.add(sequence.get(j).immutable());
+                    session.checkpointIndex = i;
+                    session.reached.add(i);
+                    level.playSound(null, p.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP,
+                            SoundSource.PLAYERS, 1.0f, 1.2f);
+                    p.sendSystemMessage(Component.literal("[Parkour] Checkpoint " + (i + 1) + "/"
+                                    + sequence.size() + " reached!")
+                            .withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD), true);
+                    break;
+                }
+            }
+            double radius = activeParkourCourse != null
+                    ? activeParkourCourse.finish().radius() : ParkourCourse.DEFAULT_FINISH_RADIUS;
+            if (isAtParkourFinish(p.blockPosition(), parkourFinish, radius)) {
+                completeParkourPreview(server, level, p, session, tick);
+            }
+        }
+    }
+
+    private void completeParkourPreview(MinecraftServer server, ServerLevel level,
+                                        ServerPlayer p, PreviewSession session, long tick) {
+        double seconds = Math.max(0.0, (tick - session.startTick) / 20.0);
+        p.sendSystemMessage(Component.literal("[Parkour] Course complete! Finished "
+                        + session.courseName + " in "
+                        + String.format(Locale.ROOT, "%.1f", seconds) + "s!")
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+        level.playSound(null, p.blockPosition(), SoundEvents.PLAYER_LEVELUP,
+                SoundSource.PLAYERS, 1.0f, 1.2f);
+        level.playSound(null, p.blockPosition(), SoundEvents.FIREWORK_ROCKET_BLAST,
+                SoundSource.PLAYERS, 0.8f, 1.1f);
+        for (int i = 0; i < 24; i++) {
+            double angle = i * (Math.PI / 6.0);
+            level.sendParticles(ParticleTypes.FIREWORK,
+                    p.getX() + Math.cos(angle) * 1.6, p.getY() + 1.2 + (i % 4) * 0.5,
+                    p.getZ() + Math.sin(angle) * 1.6, 1, 0.0, 0.12, 0.0, 0.02);
+            level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING,
+                    p.getX(), p.getY() + 1.0 + (i % 5) * 0.4, p.getZ(),
+                    1, 0.35, 0.2, 0.35, 0.04);
+        }
+        UUID id = p.getUUID();
+        previewSessions.remove(id);
+        parkourCheckpointIndex.remove(id);
+        parkourReachedCheckpoints.remove(id);
+        parkourResetCooldownTick.remove(id);
+        returnPreviewer(server, id);
     }
 
     /**
@@ -3487,6 +3683,7 @@ public class TournamentManager {
         activeParkourLevel = null;
         activeCoursePlacedInDimension = false;
         previewReturns.clear();
+        previewSessions.clear();
         parkourCheckpointIndex.clear();
         parkourResetCooldownTick.clear();
         prebuiltBuildPlotCenters.clear();

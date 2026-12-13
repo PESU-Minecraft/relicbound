@@ -267,16 +267,28 @@ def validate_ginrei_geometry(path: Path) -> None:
         err(path, f"pulling_2 has only {len(elements)} cuboid elements; "
                   f"expected > 40 for the 3D voxel bow")
     zs = []
+    hub_z = []
     for element in elements:
         try:
             frm, to = element["from"], element["to"]
         except (KeyError, TypeError):
             continue
         zs.extend((frm[2], to[2]))
+        if str(element.get("name", "")).startswith("hub_"):
+            hub_z.append((frm[2] + to[2]) / 2.0)
+    # The hub is authored at z = 8 + pull, so its midpoint minus the arrow
+    # anchor (8) is the draw pullback. Keep it in the crisp 57% band.
+    if not hub_z:
+        err(path, "pulling_2 has no named hub_* cuboids; cannot measure draw pullback")
+    else:
+        pullback = max(hub_z) - 8.0
+        if pullback < 3.5 or pullback > 5.0:
+            err(path, f"pulling_2 hub pullback is {pullback:.2f} px; expected 3.5..5.0 px "
+                      f"(~57% of the old 7.5 px stretch)")
     span = (max(zs) - min(zs)) if zs else 0.0
-    if span < 5.0:
-        err(path, f"pulling_2 depth span is {span:.2f} px; the drawn hub/arrow "
-                  f"must sit at least 5 px behind the anchored tips")
+    if span < 15.0:
+        err(path, f"pulling_2 total depth span is {span:.2f} px; the hub plus the "
+                  f"forward Heilig Pfeil arrow must span at least 15 px")
 
 
 def main() -> int:

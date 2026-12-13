@@ -58,6 +58,27 @@ public record ParkourCourse(
     /** Finish pads smaller than this (or missing a radius) get a 3-block radius. */
     public static final double DEFAULT_FINISH_RADIUS = 3.0;
 
+    /**
+     * Minimum horizontal detection radius used at the finish. A pad narrower
+     * than 7 blocks would otherwise be easy to miss when landing on its edge.
+     */
+    public static final double MIN_FINISH_DETECTION_RADIUS = 3.5;
+
+    /**
+     * Generous, jump-friendly finish test shared by tournament races and solo
+     * practice: within {@code max(radius, 3.5)} blocks horizontally and between
+     * two blocks below and four above the pad's feet-level Y.
+     */
+    public static boolean isWithinFinish(int px, int py, int pz,
+                                         int fx, int fy, int fz, double radius) {
+        int dy = py - fy;
+        if (dy < -2 || dy > 4) return false;
+        double r = Math.max(radius, MIN_FINISH_DETECTION_RADIUS);
+        double dx = px - fx;
+        double dz = pz - fz;
+        return dx * dx + dz * dz <= r * r;
+    }
+
     public ParkourCourse {
         // Gson may hand us a null list for a hand-edited manifest.
         checkpoints = checkpoints == null ? List.of() : List.copyOf(checkpoints);

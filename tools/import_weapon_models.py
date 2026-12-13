@@ -809,8 +809,8 @@ def _find_texel(img: Image.Image, predicate):
 
 GINREI_NAME = "reskin_ginrei_kojaku"
 GINREI_R_OUTER = 13.5
-GINREI_PULL_DEPTHS = {"": 0.0, "_pulling_0": 2.2,
-                      "_pulling_1": 4.8, "_pulling_2": 7.5}
+GINREI_PULL_DEPTHS = {"": 0.0, "_pulling_0": 1.2,
+                      "_pulling_1": 2.7, "_pulling_2": 4.3}
 
 # 64x64 fully opaque energy atlas: four 32x32 quadrants, each a 2x2 block of
 # crisp 16x16 tiles.  The UV rects below sample the flat interior of a tile.

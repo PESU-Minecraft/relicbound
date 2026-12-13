@@ -964,6 +964,15 @@ public class RelicboundCommands {
                             + (known.isEmpty() ? "" : " Known courses: " + known)));
             return 0;
         }
+        ServerPlayer player = ctx.getSource().getPlayer();
+        if (player != null && RelicboundMod.TOURNAMENTS.enterParkourPreview(player)) {
+            ctx.getSource().sendSuccess(() -> Component.literal(
+                            "[Relicbound] Parkour '" + placed
+                                    + "' ready — teleported you to the start. Practice checkpoints and "
+                                    + "void resets are active; /relic stop returns you to where you were.")
+                    .withStyle(ChatFormatting.AQUA), false);
+            return 1;
+        }
         ctx.getSource().sendSuccess(() -> Component.literal(
                         "[Relicbound] Parkour '" + placed
                                 + "' placed. Use /relic tp to inspect it, then /relic stop to clear it.")

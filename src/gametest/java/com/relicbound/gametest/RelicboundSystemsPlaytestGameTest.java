@@ -927,6 +927,86 @@ public class RelicboundSystemsPlaytestGameTest {
         });
     }
 
+    @GameTest(maxTicks = 12000)
+    public void parkourPreviewPracticeCompletesAndReturns(GameTestHelper helper) {
+        runWhen(helper, "Parkour preview", RelicboundSystemsPlaytestGameTest::tournamentSlotFree, f -> {
+            var config = RelicboundMod.CONFIG;
+            boolean oldUseStructureParkour = config.useStructureParkour;
+            int oldParkourX = config.parkourX;
+            int oldParkourY = config.parkourY;
+            int oldParkourZ = config.parkourZ;
+            List<String> oldCourses = config.parkourCourses;
+            f.onCleanup(() -> {
+                config.useStructureParkour = oldUseStructureParkour;
+                config.parkourX = oldParkourX;
+                config.parkourY = oldParkourY;
+                config.parkourZ = oldParkourZ;
+                config.parkourCourses = oldCourses;
+                if (RelicboundMod.TOURNAMENTS.isActive()
+                        || RelicboundMod.TOURNAMENTS.hasPlacedArena()) {
+                    RelicboundMod.TOURNAMENTS.cancel(f.server);
+                }
+            });
+            // The lean GameTest world has no .mca regions, so exercise the
+            // procedural practice course (checkpoints + finish) here; the
+            // tracked preloaded maps are covered by PreloadedParkourRegionTest.
+            config.useStructureParkour = false;
+            config.parkourX = 2000;
+            config.parkourY = 160;
+            config.parkourZ = 2000;
+            config.parkourCourses = List.of();
+
+            Bot racer = f.recordingBot("preview");
+            BlockPos returnPos = f.base(2);
+            f.place(racer, returnPos);
+            racer.player.getInventory().clearContent();
+
+            // /relic parkour: activate the fallback course, then join practice.
+            String placed = RelicboundMod.TOURNAMENTS.previewParkourCourse(f.server, null);
+            helper.assertTrue(placed != null, "the spiral course must activate for preview");
+            helper.assertTrue(RelicboundMod.TOURNAMENTS.enterParkourPreview(racer.player),
+                    "solo preview must start for the requesting player");
+            helper.assertTrue(RelicboundMod.TOURNAMENTS.hasPreviewSession(racer.id),
+                    "the player must own a live preview session");
+
+            // Checkpoint detection: teleport onto CP1 and tick.
+            BlockPos cp1 = RelicboundMod.TOURNAMENTS.getParkourCheckpoint(0);
+            helper.assertTrue(cp1 != null, "the activated course must expose CP1");
+            teleport(f.level, racer.player, cp1, 0.0f, 0.0f);
+            RelicboundMod.TOURNAMENTS.tick(f.server);
+            helper.assertTrue(racer.actionBarContains("Checkpoint 1/"),
+                    "practice mode must announce checkpoint progress");
+            helper.assertTrue(RelicboundMod.TOURNAMENTS.hasPreviewSession(racer.id),
+                    "a checkpoint must not end the practice session");
+
+            // Void fall recovery: drop 20 blocks and tick.
+            teleport(f.level, racer.player, cp1.offset(0, -20, 0), 0.0f, 0.0f);
+            RelicboundMod.TOURNAMENTS.tick(f.server);
+            helper.assertTrue(near(racer.player.getX(), cp1.getX() + 0.5)
+                            && near(racer.player.getZ(), cp1.getZ() + 0.5)
+                            && near(racer.player.getY(), cp1.getY() + 0.5),
+                    "a practice void fall must return to the current checkpoint, got "
+                            + racer.player.blockPosition());
+
+            // Finish: land on the pad and tick; the runner is returned home.
+            BlockPos finish = RelicboundMod.TOURNAMENTS.getParkourFinish();
+            helper.assertTrue(finish != null, "the activated course must expose a finish pad");
+            teleport(f.level, racer.player, finish, 0.0f, 0.0f);
+            RelicboundMod.TOURNAMENTS.tick(f.server);
+            helper.assertFalse(RelicboundMod.TOURNAMENTS.hasPreviewSession(racer.id),
+                    "reaching the finish must end the practice session");
+            helper.assertTrue(racer.chatContains("Course complete! Finished"),
+                    "practice mode must announce a clean finish");
+            helper.assertTrue(near(racer.player.getX(), returnPos.getX() + 0.5)
+                            && near(racer.player.getY(), returnPos.getY())
+                            && near(racer.player.getZ(), returnPos.getZ() + 0.5),
+                    "finishing practice must restore the pre-preview spot, got "
+                            + racer.player.blockPosition());
+
+            RelicboundMod.TOURNAMENTS.cancel(f.server);
+        });
+    }
+
     // ==================================================================
     // 7. Quest book: exact catalogue, progress, claim once
     // ==================================================================
