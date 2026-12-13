@@ -76,8 +76,10 @@ secret Anvil cosmetic reskins (`reskin_*`) added for the private server:
   with three punched howling holes and a jagged iron back-spike)
 - **Sulfuras** (local `bloodfang_mace` geometry, obsidian/lava recolor, five
   tapered 3D molten spikes)
-- **Ginrei Kojaku** (`bows/angelic_bow` + all three pulling states, plus a
-  procedurally drawn Quincy-cross / reishi-web emblem plane)
+- **Ginrei Kojaku** (fully procedurally generated in
+  `tools/import_weapon_models.py`: a face-on 8-spoke reishi spiderweb atlas plus
+  three stacked X-Y planes with a crystalline hub and 3D `Heilig Pfeil` arrows;
+  not derived from the source pack)
 - **Gae Bolg** (`swords/scarlet_piercer`, blood-crimson woven haft)
 - **Deep Silk** (`tools/deep_silk_pickaxe`, sculk/amethyst recolor with lifted
   cyan edge veins)

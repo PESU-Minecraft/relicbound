@@ -19,7 +19,8 @@ Every reskin color transform lives in ``RECOLORS`` below and every extra
 geometry pass in ``REFINEMENTS``, so the whole set is reproducible from the
 upstream pack and the local relicbound base textures:
 
-* Ginrei Kojaku gets a generated Quincy-cross / reishi-web emblem plane.
+* Ginrei Kojaku is a fully generated face-on 8-spoke reishi spiderweb bow
+  (crisp atlas + three stacked X-Y planes + optional 3D Heilig Pfeil arrow).
 * Radiance is imported from ``swords/excalibur`` with five sun-crown rays.
 * Sulfuras gets five tapered 3D molten spikes.
 * Gorehowl is pruned to a single-sided crescent with howling holes and an
@@ -581,106 +582,225 @@ def _find_texel(img: Image.Image, predicate):
     return _uv_px(img.width // 2, img.height // 2, 1, 1, img.width)
 
 
-# --- Ginrei Kojaku: Quincy cross + reishi spiderweb emblem -----------------
+# --- Ginrei Kojaku: face-on 8-spoke reishi spiderweb bow -------------------
 
-def ginrei_emblem_texture(path: Path):
-    """Crisp 128x128 transparent Quincy-cross / reishi-web emblem."""
+GINREI_NAME = "reskin_ginrei_kojaku"
+GINREI_HUB_UV = [7.9, 7.9, 8.1, 8.1]  # guaranteed bright pixels in the hub cross
+
+
+def _ginrei_bezier(p0, c, p2, steps=64):
+    points = []
+    for i in range(steps + 1):
+        t = i / steps
+        u = 1 - t
+        points.append((u * u * p0[0] + 2 * u * t * c[0] + t * t * p2[0],
+                       u * u * p0[1] + 2 * u * t * c[1] + t * t * p2[1]))
+    return points
+
+
+def ginrei_kojaku_texture(path: Path):
+    """Crisp 256x256 face-on Ginrei Kojaku: 8-spoke web, ice-white on Quincy blue."""
     s = 512
     cx = cy = s // 2
+    blue = (56, 212, 255, 255)
+    mid = (112, 238, 255, 255)
+    core = (244, 254, 255, 255)
+    pure = (255, 255, 255, 255)
+
+    def spike_points(ang, r0, r1, w0, wm, rm):
+        a = math.radians(ang)
+        ca, sa = math.cos(a), math.sin(a)
+        px, py = -sa, ca
+
+        def at(r, off):
+            return (cx + ca * r + px * off, cy + sa * r + py * off)
+
+        return [at(r0, w0), at(rm, wm), at(r1, 0), at(rm, -wm), at(r0, -w0)]
+
+    def spike(draw, ang, r0, r1, w0, wm, rm, fill, wscale=1.0, lscale=1.0):
+        end = r0 + (r1 - r0) * lscale
+        draw.polygon(spike_points(ang, r0, end, w0 * wscale, wm * wscale, rm), fill=fill)
+
+    def web(draw, r_web, r_ctrl, width, fill):
+        """Eight inward-bowed quadratic arcs: the concave spiderweb ring."""
+        for k in range(8):
+            a0, a1 = k * 45.0, k * 45.0 + 45.0
+            am = a0 + 22.5
+            p0 = (cx + math.cos(math.radians(a0)) * r_web,
+                  cy + math.sin(math.radians(a0)) * r_web)
+            p2 = (cx + math.cos(math.radians(a1)) * r_web,
+                  cy + math.sin(math.radians(a1)) * r_web)
+            ctrl = (cx + math.cos(math.radians(am)) * r_ctrl,
+                    cy + math.sin(math.radians(am)) * r_ctrl)
+            draw.line(_ginrei_bezier(p0, ctrl, p2), fill=fill, width=width, joint="curve")
+
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-
-    deep = (56, 214, 255, 235)
-    mid = (126, 240, 255, 245)
-    white = (255, 255, 255, 255)
-
     glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     gd = ImageDraw.Draw(glow)
 
-    def spoke(draw, ang, r0, r1, width, fill):
-        a = math.radians(ang)
-        ca, sa = math.cos(a), math.sin(a)
-        p0 = (cx + ca * r0, cy + sa * r0)
-        p1 = (cx + ca * r1, cy + sa * r1)
-        ox, oy = -sa * width / 2.0, ca * width / 2.0
-        draw.polygon([
-            (p0[0] - ox, p0[1] - oy), (p0[0] + ox, p0[1] + oy),
-            (p1[0] + ox * 0.30, p1[1] + oy * 0.30),
-            (p1[0] - ox * 0.30, p1[1] - oy * 0.30),
-        ], fill=fill)
+    for ang in range(0, 360, 45):
+        if ang % 90:
+            spike(gd, ang, 36, 200, 6.0, 7.0, 110, (56, 212, 255, 105), 3.6)
+        else:
+            bold = 1.18 if ang % 180 else 1.0
+            spike(gd, ang, 36, 250, 8.0 * bold, 10.0 * bold, 110,
+                  (56, 212, 255, 105), 3.4)
+    web(gd, 148, 116, 30, (56, 212, 255, 105))
+    gd.ellipse([cx - 54, cy - 54, cx + 54, cy + 54],
+               outline=(56, 212, 255, 120), width=28)
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(10)))
 
-    # Soft blue glow behind the whole web.
-    for radius, width in ((52, 8), (38, 7), (24, 7)):
-        r = radius * 4
-        gd.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(56, 214, 255, 130), width=width * 4)
-    for ang in range(0, 360, 30):
-        spoke(gd, ang, 40, 236, 14, (56, 214, 255, 120))
-    glow = glow.filter(ImageFilter.GaussianBlur(9))
-    img.alpha_composite(glow)
+    cardinals = []
+    for ang in (0, 90, 180, 270):
+        bold = 1.18 if ang % 180 else 1.0
+        cardinals.append((ang, 34, 250, 7.0 * bold, 9.5 * bold, 112))
+    diagonals = [(ang, 34, 200, 5.6, 6.6, 112) for ang in (45, 135, 225, 315)]
+    spikes = cardinals + diagonals
 
-    web = ImageDraw.Draw(img)
-    # Radial reishi spokes.
-    for ang in range(0, 360, 30):
-        spoke(web, ang, 44, 228, 5, deep)
-        spoke(web, ang, 60, 224, 2, mid)
-    # Geometric spiderweb rings, broken at every spoke so they read as arcs.
-    for radius, width in ((96, 4), (152, 4), (208, 4)):
-        r = radius
-        for k in range(12):
-            start = k * 30 + 7
-            web.arc([cx - r, cy - r, cx + r, cy + r], start=start, end=start + 16,
-                    fill=deep if radius != 152 else mid, width=width)
+    d = ImageDraw.Draw(img)
+    for args in spikes:  # electric blue outer stroke
+        spike(d, *args, blue, 1.0, 1.0)
+    web(d, 148, 116, 20, blue)
+    d.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=blue, width=22)
+    for args in spikes:  # Quincy sky-blue mid glow
+        spike(d, *args, mid, 0.74, 0.998)
+    web(d, 148, 116, 13, mid)
+    d.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=mid, width=13)
+    for args in spikes:  # luminous ice-white core
+        spike(d, *args, core, 0.42, 0.995)
+    web(d, 148, 116, 6, core)
+    d.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=core, width=6)
 
-    # --- Quincy cross (5-point star-cross), white core with cyan halo -------
-    arm, bar, tip, core = 158, 38, 30, 54
+    # Bright glowing cross junction at the open ring's hub.
+    d.rectangle([cx - 11, cy - 34, cx + 11, cy + 34], fill=blue)
+    d.rectangle([cx - 34, cy - 11, cx + 34, cy + 11], fill=blue)
+    d.rectangle([cx - 8, cy - 30, cx + 8, cy + 30], fill=mid)
+    d.rectangle([cx - 30, cy - 8, cx + 30, cy + 8], fill=mid)
+    d.rectangle([cx - 5, cy - 26, cx + 5, cy + 26], fill=core)
+    d.rectangle([cx - 26, cy - 5, cx + 26, cy + 5], fill=core)
+    d.polygon([(cx, cy - 10), (cx + 10, cy), (cx, cy + 10), (cx - 10, cy)],
+              fill=pure)
 
-    cross_glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(cross_glow)
-
-    def cross(draw, grow, fill):
-        w = bar + grow
-        a = arm + grow
-        draw.rectangle([cx - w // 2, cy - a, cx + w // 2, cy + a], fill=fill)
-        draw.rectangle([cx - a, cy - w // 2, cx + a, cy + w // 2], fill=fill)
-        # Pointed tips.
-        draw.polygon([(cx - w // 2, cy - a), (cx + w // 2, cy - a), (cx, cy - a - tip)], fill=fill)
-        draw.polygon([(cx - w // 2, cy + a), (cx + w // 2, cy + a), (cx, cy + a + tip)], fill=fill)
-        draw.polygon([(cx - a, cy - w // 2), (cx - a, cy + w // 2), (cx - a - tip, cy)], fill=fill)
-        draw.polygon([(cx + a, cy - w // 2), (cx + a, cy + w // 2), (cx + a + tip, cy)], fill=fill)
-        # Fifth point: bright centre diamond.
-        draw.polygon([(cx, cy - core), (cx + core, cy), (cx, cy + core), (cx - core, cy)], fill=fill)
-
-    cross(cd, 30, (56, 214, 255, 210))
-    cross_glow = cross_glow.filter(ImageFilter.GaussianBlur(10))
-    img.alpha_composite(cross_glow)
-
-    cross(web, 0, white)
-    # Ice-blue inner edging so the white core reads as glowing.
-    cross(web, -10, (126, 240, 255, 255))
-    cross(web, -22, white)
-
-    img = img.resize((128, 128), Image.LANCZOS)
-    img.save(path)
+    img.resize((256, 256), Image.LANCZOS).save(path)
 
 
-EMBLEM_PLANE = (6.35, 6.6, 9.45, 9.7)  # x0, y0, x1, y1: over the bow grip / arch
+def _ginrei_plane(frm, to, name):
+    """Thin X-Y reishi plane: north/south only, so no edge streaks appear."""
+    return {
+        "name": name,
+        "from": frm,
+        "to": to,
+        "faces": {
+            "north": {"uv": [16, 0, 0, 16], "texture": "#0", "shade": False},
+            "south": {"uv": [0, 0, 16, 16], "texture": "#0", "shade": False},
+        },
+    }
 
 
-def add_ginrei_emblem(dest_model: str):
-    name = "reskin_ginrei_kojaku_emblem"
-    ginrei_emblem_texture(TEXTURES / (name + ".png"))
-    x0, y0, x1, y1 = EMBLEM_PLANE
-    uv = [0, 0, 16, 16]
-    for suffix in ("", "_pulling_0", "_pulling_1", "_pulling_2"):
-        data = _load_model(dest_model + suffix)
-        data.setdefault("textures", {})["1"] = "relicbound:item/" + name
-        planes = [
-            _box([x0, y0, 7.75], [x1, y1, 7.775], uv, texture="#1", shade=False,
-                 name="reishi_emblem_back"),
-            _box([x0, y0, 8.225], [x1, y1, 8.25], uv, texture="#1", shade=False,
-                 name="reishi_emblem_front"),
+def _ginrei_box(frm, to, name):
+    return _box(frm, to, GINREI_HUB_UV, shade=False, name=name)
+
+
+def _heilig_pfeil(shaft_z0, shaft_z1, tip_z0):
+    """Slender glowing reishi arrow down local -Z, with a tapered spearhead."""
+    boxes = [_ginrei_box([7.86, 7.86, shaft_z0], [8.14, 8.14, shaft_z1],
+                         "heilig_pfeil_shaft")]
+    steps = max(3, min(7, round(abs(shaft_z0 - tip_z0) / 0.6)))
+    for i in range(steps):
+        t0 = tip_z0 + (shaft_z0 - tip_z0) * i / steps
+        t1 = tip_z0 + (shaft_z0 - tip_z0) * (i + 1) / steps
+        half = 0.02 + 0.125 * (i / steps)
+        boxes.append(_ginrei_box([8.0 - half, 8.0 - half, t0],
+                                 [8.0 + half, 8.0 + half, t1],
+                                 "heilig_pfeil_tip"))
+    return boxes
+
+
+def _heilig_fletching():
+    """Four tiny glowing fins at the rear (+Z) of the fully drawn arrow."""
+    fins = (
+        ([7.97, 7.30, 13.4], [8.03, 7.86, 14.3]),
+        ([7.97, 8.14, 13.4], [8.03, 8.70, 14.3]),
+        ([7.30, 7.97, 13.4], [7.86, 8.03, 14.3]),
+        ([8.14, 7.97, 13.4], [8.70, 8.03, 14.3]),
+    )
+    return [_ginrei_box(list(frm), list(to), "heilig_pfeil_fletching")
+            for frm, to in fins]
+
+
+GINREI_DISPLAY = {
+    "thirdperson_righthand": {
+        "rotation": [0, 0, 0],
+        "translation": [0, 0.5, -2.5],
+        "scale": [1.5, 1.5, 1.5],
+    },
+    "thirdperson_lefthand": {
+        "rotation": [0, 0, 0],
+        "translation": [0, 0.5, -2.5],
+        "scale": [1.5, 1.5, 1.5],
+    },
+    "firstperson_righthand": {
+        "rotation": [5, 12, 0],
+        "translation": [2.5, 1.5, -2.5],
+        "scale": [0.85, 0.85, 0.85],
+    },
+    "firstperson_lefthand": {
+        "rotation": [5, -12, 0],
+        "translation": [2.5, 1.5, -2.5],
+        "scale": [0.85, 0.85, 0.85],
+    },
+    "gui": {
+        "rotation": [0, 0, 0],
+        "translation": [0, 0, 0],
+        "scale": [0.95, 0.95, 0.95],
+    },
+    "ground": {
+        "translation": [0, 5, 0],
+        "scale": [0.85, 0.85, 0.85],
+    },
+    "fixed": {
+        "rotation": [0, 180, 0],
+        "scale": [1.0, 1.0, 1.0],
+    },
+}
+
+GINREI_VARIANTS = (
+    ("", 1.0, None),
+    ("_pulling_0", 1.0, (3.5, 10.5, 1.5)),
+    ("_pulling_1", 1.5, (0.5, 12.5, -2.0)),
+    ("_pulling_2", 2.0, (-3.0, 14.5, -6.5)),
+)
+
+
+def build_ginrei_kojaku():
+    """Regenerate the whole face-on Ginrei Kojaku set from scratch (idempotent)."""
+    # Earlier revisions shipped a separate emblem atlas and pulling atlases.
+    for stale in TEXTURES.glob(GINREI_NAME + "_*.png"):
+        stale.unlink()
+    ginrei_kojaku_texture(TEXTURES / (GINREI_NAME + ".png"))
+
+    for suffix, spread, arrow in GINREI_VARIANTS:
+        lo, hi = -spread, 16.0 + spread
+        elements = [
+            _ginrei_plane([lo, lo, 7.84], [hi, hi, 7.88], "reishi_web_back"),
+            _ginrei_plane([lo, lo, 7.98], [hi, hi, 8.02], "reishi_web_mid"),
+            _ginrei_plane([lo, lo, 8.12], [hi, hi, 8.16], "reishi_web_front"),
+            _ginrei_box([7.8, 0.0, 7.75], [8.2, 16.0, 8.25], "hub_cross_vertical"),
+            _ginrei_box([0.0, 7.8, 7.75], [16.0, 8.2, 8.25], "hub_cross_horizontal"),
         ]
-        data["elements"].extend(planes)
-        _save_model(dest_model + suffix, data)
+        if arrow:
+            elements.extend(_heilig_pfeil(*arrow))
+            if suffix == "_pulling_2":
+                elements.extend(_heilig_fletching())
+        data = {
+            "textures": {
+                "0": "relicbound:item/" + GINREI_NAME,
+                "particle": "relicbound:item/" + GINREI_NAME,
+            },
+            "elements": elements,
+            "display": GINREI_DISPLAY,
+        }
+        _save_model(GINREI_NAME + suffix, data)
 
 
 # --- Radiance: five golden sun-crown rays behind the crossguard ------------
@@ -879,8 +999,6 @@ RESKIN_JOBS = [
     ("swords/yamato", "reskin_yamato", "yamato", ()),
     # Gorehowl: greataxe is the massive double-crescent Orcish silhouette.
     ("swords/greataxe", "reskin_gorehowl", "gorehowl", ()),
-    # Ginrei Kojaku: angelic bow + pulling states, tinted spirit-cyan.
-    ("bows/angelic_bow", "reskin_ginrei_kojaku", "spirit", (0, 1, 2)),
     # Gae Bolg: scarlet_piercer spear (verified present in the 26.2 pack).
     ("swords/scarlet_piercer", "reskin_gae_bolg", "gae_bolg", ()),
     # Crescent Rose: the original, un-recolored crimson scythe geometry.
@@ -899,7 +1017,6 @@ CLONE_JOBS = [
 
 # Extra geometry/emblem passes applied after the fresh import/clone above.
 REFINEMENTS = {
-    "reskin_ginrei_kojaku": add_ginrei_emblem,
     "reskin_radiance": add_radiance_sun_rays,
     "reskin_sulfuras": add_sulfuras_spikes,
     "reskin_gorehowl": refine_gorehowl,
@@ -941,6 +1058,9 @@ def import_reskins():
     for job in CLONE_JOBS:
         clone_model(*job)
         print("cloned", job[1])
+
+    build_ginrei_kojaku()
+    print("built", GINREI_NAME)
 
     for dest, refine in REFINEMENTS.items():
         refine(dest)

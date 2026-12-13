@@ -7,10 +7,11 @@
 
 > **Archive state:** this revision updates `pack/extracted/` and repacks
 > `dist/PESU-MC-S4-26.2.mrpack` (`26.2-s4-1.8.0`) with the rebuilt
-> `relicbound-1.0.0.jar` (Wave 2 convergence: duels/1v1, queues, parties, kit editor,
-> wager escrow, bracket PvP, LOKA damage hook, plus the four progression/action
-> lockdown mixins and the native `relicbound:parkour` void dimension). The shipped
-> archive is current.
+> `relicbound-1.0.0.jar`. The headline change is a fully regenerated, authentic
+> face-on **Ginrei Kojaku** 8-spoke reishi spiderweb bow (crisp 256x256 ice-white/
+> Quincy-blue atlas, three stacked X-Y planes, crystalline hub cross, and 3D
+> `Heilig Pfeil` arrows on the three pull states) replacing the imported angelic
+> bow + emblem plane. The shipped archive is current.
 
 ## Mods replaced
 
@@ -91,15 +92,15 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** 70/70 files downloaded from `downloads[0]`, all sha1, sha512 and byte sizes match `modrinth.index.json`. 0 dead URLs, 0 mismatches (see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` → **No errors detected** (repacked `26.2-s4-1.8.0` archive).
-- **Pack archive:** sha256 `1a0b016faaf278c1d9da42b2b92d2edf033dab7d5d308914f07d56236bde1ef2`, sha512 `84e011b6898a1f7fdaf629a1db42d5cf875903b827e6b1aecc304a18723f0d297a17b56989184b85e760a9672095867302c6bc3ec5e0eea10c4ca3fd9213e8e2`, size 1,599,032 bytes.
+- **Pack archive:** sha256 `fa814c0efe4edf79b6de3170e2f18f6fe7f2e041fac1cf160d6cbc45094a1ef5`, sha512 `4eb5aac7e7910d5bdc148fc4a770b9934cdd7e2ba84c79915a0a387611e900b391d80e8eef68e928913d37d5b8dd89d3713b45cc394979422185cf3a01842a03`, size 1,581,220 bytes.
 - **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` at pack time (all five shipped copies share the same SHA-256):
-  - sha1 `7d3e6d91e03067f8d5cca3b881053e599d7061a8`
-  - sha256 `2b9deff0f3de12c2a22a9d1fa2b29a7a51eb28933749457f97002d507e2e8b0a`
-  - sha512 `e4ec30f74d20934d57961c6ef3eba55a39bbb3df33cd09b74cf2bbf1face92a2610e5f423cef57b28530ad101d5b13c62aa218b7a17d2b70c068a21dafb12871`
-  - size `1689898` bytes
+  - sha1 `bde976130673c7f2c94f7cfabb28029bb141dd77`
+  - sha256 `8b5d54ba61d9de59a8022e76ec50fdfaeafd97b020282cae89d40c1f9d8ccb5e`
+  - sha512 `e6baf347c4e9dc4598295d04121b8e34c7e2bff95e05342d9cd69d31ca8a9b92f55a9d39ba9db457fd41cf24beb8f76fb064b923733f9ef7e5e9c25392c1fcc5`
+  - size `1667466` bytes
 - **Installer test:** **unavailable** — `mrpack-install`, `prism`/`prism-launcher`, `packwiz`, and `multimc` are not installed in this environment.
 - Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.
-- **Final build:** repacked with the Workstream 2B hardened jar (mixin plugin, strict-whitelist subset tests, `JsonSaveQueue` resume) plus the `/spec` + `/duel spectate` command fix and atomic party queueing. This revision refreshes the anvil reskins: Radiance is now a slender ivory/gold sword with five 3D sun-crown rays, Ginrei Kojaku carries a glowing Quincy-cross/reishi emblem, Gorehowl is a single-sided notched crescent with three howling holes and an iron back-spike, and Sulfuras gains five tapered molten spikes. Soul Piercer's cero takes a Quincy ice-cyan tint when the Ginrei reskin is held (cosmetic only). `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.
+- **Final build:** repacked with the Workstream 2B hardened jar (mixin plugin, strict-whitelist subset tests, `JsonSaveQueue` resume) plus the `/spec` + `/duel spectate` command fix and atomic party queueing. This revision refreshes the anvil reskins: Radiance is a slender ivory/gold sword with five 3D sun-crown rays, **Ginrei Kojaku is now an authentic face-on 8-spoke reishi spiderweb bow** (4 long cardinal lances + 4 shorter diagonals + concave web ring, pure ice-white core on electric Quincy-blue bloom, zero dark outlines, with 3D Heilig Pfeil arrows on all pulling states), Gorehowl is a single-sided notched crescent with three howling holes and an iron back-spike, and Sulfuras gains five tapered molten spikes. Soul Piercer's cero takes a Quincy ice-cyan tint when the Ginrei reskin is held (cosmetic only). `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.
 
 ## Remaining manual steps
 
