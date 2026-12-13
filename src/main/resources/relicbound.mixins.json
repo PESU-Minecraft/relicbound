@@ -14,7 +14,8 @@
     "ProgressionSuppressionMixin",
     "ServerPlayerLockdownMixin",
     "PlayerDropLockdownMixin",
-    "ActionUseLockdownMixin"
+    "ActionUseLockdownMixin",
+    "ContainerThrowLockdownMixin"
   ],
   "injectors": {
     "defaultRequire": 1

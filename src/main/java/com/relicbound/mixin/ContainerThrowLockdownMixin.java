@@ -1,0 +1,50 @@
+package com.relicbound.mixin;
+
+import com.relicbound.util.ProgressionGuard;
+
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+/**
+ * Blocks the inventory-screen delete paths for locked server players.
+ *
+ * <p>Vanilla removes items through {@link AbstractContainerMenu#clicked} in two
+ * ways that bypass the player-drop hooks:</p>
+ *
+ * <ul>
+ *   <li>{@link ContainerInput#THROW} — the {@code Q} key over a slot calls
+ *       {@code Slot.safeTake}/{@code setCarried} and then drops the stack.</li>
+ *   <li>{@code slotId == -999} with {@link ContainerInput#PICKUP} — dragging
+ *       the carried stack outside the window drops it (button 0 drops all,
+ *       button 1 splits one).</li>
+ * </ul>
+ *
+ * <p>The injection sits at {@code HEAD} so the inventory is resynced and the
+ * click is cancelled <em>before</em> any slot or carried stack is mutated:
+ * cancelling later would leave the client and server desynced and could still
+ * delete the item.</p>
+ */
+@Mixin(AbstractContainerMenu.class)
+public class ContainerThrowLockdownMixin {
+
+    @Inject(method = "clicked(IILnet/minecraft/world/inventory/ContainerInput;"
+            + "Lnet/minecraft/world/entity/player/Player;)V",
+            at = @At("HEAD"), cancellable = true)
+    private void relicbound$blockThrowAndOutsideDrop(int slotId, int button,
+                                                    ContainerInput input, Player player,
+                                                    CallbackInfo callbackInfo) {
+        if (!(player instanceof ServerPlayer serverPlayer)) return;
+        if (!ProgressionGuard.isActionLocked(serverPlayer)) return;
+        if (input == ContainerInput.THROW
+                || (slotId == -999 && input == ContainerInput.PICKUP)) {
+            ProgressionGuard.syncInventory(serverPlayer);
+            callbackInfo.cancel();
+        }
+    }
+}

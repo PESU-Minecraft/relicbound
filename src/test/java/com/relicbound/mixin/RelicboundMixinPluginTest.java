@@ -66,13 +66,29 @@ class RelicboundMixinPluginTest {
                 "ProgressionSuppressionMixin",
                 "ServerPlayerLockdownMixin",
                 "PlayerDropLockdownMixin",
-                "ActionUseLockdownMixin");
+                "ActionUseLockdownMixin",
+                "ContainerThrowLockdownMixin");
         for (String name : coreMixins) {
             assertFalse(RelicboundMixinPlugin.isWaystonesMixin(name),
                     name + " must not require Waystones");
             assertFalse(RelicboundMixinPlugin.isGrimPacketEventsMixin(name),
                     name + " must not require GrimAC/PacketEvents");
         }
+    }
+
+    @Test
+    void containerThrowLockdownMixinIsAllowedByThePlugin() {
+        // Core mixins bypass the optional-mod gates entirely: shouldApplyMixin
+        // returns true without touching FabricLoader.
+        RelicboundMixinPlugin plugin = new RelicboundMixinPlugin();
+        assertTrue(plugin.shouldApplyMixin(
+                        "net.minecraft.world.inventory.AbstractContainerMenu",
+                        "com.relicbound.mixin.ContainerThrowLockdownMixin"),
+                "ContainerThrowLockdownMixin must always be applied");
+        assertTrue(plugin.shouldApplyMixin(
+                        "net.minecraft.world.inventory.AbstractContainerMenu",
+                        "ContainerThrowLockdownMixin"),
+                "simple mixin names must be allowed too");
     }
 
     @Test
@@ -86,7 +102,8 @@ class RelicboundMixinPluginTest {
                     "ServerPlayerLockdownMixin",
                     "PlayerDropLockdownMixin",
                     "ActionUseLockdownMixin",
-                    "KitEditItemPickupMixin")) {
+                    "KitEditItemPickupMixin",
+                    "ContainerThrowLockdownMixin")) {
                 assertTrue(json.contains("\"" + name + "\""),
                         name + " must be listed in relicbound.mixins.json");
             }

@@ -2,6 +2,7 @@ package com.relicbound.duel;
 
 import com.relicbound.RelicboundMod;
 import com.relicbound.util.JsonSaveQueue;
+import com.relicbound.util.RelicUidIdentity;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
@@ -155,8 +156,7 @@ public class DuelLayoutStore {
     public static int[] computePermutationFromEdited(ItemStack[] base41, ItemStack[] edited41) {
         return computePermutation(base41, edited41,
                 stack -> stack == null || stack.isEmpty(),
-                (base, edited) -> ItemStack.isSameItemSameComponents(base, edited)
-                        && base.getCount() == edited.getCount());
+                (base, edited) -> RelicUidIdentity.sameStackIgnoringUid(base, edited));
     }
 
     /** Generic slot matching core, also used by unit tests without an item registry. */

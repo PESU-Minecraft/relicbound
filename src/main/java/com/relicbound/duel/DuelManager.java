@@ -3,6 +3,7 @@ package com.relicbound.duel;
 import com.relicbound.RelicboundMod;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.util.ProgressionGuard;
+import com.relicbound.util.RelicUidIdentity;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -1347,6 +1348,12 @@ public final class DuelManager {
     }
 
     private static void prepareForVaultRestore(ServerPlayer player) {
+        // Strip relic tradeoff attributes first: the relic that granted them is
+        // about to leave the player's inventory, so the modifier must not leak
+        // into the restored state (or survive a cancelled kit edit).
+        if (RelicboundMod.RELICS != null) {
+            RelicboundMod.RELICS.clearTradeoffModifiers(player);
+        }
         player.removeAllEffects();
         player.clearFire();
         player.setRemainingFireTicks(0);
@@ -1745,8 +1752,7 @@ public final class DuelManager {
             boolean found = false;
             for (int i = 0; i < pool.size(); i++) {
                 ItemStack candidate = pool.get(i);
-                if (ItemStack.isSameItemSameComponents(candidate, stack)
-                        && candidate.getCount() == stack.getCount()) {
+                if (RelicUidIdentity.sameStackIgnoringUid(candidate, stack)) {
                     pool.remove(i);
                     found = true;
                     break;
@@ -1765,7 +1771,7 @@ public final class DuelManager {
     static int missingBaselineCount(List<ItemStack> base, List<ItemStack> current, ItemStack stack) {
         if (stack == null || stack.isEmpty()) return 0;
         return missingBaselineCount(base, current, stack,
-                ItemStack::isSameItemSameComponents, ItemStack::getCount);
+                RelicUidIdentity::sameItemSameComponentsIgnoringUid, ItemStack::getCount);
     }
 
     /**
@@ -1806,7 +1812,8 @@ public final class DuelManager {
                                                 int sessionElapsedTicks) {
         if (dropped == null || dropped.isEmpty()) return false;
         return shouldRecoverDroppedKitStack(base, current, dropped, itemAgeTicks,
-                sessionElapsedTicks, ItemStack::isSameItemSameComponents, ItemStack::getCount);
+                sessionElapsedTicks, RelicUidIdentity::sameItemSameComponentsIgnoringUid,
+                ItemStack::getCount);
     }
 
     /** Registry-free core of {@link #shouldRecoverDroppedKitStack(List, List, ItemStack, int, int)}. */

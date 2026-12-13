@@ -961,6 +961,12 @@ public class RelicManager {
         Set<String> scannedBackpackChunks = new HashSet<>();
 
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            // The kit editor is a sterile chamber: its preview inventory must
+            // never be scanned, stripped or mutated by relic passives/tradeoffs.
+            if (RelicboundMod.DUELS != null && RelicboundMod.DUELS.isInKitEdit(player)) {
+                continue;
+            }
+
             // 1. Enforce No Ender Chest storage for Relics — including relics
             // nested inside shulker boxes/bundles. Tournament participants are NOT
             // skipped: hiding a relic in the vault-stashed inventory must still be
@@ -1391,6 +1397,52 @@ public class RelicManager {
                 whisperwind ? 0.25 : 0.0, AttributeModifier.Operation.ADD_VALUE);
         setModifier(player, Attributes.MAX_HEALTH, "blight", 0.0,
                 AttributeModifier.Operation.ADD_VALUE);
+    }
+
+    /**
+     * Immediately strips every {@code relicbound:tradeoff_*} attribute modifier
+     * from a player (including {@code whisperwind_reach}).
+     *
+     * <p>Called before a vault/kit restore so a relic held at the moment of the
+     * swap cannot leak its movement/reach/health tradeoff into the restored
+     * inventory. The sweep covers the known keys first, then any other
+     * {@code tradeoff_*} modifier on a synced attribute for forward safety.</p>
+     */
+    public void clearTradeoffModifiers(ServerPlayer player) {
+        if (player == null) return;
+
+        removeModifier(player, Attributes.MAX_HEALTH, "reaper");
+        removeModifier(player, Attributes.MOVEMENT_SPEED, "blackhand");
+        removeModifier(player, Attributes.ARMOR, "phantom");
+        removeModifier(player, Attributes.MAX_HEALTH, "soulreaper");
+        removeModifier(player, Attributes.ARMOR, "zephyr");
+        removeModifier(player, Attributes.MAX_HEALTH, "dawnbreaker");
+        removeModifier(player, Attributes.ARMOR, "whisperwind");
+        removeModifier(player, Attributes.ENTITY_INTERACTION_RANGE, "whisperwind_reach");
+        removeModifier(player, Attributes.MAX_HEALTH, "blight");
+
+        // Catch-all: never leave a stamped tradeoff behind, even one added by an
+        // older build or a future relic that skipped this explicit list.
+        for (AttributeInstance instance : player.getAttributes().getSyncableAttributes()) {
+            for (AttributeModifier modifier : instance.getModifiers()) {
+                if (isTradeoffModifierId(modifier.id())) {
+                    instance.removeModifier(modifier.id());
+                }
+            }
+        }
+    }
+
+    /** True only for this mod's {@code tradeoff_*} attribute modifier ids. */
+    static boolean isTradeoffModifierId(Identifier id) {
+        return id != null
+                && RelicboundMod.MOD_ID.equals(id.getNamespace())
+                && id.getPath().startsWith("tradeoff_");
+    }
+
+    private void removeModifier(ServerPlayer player, Holder<Attribute> attribute, String key) {
+        AttributeInstance instance = player.getAttribute(attribute);
+        if (instance == null) return;
+        instance.removeModifier(Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "tradeoff_" + key));
     }
 
     private void setModifier(ServerPlayer player, Holder<Attribute> attribute, String key, double amount,

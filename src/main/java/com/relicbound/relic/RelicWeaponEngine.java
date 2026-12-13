@@ -1208,8 +1208,8 @@ public final class RelicWeaponEngine {
         if (beamLen < 0.1f) return;
         Vec3 axis = dir.normalize();
         Vec3 center = beamStart.add(axis.scale(beamLen / 2.0f));
-        float coreW = mythic ? 0.42f : 0.34f;
-        float sheathW = mythic ? 0.98f : 0.82f;
+        float coreW = mythic ? 0.86f : 0.68f;
+        float sheathW = mythic ? 1.90f : 1.55f;
 
         Display.ItemDisplay core = spawnDisplay(sl, sp.getUUID(),
                 new ItemStack(Items.SEA_LANTERN), center, 1.0f,
@@ -1249,11 +1249,11 @@ public final class RelicWeaponEngine {
                 new Vector3f(width, width, length), new Quaternionf()));
     }
 
-    /** Cross-section factor: flare to 1.2x for the first 3 ticks, then taper to 0.05x. */
+    /** Cross-section factor: flare to 1.25x for the first 3 ticks, then taper to 0.05x. */
     private static float ceroWidthFactor(int age) {
-        if (age <= 2) return 1.2f;
+        if (age <= 2) return 1.25f;
         float t = Math.min(1.0f, (age - 2) / 10.0f);
-        return 1.2f + (0.05f - 1.2f) * t;
+        return 1.25f + (0.05f - 1.25f) * t;
     }
 
     private void tickCeroBeams() {

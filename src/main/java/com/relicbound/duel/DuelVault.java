@@ -1,5 +1,6 @@
 package com.relicbound.duel;
 
+import com.relicbound.RelicboundMod;
 import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.util.JsonSaveQueue;
@@ -200,6 +201,9 @@ public class DuelVault {
         try {
             try {
                 resetTransientState(player);
+                if (RelicboundMod.RELICS != null) {
+                    RelicboundMod.RELICS.clearTradeoffModifiers(player);
+                }
 
                 Identifier dimId = Identifier.tryParse(saved.dimension == null ? "" : saved.dimension);
                 ResourceKey<Level> dimension = dimId == null

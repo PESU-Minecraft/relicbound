@@ -5,6 +5,8 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.Tag;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -22,6 +24,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -33,6 +36,11 @@ class ParkourCourseTest {
 
     private static final Path STRUCTURE_ROOT =
             Path.of("src/main/resources/data/relicbound/structure");
+
+    private static final Path PARKOUR_DIMENSION_JSON =
+            Path.of("src/main/resources/data/relicbound/dimension/parkour.json");
+    private static final Path PARKOUR_DIMENSION_TYPE_JSON =
+            Path.of("src/main/resources/data/relicbound/dimension_type/parkour.json");
 
     private static final int MAX_SIZE_X = 140;
     private static final int MAX_SIZE_Z = 140;
@@ -59,6 +67,38 @@ class ParkourCourseTest {
             "soul_torch", "redstone_wire", "tripwire", "ladder", "rail",
             "powered_rail", "detector_rail", "activator_rail", "lever",
             "stone_button", "oak_button", "vine", "snow", "string");
+
+    @Test
+    void parkourDimensionUsesOverworldTypeAndShipsNoCustomDimensionType() throws IOException {
+        assertTrue(Files.isRegularFile(PARKOUR_DIMENSION_JSON),
+                "data/relicbound/dimension/parkour.json must exist");
+
+        JsonObject json = JsonParser.parseString(Files.readString(PARKOUR_DIMENSION_JSON))
+                .getAsJsonObject();
+        assertEquals("minecraft:overworld", json.get("type").getAsString(),
+                "parkour must reuse the vanilla overworld dimension_type (-64..320) so "
+                        + "PacketEvents/GrimAC never see an unknown relicbound dimension_type entry");
+
+        JsonObject generator = json.getAsJsonObject("generator");
+        assertNotNull(generator, "parkour dimension must declare a generator");
+        assertEquals("minecraft:flat", generator.get("type").getAsString());
+        JsonObject settings = generator.getAsJsonObject("settings");
+        assertEquals("minecraft:the_void", settings.get("biome").getAsString());
+        assertFalse(settings.get("features").getAsBoolean(), "flat features must stay off");
+        assertFalse(settings.get("lakes").getAsBoolean(), "flat lakes must stay off");
+        assertEquals(1, settings.getAsJsonArray("layers").size(),
+                "the void floor must be a single air layer");
+        JsonObject layer = settings.getAsJsonArray("layers").get(0).getAsJsonObject();
+        assertEquals("minecraft:air", layer.get("block").getAsString());
+        assertEquals(1, layer.get("height").getAsInt());
+
+        assertFalse(Files.exists(PARKOUR_DIMENSION_TYPE_JSON),
+                "data/relicbound/dimension_type/parkour.json must be deleted (zero custom "
+                        + "dimension_type registrations)");
+        assertNull(ParkourCourseTest.class.getResourceAsStream(
+                        "/data/relicbound/dimension_type/parkour.json"),
+                "no relicbound:parkour dimension_type may ship on the classpath");
+    }
 
     @Test
     void manifestShipsAtLeastTwoUniqueCourses() {

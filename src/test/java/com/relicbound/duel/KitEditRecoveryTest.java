@@ -1,5 +1,8 @@
 package com.relicbound.duel;
 
+import com.relicbound.util.RelicUidIdentity;
+
+import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -114,6 +117,73 @@ class KitEditRecoveryTest {
         assertEquals(2, missingCount);
         assertEquals(2, Math.min(missingCount, dropped.count));
         assertTrue(recover(base, current, dropped, 5, 40));
+    }
+
+    // ------------------------------------------------------------------
+    // Relic UID normalization
+    // ------------------------------------------------------------------
+
+    /** Minimal stack stand-in carrying a custom-data tag plus a count. */
+    private record TaggedStack(CompoundTag tag, int count) {
+        static boolean same(TaggedStack a, TaggedStack b) {
+            return a != null && b != null
+                    && RelicUidIdentity.sameTagIgnoringUid(a.tag, b.tag);
+        }
+
+        static int countOf(TaggedStack stack) {
+            return stack == null ? 0 : stack.count;
+        }
+    }
+
+    private static CompoundTag relicTag(String uidOrNull) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("relicbound_relic_id", "soulreaper_bow");
+        if (uidOrNull != null) tag.putString(RelicUidIdentity.UID_KEY, uidOrNull);
+        return tag;
+    }
+
+    @Test
+    void customDataComparisonIgnoresTheStampedRelicUid() {
+        CompoundTag pristine = relicTag(null);
+        CompoundTag stamped = relicTag(UUID.randomUUID().toString());
+        CompoundTag otherUid = relicTag(UUID.randomUUID().toString());
+
+        assertTrue(RelicUidIdentity.sameTagIgnoringUid(pristine, stamped),
+                "an unstamped baseline must match a stamped copy");
+        assertTrue(RelicUidIdentity.sameTagIgnoringUid(stamped, otherUid),
+                "two stacks differing only by UID must match");
+        assertFalse(RelicUidIdentity.sameTagIgnoringUid(stamped, null),
+                "a relic with real custom data must not match an empty tag");
+    }
+
+    @Test
+    void normalizingIsNonDestructiveAndDropsOnlyTheUidKey() {
+        CompoundTag stamped = relicTag("uid-123");
+        CompoundTag cleaned = RelicUidIdentity.withoutUid(stamped);
+
+        assertFalse(cleaned.contains(RelicUidIdentity.UID_KEY));
+        assertEquals("soulreaper_bow", cleaned.getStringOr("relicbound_relic_id", ""));
+        assertTrue(stamped.contains(RelicUidIdentity.UID_KEY),
+                "normalization must not mutate the original tag");
+        assertTrue(RelicUidIdentity.withoutUid(new CompoundTag()).isEmpty());
+    }
+
+    @Test
+    void droppedStackDifferingOnlyByRelicUidIsRecoveredAgainstItsBaseline() {
+        List<TaggedStack> base = List.of(new TaggedStack(relicTag(null), 1));
+        List<TaggedStack> current = List.of();
+        TaggedStack dropped = new TaggedStack(relicTag(UUID.randomUUID().toString()), 1);
+
+        assertEquals(1, DuelManager.missingBaselineCount(base, current, dropped,
+                TaggedStack::same, TaggedStack::countOf));
+        assertTrue(DuelManager.shouldRecoverDroppedKitStack(base, current, dropped, 5, 40,
+                TaggedStack::same, TaggedStack::countOf),
+                "a UID-stamped relic is still the same kit stack");
+        assertFalse(DuelManager.shouldRecoverDroppedKitStack(
+                List.of(new TaggedStack(relicTag(null), 1)),
+                List.of(new TaggedStack(relicTag(UUID.randomUUID().toString()), 1)),
+                dropped, 5, 40, TaggedStack::same, TaggedStack::countOf),
+                "a relic already present in full is an extra drop, not a gap");
     }
 
     // ------------------------------------------------------------------
