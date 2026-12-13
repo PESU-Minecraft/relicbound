@@ -49,6 +49,10 @@ pack/extracted/
 
 pack/cache/
 
+# generated flat client-mods zip (pack/export_client_mods_zip.py)
+
+dist/PESU-MC-S4-26.2-client-mods.zip
+
 # java
 
 hs_err_*.log

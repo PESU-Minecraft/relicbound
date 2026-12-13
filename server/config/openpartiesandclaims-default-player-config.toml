@@ -1,0 +1,21 @@
+# Open Parties and Claims — default player config (Fabric 26.2 / OPAC 0.34.1)
+#
+# OPAC copies this file to <world>/serverconfig/ on a fresh world. It only seeds
+# defaults; each player can still change their own options in the OPAC GUI.
+#
+# Option ids verified in the 26.2-0.34.1 jar
+# (xaero.pac.common.server.player.config.api.v2.PlayerConfigOptions):
+#   playerConfig.parties.shareLocationWithParty
+#   playerConfig.parties.shareLocationWithMutualAllyParties
+#   playerConfig.parties.receiveLocationsFromParty
+#   playerConfig.parties.receiveLocationsFromMutualAllyParties
+#
+# All four default to false upstream. Setting them true here lets Xaero's Minimap /
+# World Map keep party and mutual-ally markers visible while Fair-Play hides the
+# global player radar and cave maps.
+
+[playerConfig.parties]
+shareLocationWithParty = true
+shareLocationWithMutualAllyParties = true
+receiveLocationsFromParty = true
+receiveLocationsFromMutualAllyParties = true

@@ -1,0 +1,24 @@
+# Open Parties and Claims — dedicated-server config (Fabric 26.2 / OPAC 0.34.1)
+#
+# Verified against the 26.2-0.34.1 jar: xaero.pac.common.server.config.ServerConfig
+# builds the spec under the root table [serverConfig] and pushes the [parties] and
+# [claims] sub-tables. Values omitted here keep the mod's own defaults, so this file
+# stays forward-compatible with later 0.34.x builds.
+#
+# Claim/party location sharing is *per-player* state, not a server-config key. OPAC
+# stores its defaults in <world>/serverconfig/openpartiesandclaims-default-player-config.toml
+# (option ids: playerConfig.parties.shareLocationWithParty and
+# playerConfig.parties.shareLocationWithMutualAllyParties). The shipped companion file
+# server/config/openpartiesandclaims-default-player-config.toml seeds those defaults
+# on a fresh world so Xaero party/ally tracking works from the first join.
+
+[serverConfig]
+defaultLanguage = "en_us"
+autosaveInterval = 10
+
+[serverConfig.parties]
+enabled = true
+
+[serverConfig.claims]
+enabled = true
+claimsSynchronization = "ALL"

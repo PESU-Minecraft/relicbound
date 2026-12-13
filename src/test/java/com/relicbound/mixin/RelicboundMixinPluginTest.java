@@ -74,7 +74,8 @@ class RelicboundMixinPluginTest {
                 "ServerPlayerLockdownMixin",
                 "PlayerDropLockdownMixin",
                 "ActionUseLockdownMixin",
-                "ContainerThrowLockdownMixin");
+                "ContainerThrowLockdownMixin",
+                "ParkourMobBlockMixin");
         for (String name : coreMixins) {
             assertFalse(RelicboundMixinPlugin.isWaystonesMixin(name),
                     name + " must not require Waystones");
@@ -112,7 +113,8 @@ class RelicboundMixinPluginTest {
                     "KitEditItemPickupMixin",
                     "ContainerThrowLockdownMixin",
                     "GrimItemConversionGuardMixin",
-                    "PacketEventsInventoryReencodeGuardMixin")) {
+                    "PacketEventsInventoryReencodeGuardMixin",
+                    "ParkourMobBlockMixin")) {
                 assertTrue(json.contains("\"" + name + "\""),
                         name + " must be listed in relicbound.mixins.json");
             }

@@ -17,7 +17,8 @@
     "ServerPlayerLockdownMixin",
     "PlayerDropLockdownMixin",
     "ActionUseLockdownMixin",
-    "ContainerThrowLockdownMixin"
+    "ContainerThrowLockdownMixin",
+    "ParkourMobBlockMixin"
   ],
   "injectors": {
     "defaultRequire": 1

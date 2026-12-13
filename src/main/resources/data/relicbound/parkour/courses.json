@@ -17,29 +17,43 @@
       "checkpoints": [
         {
           "x": 1000,
-          "y": 101,
-          "z": 1066,
+          "y": 103,
+          "z": 1067,
           "yaw": 0.0,
           "fallBelowY": 95
         },
         {
           "x": 1000,
-          "y": 101,
-          "z": 1126,
+          "y": 103,
+          "z": 1127,
           "yaw": 0.0,
           "fallBelowY": 95
         },
         {
           "x": 1000,
-          "y": 101,
-          "z": 1180,
+          "y": 103,
+          "z": 1181,
           "yaw": 0.0,
           "fallBelowY": 95
         },
         {
           "x": 1000,
-          "y": 101,
-          "z": 1235,
+          "y": 103,
+          "z": 1236,
+          "yaw": 0.0,
+          "fallBelowY": 95
+        },
+        {
+          "x": 1000,
+          "y": 103,
+          "z": 1295,
+          "yaw": 0.0,
+          "fallBelowY": 95
+        },
+        {
+          "x": 1000,
+          "y": 103,
+          "z": 1350,
           "yaw": 0.0,
           "fallBelowY": 95
         }
@@ -47,8 +61,8 @@
       "finish": {
         "x": 1000,
         "y": 101,
-        "z": 1294,
-        "radius": 3.0
+        "z": 1389,
+        "radius": 3.5
       },
       "globalFallBelowY": 95,
       "resetOnLava": true,
@@ -62,56 +76,56 @@
       "dimension": "relicbound:parkour",
       "preloaded": true,
       "spawn": {
-        "x": 62,
-        "y": 3,
-        "z": -44,
-        "yaw": 123.7,
+        "x": 8,
+        "y": -55,
+        "z": -28,
+        "yaw": -79.0,
         "pitch": 0.0
       },
       "checkpoints": [
         {
-          "x": 17,
-          "y": 15,
-          "z": -52,
-          "yaw": 56.3,
-          "fallBelowY": 3
-        },
-        {
-          "x": 0,
-          "y": 25,
-          "z": -26,
-          "yaw": 0.0,
-          "fallBelowY": 13
-        },
-        {
-          "x": 9,
-          "y": 34,
-          "z": 5,
-          "yaw": -56.3,
-          "fallBelowY": 22
-        },
-        {
-          "x": 48,
-          "y": 44,
-          "z": 11,
-          "yaw": -116.6,
-          "fallBelowY": 32
-        },
-        {
-          "x": 66,
-          "y": 51,
-          "z": 0,
+          "x": 75,
+          "y": -2,
+          "z": -15,
           "yaw": -146.3,
-          "fallBelowY": 39
+          "fallBelowY": -8
+        },
+        {
+          "x": 77,
+          "y": 66,
+          "z": -12,
+          "yaw": -170.5,
+          "fallBelowY": 60
+        },
+        {
+          "x": 11,
+          "y": 114,
+          "z": 4,
+          "yaw": -49.4,
+          "fallBelowY": 108
+        },
+        {
+          "x": 88,
+          "y": 164,
+          "z": -37,
+          "yaw": 126.9,
+          "fallBelowY": 158
+        },
+        {
+          "x": 73,
+          "y": 209,
+          "z": 11,
+          "yaw": 131.6,
+          "fallBelowY": 203
         }
       ],
       "finish": {
-        "x": 76,
-        "y": 66,
-        "z": -12,
-        "radius": 3.0
+        "x": 36,
+        "y": 264,
+        "z": -27,
+        "radius": 3.5
       },
-      "globalFallBelowY": -10,
+      "globalFallBelowY": -63,
       "resetOnLava": true,
       "resetOnWater": false
     }

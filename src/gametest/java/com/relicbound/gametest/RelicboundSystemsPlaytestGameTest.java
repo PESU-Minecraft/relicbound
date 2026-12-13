@@ -336,8 +336,10 @@ public class RelicboundSystemsPlaytestGameTest {
 
             int buildY = RelicboundMod.CONFIG.arenaY;
             int spacing = Math.max(16, RelicboundMod.CONFIG.buildPlotSpacing);
-            BlockPos aPlot = new BlockPos(0, buildY, 0);
-            BlockPos bPlot = new BlockPos(spacing, buildY, 0);
+            BlockPos aPlot = new BlockPos(RelicboundMod.CONFIG.arenaX, buildY,
+                    RelicboundMod.CONFIG.arenaZ);
+            BlockPos bPlot = new BlockPos(RelicboundMod.CONFIG.arenaX + spacing, buildY,
+                    RelicboundMod.CONFIG.arenaZ);
             helper.assertTrue(RelicboundMod.TOURNAMENTS.canModifyBlock(builderA.player, aPlot),
                     "a builder must be allowed to edit their own plot");
             helper.assertFalse(RelicboundMod.TOURNAMENTS.canModifyBlock(builderA.player, bPlot),
@@ -915,7 +917,7 @@ public class RelicboundSystemsPlaytestGameTest {
                             && near(racer.player.getZ(), spawn.getZ() + 0.5),
                     "the restart tool must teleport back to the course spawn");
 
-            RelicboundMod.TOURNAMENTS.cancel(f.server);
+            RelicboundMod.TOURNAMENTS.cancelImmediate(f.server);
             helper.assertFalse(RelicboundMod.TOURNAMENTS.isActive(),
                     "cancelling the Parkour tournament must return the manager to idle");
             helper.assertFalse(RelicboundMod.TOURNAMENTS.hasPlacedArena(),

@@ -41,6 +41,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 public class RelicboundClientMod implements ClientModInitializer {
     private static final Logger LOGGER = LoggerFactory.getLogger("relicbound-client");
@@ -310,6 +311,63 @@ public class RelicboundClientMod implements ClientModInitializer {
         }
     }
 
+    /**
+     * Resolves every loaded mod (including JiJ-nested ones) to the top-level
+     * JAR path it was loaded from. Nested origins are walked up through
+     * {@code getParentModId()} with cycle protection so a bundled library such
+     * as a Fabric API module is attributed to its optional parent JAR.
+     */
+    private static java.util.Map<java.nio.file.Path, Set<String>> buildPathToModIds() {
+        java.util.Map<java.nio.file.Path, Set<String>> map = new java.util.HashMap<>();
+        FabricLoader loader = FabricLoader.getInstance();
+        for (var mod : loader.getAllMods()) {
+            String modId = mod.getMetadata().getId();
+            if (modId == null || modId.isBlank()) continue;
+            var rootPaths = resolveRootPaths(loader, mod);
+            for (java.nio.file.Path path : rootPaths) {
+                if (path == null) continue;
+                java.nio.file.Path normalized = normalizeJarPath(path);
+                if (!normalized.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+                    continue;
+                }
+                map.computeIfAbsent(normalized, k -> new java.util.TreeSet<>()).add(modId);
+            }
+        }
+        return map;
+    }
+
+    /** Walks a NESTED mod origin up to its root PATH container. */
+    private static List<java.nio.file.Path> resolveRootPaths(
+            FabricLoader loader, net.fabricmc.loader.api.ModContainer container) {
+        net.fabricmc.loader.api.ModContainer current = container;
+        Set<String> seen = new java.util.HashSet<>();
+        for (int depth = 0; depth < 32; depth++) {
+            String id = current.getMetadata().getId();
+            if (id != null && !seen.add(id)) break; // malformed cycle
+            net.fabricmc.loader.api.metadata.ModOrigin origin = current.getOrigin();
+            if (origin == null) break;
+            if (origin.getKind() == net.fabricmc.loader.api.metadata.ModOrigin.Kind.PATH) {
+                return origin.getPaths();
+            }
+            if (origin.getKind() != net.fabricmc.loader.api.metadata.ModOrigin.Kind.NESTED) break;
+            String parentId = origin.getParentModId();
+            if (parentId == null || parentId.isBlank()) break;
+            var parent = loader.getModContainer(parentId);
+            if (parent.isEmpty()) break;
+            current = parent.get();
+        }
+        // Fallback: use the container's own roots rather than dropping the mod.
+        return current.getRootPaths();
+    }
+
+    private static java.nio.file.Path normalizeJarPath(java.nio.file.Path path) {
+        try {
+            return path.toRealPath();
+        } catch (Exception ignored) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
     private static void startModCheckHandshake() {
         Minecraft client = Minecraft.getInstance();
         if (client == null || client.isLocalServer()) return;
@@ -325,10 +383,17 @@ public class RelicboundClientMod implements ClientModInitializer {
         LOGGER.info("[AntiCheat] Preparing mod-check handshake ({} loaded mods, mods dir={}).",
                 modIds.size(), modsDir);
 
+        // Map every loaded (or nested JiJ) Fabric mod id back to the top-level
+        // JAR it came from. The server can then waive the pinned SHA-256 only
+        // for optional mods it explicitly trusts, instead of for every JAR.
+        final java.util.Map<java.nio.file.Path, Set<String>> pathToModIds = buildPathToModIds();
+
         // Hashing JARs can take seconds with a big modpack: never block the
         // client render thread on it.
         Thread worker = new Thread(() -> {
             List<String> found = new ArrayList<>();
+            List<String> foundOwners = new ArrayList<>();
+            List<String> foundNames = new ArrayList<>();
             if (java.nio.file.Files.isDirectory(modsDir)) {
                 // Recurse into mods/<subdir>/ too: a cheat JAR dropped one folder
                 // down used to be invisible to the hash list and thus bypassed
@@ -339,12 +404,19 @@ public class RelicboundClientMod implements ClientModInitializer {
                                     .endsWith(".jar"))
                             .forEach(p -> {
                                 try {
+                                    java.nio.file.Path normalized = normalizeJarPath(p);
+                                    Set<String> owners = pathToModIds.get(normalized);
+                                    String owner = owners == null || owners.isEmpty()
+                                            ? "" : String.join(",", owners);
                                     long size = java.nio.file.Files.size(p);
                                     long mtime = java.nio.file.Files.getLastModifiedTime(p).toMillis();
-                                    String key = p.toAbsolutePath().normalize().toString();
+                                    String key = normalized.toString();
+                                    String fileName = p.getFileName().toString();
                                     JarHash cached = JAR_HASH_CACHE.get(key);
                                     if (cached != null && cached.size() == size && cached.mtime() == mtime) {
                                         found.add(cached.hash());
+                                        foundOwners.add(owner);
+                                        foundNames.add(fileName);
                                         return;
                                     }
                                     var md = java.security.MessageDigest.getInstance("SHA-256");
@@ -355,6 +427,8 @@ public class RelicboundClientMod implements ClientModInitializer {
                                     String hash = sb.toString();
                                     JAR_HASH_CACHE.put(key, new JarHash(size, mtime, hash));
                                     found.add(hash);
+                                    foundOwners.add(owner);
+                                    foundNames.add(fileName);
                                 } catch (Exception e) {
                                     LOGGER.warn("[AntiCheat] Could not hash client mod JAR {}: {}",
                                             p.getFileName(), e.toString());
@@ -369,7 +443,7 @@ public class RelicboundClientMod implements ClientModInitializer {
                         modsDir);
             }
 
-            ModCheckPayload payload = new ModCheckPayload(modIds, found);
+            ModCheckPayload payload = new ModCheckPayload(modIds, found, foundOwners, foundNames);
             client.execute(() -> {
                 if (client.getConnection() == null) {
                     LOGGER.warn("[AntiCheat] Disconnected before mod-check payload was ready; not sending.");

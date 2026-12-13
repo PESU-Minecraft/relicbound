@@ -265,6 +265,74 @@ public class TournamentManager {
     /** Per-player sequential checkpoint progress; -1 means "at spawn". */
     private final Map<UUID, Integer> parkourCheckpointIndex = new HashMap<>();
     private final Map<UUID, Long> parkourResetCooldownTick = new HashMap<>();
+    /** Tick at which each racer most recently reached their current checkpoint. */
+    private final Map<UUID, Long> parkourCheckpointReachedTick = new HashMap<>();
+    /** Best (smallest) distance seen to the next checkpoint or the finish. */
+    private final Map<UUID, Double> parkourBestDistanceToNext = new HashMap<>();
+    /** Racers who actually left the spawn pad (guards the timeout winner). */
+    private final Set<UUID> parkourMovedPastStart = new HashSet<>();
+
+    /** A deferred post-teleport resync so AreaMap/ChunkMap settles first. */
+    private record PendingTeleportVerify(UUID playerId, ResourceKey<Level> dimension,
+                                         double x, double y, double z,
+                                         float yaw, float pitch, long dueTick) {}
+
+    private final List<PendingTeleportVerify> pendingTeleportVerifies = new ArrayList<>();
+    private boolean pendingArenaCleanup = false;
+    private long pendingArenaCleanupTick = 0L;
+    private ResourceKey<Level> pendingArenaCleanupDimension = null;
+
+    /**
+     * A previewer's real inventory, saved before the practice tools are issued.
+     * Unlike a tournament participant a previewer keeps their gear; we only
+     * borrow slots 0/8 and restore everything on exit/disconnect.
+     */
+    private static final class PreviewInventory {
+        final List<ItemStack> items = new ArrayList<>();
+        final int selectedSlot;
+        final ItemStack carried;
+        final BackpackSupport.WornSnapshot worn;
+
+        PreviewInventory(ServerPlayer p) {
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                items.add(p.getInventory().getItem(i).copy());
+            }
+            ItemStack cursor = p.containerMenu.getCarried();
+            this.carried = cursor.isEmpty() ? ItemStack.EMPTY : cursor.copy();
+            this.selectedSlot = p.getInventory().getSelectedSlot();
+            BackpackSupport.flushWorn(p);
+            this.worn = BackpackSupport.snapshotWorn(p);
+        }
+
+        void restore(ServerPlayer p) {
+            p.containerMenu.setCarried(ItemStack.EMPTY);
+            p.closeContainer();
+            p.getInventory().clearContent();
+            for (int i = 0; i < items.size() && i < p.getInventory().getContainerSize(); i++) {
+                p.getInventory().setItem(i, items.get(i).copy());
+            }
+            if (!carried.isEmpty()) {
+                if (!p.getInventory().add(carried.copy())) p.drop(carried.copy(), false);
+            }
+            BackpackSupport.restoreWorn(p, worn);
+            p.getInventory().setSelectedSlot(selectedSlot);
+        }
+    }
+
+    private final Map<UUID, PreviewInventory> previewInventories = new HashMap<>();
+
+    /**
+     * Registers the preview cleanup hook once. Kept out of static initialisers
+     * so plain JUnit tests can call the pure ranking helper without booting
+     * Fabric Loader.
+     */
+    public TournamentManager() {
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register(
+                (handler, server) -> endPreviewOnDisconnect(server, handler.player));
+        // Run a synchronous teardown before the world saves on shutdown.
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(
+                this::cancelImmediate);
+    }
 
     private final Map<UUID, BlockPos> buildPlotCenters = new HashMap<>();
     private UUID soloPvpBotUuid = null;
@@ -348,7 +416,7 @@ public class TournamentManager {
             broadcast(server, "A duel is in progress — wait for it to finish before starting a tournament.", ChatFormatting.RED);
             return;
         }
-        if (phase != Phase.IDLE) cancel(server);
+        if (phase != Phase.IDLE) cancelImmediate(server);
         this.mode = m;
         this.grand = isGrand;
         this.selectedPvpKitId = normalizePvpKitId(m, pvpKitId);
@@ -457,6 +525,9 @@ public class TournamentManager {
         parkourReachedCheckpoints.remove(id);
         parkourCheckpointIndex.remove(id);
         parkourResetCooldownTick.remove(id);
+        parkourCheckpointReachedTick.remove(id);
+        parkourBestDistanceToNext.remove(id);
+        parkourMovedPastStart.remove(id);
         // A leaver's build votes must not keep influencing the result.
         buildVotes.remove(id);
         for (Map<UUID, Integer> votes : buildVotes.values()) {
@@ -567,16 +638,40 @@ public class TournamentManager {
     private void returnPreviewer(MinecraftServer server, UUID id) {
         PreviewReturn spot = previewReturns.remove(id);
         ServerPlayer player = server == null ? null : server.getPlayerList().getPlayer(id);
-        if (player == null || spot == null) return;
+        if (player == null) return;
+        // Put the real survival inventory back before moving them anywhere.
+        PreviewInventory saved = previewInventories.remove(id);
+        if (saved != null) saved.restore(player);
+        if (spot == null) return;
         ServerLevel dest = server.getLevel(spot.dimension());
         if (dest == null) dest = server.overworld();
-        dest.getChunkAt(BlockPos.containing(spot.x(), spot.y(), spot.z()));
+        BlockPos target = BlockPos.containing(spot.x(), spot.y(), spot.z());
+        dest.getChunkAt(target);
+        double x = spot.x();
+        double y = spot.y();
+        double z = spot.z();
+        // A /tp-tainted or suffocating spot (e.g. (0,0,0) inside deepslate)
+        // must never be restored verbatim.
+        if (!isPreviewReturnSafe(dest, target, y)) {
+            EvacSpot fallback = findEvacuationSpot(dest,
+                    AABB.ofSize(Vec3.atCenterOf(target), 2, 2, 2), target);
+            dest = fallback.level() != null ? fallback.level() : server.overworld();
+            target = fallback.pos();
+            x = target.getX() + 0.5;
+            y = target.getY() + 0.5;
+            z = target.getZ() + 0.5;
+            dest.getChunkAt(target);
+            player.sendSystemMessage(Component.literal(
+                            "[Relicbound] Your saved return spot was unsafe — moved you to safe ground.")
+                    .withStyle(ChatFormatting.YELLOW));
+        }
         GrimExemption.grant(player);
-        player.teleportTo(dest, spot.x(), spot.y(), spot.z(), Set.of(),
-                spot.yaw(), spot.pitch(), false);
+        player.teleportTo(dest, x, y, z, Set.of(), spot.yaw(), spot.pitch(), false);
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
         player.setTicksFrozen(0);
+        pendingTeleportVerifies.add(new PendingTeleportVerify(id, dest.dimension(),
+                x, y, z, spot.yaw(), spot.pitch(), lastKnownTick + 1L));
         player.sendSystemMessage(Component.literal(
                         "[Relicbound] Returned you to your pre-preview spot.")
                 .withStyle(ChatFormatting.AQUA));
@@ -589,6 +684,10 @@ public class TournamentManager {
         BlockPos center = parkourSpawnPoint;
         for (ServerPlayer player : new ArrayList<>(activeParkourLevel.players())) {
             if (isParticipant(player.getUUID())) continue;
+            // Active solo previewers are returned by returnPreviewers(), and a
+            // player already back in the Overworld must never be evicted again.
+            if (hasPreviewSession(player.getUUID())) continue;
+            if (!player.level().dimension().equals(activeParkourLevel.dimension())) continue;
             if (RelicboundMod.DUELS != null && RelicboundMod.DUELS.isInKitEdit(player)) continue;
             if (center != null && player.blockPosition().distSqr(center) > 400.0 * 400.0) continue;
             EvacSpot spot = findEvacuationSpot(activeParkourLevel,
@@ -843,6 +942,10 @@ public class TournamentManager {
         long tick = server.getTickCount();
         this.lastKnownTick = tick;
         servicePendingItemSweep(server, tick);
+        // Cross-dimension returns are verified and arena teardown is run on a
+        // deferred tick so AreaMap/ChunkMap.move has fully settled first.
+        serviceDeferredWork(server, tick);
+        if (pendingArenaCleanup) return;
         if (phase == Phase.IDLE) {
             // OP preview: an active /relic parkour paste still gets its effect
             // pads and fall immunity so it can be tested without a match.
@@ -931,9 +1034,11 @@ public class TournamentManager {
                     // as reached so the finish gate stays satisfied.
                     for (int i = idx + 1; i < sequence.size(); i++) {
                         BlockPos cp = sequence.get(i);
-                        if (p.blockPosition().distSqr(cp) <= 9) {
+                        if (ParkourCourse.isAtCheckpoint(p.getX(), p.getY(), p.getZ(), cp)) {
                             parkourCheckpointIndex.put(id, i);
                             parkourCheckpoints.put(id, cp);
+                            parkourCheckpointReachedTick.put(id, tick);
+                            parkourBestDistanceToNext.put(id, Double.MAX_VALUE);
                             Set<BlockPos> reached = parkourReachedCheckpoints
                                     .computeIfAbsent(id, k -> new HashSet<>());
                             for (int j = 0; j <= i; j++) reached.add(sequence.get(j).immutable());
@@ -945,6 +1050,7 @@ public class TournamentManager {
                             break;
                         }
                     }
+                    updateParkourProgress(id, p, sequence);
                     double radius = activeParkourCourse != null
                             ? activeParkourCourse.finish().radius() : ParkourCourse.DEFAULT_FINISH_RADIUS;
                     if (isAtParkourFinish(p.blockPosition(), parkourFinish, radius)) {
@@ -1004,6 +1110,29 @@ public class TournamentManager {
                     phase = Phase.VOTING;
                     phaseEndTick = tick + RelicboundMod.CONFIG.buildVotingSeconds * 20L;
                     broadcast(server, "Time's up! Fly around and vote with /tourney vote <player> <1-5> (" + RelicboundMod.CONFIG.buildVotingSeconds + "s)!", ChatFormatting.GOLD);
+                } else if (mode == Mode.PARKOUR) {
+                    UUID progressWinner = pickParkourTimeoutWinner(
+                            new ArrayList<>(participants), parkourCheckpointIndex,
+                            parkourBestDistanceToNext, parkourCheckpointReachedTick,
+                            parkourMovedPastStart);
+                    if (progressWinner != null) {
+                        int cp = parkourCheckpointIndex.getOrDefault(progressWinner, -1);
+                        int total = parkourCheckpointSequence().size();
+                        String progress = cp >= 0
+                                ? "checkpoint " + (cp + 1) + "/" + total
+                                : String.format(Locale.ROOT, "%.1f blocks from checkpoint 1",
+                                        parkourBestDistanceToNext.getOrDefault(progressWinner,
+                                                Double.MAX_VALUE));
+                        broadcast(server, "Time's up! " + nameOf(server, progressWinner)
+                                + " wins by furthest progress (" + progress + ")!",
+                                ChatFormatting.GOLD);
+                        awardWinner(server, server.getPlayerList().getPlayer(progressWinner));
+                    } else {
+                        broadcast(server, mode.label + " ended in a draw — nobody made progress!",
+                                ChatFormatting.GRAY);
+                        creditFinished(server);
+                        cancel(server);
+                    }
                 } else if (mode != Mode.PVP_BRACKET) {
                     broadcast(server, mode.label + " ended in a draw!", ChatFormatting.GRAY);
                     creditFinished(server);
@@ -1072,6 +1201,9 @@ public class TournamentManager {
         parkourReachedCheckpoints.clear();
         parkourCheckpointIndex.clear();
         parkourResetCooldownTick.clear();
+        parkourCheckpointReachedTick.clear();
+        parkourBestDistanceToNext.clear();
+        parkourMovedPastStart.clear();
         parkourCheckpoint = null;
         matchParticipants.clear();
 
@@ -1167,7 +1299,8 @@ public class TournamentManager {
             boolean usedStructure = parkourPrebuilt;
             parkourPrebuilt = false;
             parkourStartTick = server.getTickCount();
-            phaseEndTick = server.getTickCount() + 6 * 60 * 20L;
+            int parkourMinutes = Math.clamp(RelicboundMod.CONFIG.parkourDurationMinutes, 3, 30);
+            phaseEndTick = server.getTickCount() + parkourMinutes * 60 * 20L;
             if (!usedStructure) {
                 usedStructure = tryPlaceParkourStructure(overworld);
             }
@@ -1228,9 +1361,10 @@ public class TournamentManager {
                     center = prebuiltBuildPlotCenters.get(i);
                     buildPlotRadii.put(p.getUUID(), prebuiltBuildPlotRadius);
                 } else {
-                    int ox = i * spacing;
-                    center = new BlockPos(ox, y, 0);
-                    buildProceduralBuildPlot(overworld, ox, y);
+                    int ox = RelicboundMod.CONFIG.arenaX + i * spacing;
+                    int oz = RelicboundMod.CONFIG.arenaZ;
+                    center = new BlockPos(ox, y, oz);
+                    buildProceduralBuildPlot(overworld, ox, y, oz);
                     buildPlotRadii.put(p.getUUID(), 9);
                 }
                 buildPlotCenters.put(p.getUUID(), center);
@@ -1334,12 +1468,12 @@ public class TournamentManager {
         return new BlockPos(cx, y + 1, cz);
     }
 
-    private void buildProceduralBuildPlot(ServerLevel level, int ox, int y) {
+    private void buildProceduralBuildPlot(ServerLevel level, int ox, int y, int oz) {
         // Fallback framed 19x19 grass plot with stone brick border + corner glowstone pillars
         for (int x = ox - 9; x <= ox + 9; x++) {
-            for (int z = -9; z <= 9; z++) {
-                boolean border = Math.abs(x - ox) == 9 || Math.abs(z) == 9;
-                boolean corner = Math.abs(x - ox) == 9 && Math.abs(z) == 9;
+            for (int z = oz - 9; z <= oz + 9; z++) {
+                boolean border = Math.abs(x - ox) == 9 || Math.abs(z - oz) == 9;
+                boolean corner = Math.abs(x - ox) == 9 && Math.abs(z - oz) == 9;
                 BlockPos bp = new BlockPos(x, y, z);
                 place(level, bp, border ? Blocks.STONE_BRICKS : Blocks.GRASS_BLOCK);
                 if (corner) {
@@ -1691,11 +1825,12 @@ public class TournamentManager {
         prebuiltBuildPlotRadius = (int) Math.ceil(Math.max(size.getX(), size.getZ()) / 2.0);
         int slots = Math.max(1, cfg.buildPlotSlots);
         for (int i = 0; i < slots; i++) {
-            int ox = i * cfg.buildPlotSpacing;
-            BlockPos min = new BlockPos(ox - size.getX() / 2, cfg.arenaY, -size.getZ() / 2);
+            int ox = cfg.arenaX + i * cfg.buildPlotSpacing;
+            int oz = cfg.arenaZ;
+            BlockPos min = new BlockPos(ox - size.getX() / 2, cfg.arenaY, oz - size.getZ() / 2);
             PlacedStructure placed = placeStructure(level, template, min);
             if (placed == null) return false;
-            prebuiltBuildPlotCenters.add(new BlockPos(ox, cfg.arenaY, 0));
+            prebuiltBuildPlotCenters.add(new BlockPos(ox, cfg.arenaY, oz));
         }
         RelicboundMod.LOGGER.info("[Tourney] Placed {} build plot structure(s) ({}x{}x{})",
                 prebuiltBuildPlotCenters.size(), size.getX(), size.getY(), size.getZ());
@@ -2691,6 +2826,60 @@ public class TournamentManager {
         return sequence;
     }
 
+    /** Tracks the best distance-to-next-pad and whether a racer left spawn. */
+    private void updateParkourProgress(UUID id, ServerPlayer p, List<BlockPos> sequence) {
+        if (parkourSpawnPoint != null
+                && p.blockPosition().distSqr(parkourSpawnPoint) > 4.0) {
+            parkourMovedPastStart.add(id);
+        }
+        int idx = parkourCheckpointIndex.getOrDefault(id, -1);
+        BlockPos target = idx + 1 < sequence.size()
+                ? sequence.get(idx + 1)
+                : (parkourFinish != null ? parkourFinish : null);
+        if (target == null) return;
+        double dist = Math.sqrt(p.blockPosition().distSqr(target));
+        parkourBestDistanceToNext.merge(id, dist, Math::min);
+    }
+
+    /**
+     * Pure ranking helper for a parkour timeout. Order: most checkpoints, then
+     * closest to the next pad/finish, then the earliest to reach that pad.
+     * Returns {@code null} when nobody made any progress, so an idle lobby is a
+     * clean no-winner draw instead of awarding an AFK player.
+     */
+    static UUID pickParkourTimeoutWinner(Collection<UUID> candidateIds,
+                                         Map<UUID, Integer> cpIndex,
+                                         Map<UUID, Double> bestDistToNext,
+                                         Map<UUID, Long> reachedTick,
+                                         Set<UUID> movedPastStart) {
+        if (candidateIds == null || candidateIds.isEmpty()) return null;
+        UUID best = null;
+        boolean anyProgress = false;
+        int bestCp = Integer.MIN_VALUE;
+        double bestDist = Double.MAX_VALUE;
+        long bestTick = Long.MAX_VALUE;
+        for (UUID id : candidateIds) {
+            if (id == null) continue;
+            int cp = cpIndex != null ? cpIndex.getOrDefault(id, -1) : -1;
+            boolean moved = (movedPastStart != null && movedPastStart.contains(id)) || cp >= 0;
+            if (moved) anyProgress = true;
+            double dist = bestDistToNext != null
+                    ? bestDistToNext.getOrDefault(id, Double.MAX_VALUE) : Double.MAX_VALUE;
+            long reached = reachedTick != null
+                    ? reachedTick.getOrDefault(id, Long.MAX_VALUE) : Long.MAX_VALUE;
+            if (best == null
+                    || cp > bestCp
+                    || (cp == bestCp && dist < bestDist)
+                    || (cp == bestCp && dist == bestDist && reached < bestTick)) {
+                best = id;
+                bestCp = cp;
+                bestDist = dist;
+                bestTick = reached;
+            }
+        }
+        return anyProgress ? best : null;
+    }
+
     /** Yaw and position for the player's current checkpoint, or the course spawn. */
     private void resetParkourToCheckpoint(ServerLevel level, ServerPlayer p) {
         UUID id = p.getUUID();
@@ -2748,20 +2937,36 @@ public class TournamentManager {
     public boolean enterParkourPreview(ServerPlayer player) {
         if (player == null || phase != Phase.IDLE) return false;
         if (parkourSpawnPoint == null || activeParkourLevel == null) return false;
+        if (previewSessions.containsKey(player.getUUID())) return true;
         MinecraftServer server = player.level().getServer();
         if (server == null) return false;
         recordPreviewReturn(player);
+        // Borrow the hotbar safely: snapshot the whole survival inventory first
+        // so the bed/clock can never overwrite real items.
+        PreviewInventory saved = previewInventories.computeIfAbsent(
+                player.getUUID(), k -> new PreviewInventory(player));
+        if (saved == null) return false;
+        player.containerMenu.setCarried(ItemStack.EMPTY);
+        player.closeContainer();
+        player.getInventory().clearContent();
+        BackpackSupport.clearWorn(player);
         String courseName = activeParkourCourse != null ? activeParkourCourse.name() : "Parkour Course";
         previewSessions.put(player.getUUID(),
                 new PreviewSession(courseName, activeParkourLevel.dimension(), server.getTickCount()));
         parkourCheckpointIndex.put(player.getUUID(), -1);
         parkourReachedCheckpoints.put(player.getUUID(), new HashSet<>());
+        parkourCheckpointReachedTick.remove(player.getUUID());
+        parkourBestDistanceToNext.remove(player.getUUID());
+        parkourMovedPastStart.remove(player.getUUID());
         teleportToParkourSpot(player, activeParkourLevel, parkourSpawnPoint,
                 parkourSpawnYaw, parkourSpawnPitch);
+        giveParkourTools(player);
         player.sendSystemMessage(Component.literal(
                         "[Parkour] Practice run started: " + courseName
                                 + ". Checkpoints save automatically and void falls reset you — "
-                                + "reach the finish pad to complete! /relic stop to leave.")
+                                + "reach the finish pad to complete! Preview tools: slot 0 = "
+                                + "Checkpoint Reset, slot 8 = Restart Course. /relic stop to leave "
+                                + "(your real inventory is restored).")
                 .withStyle(ChatFormatting.AQUA));
         return true;
     }
@@ -2827,7 +3032,7 @@ public class TournamentManager {
             List<BlockPos> sequence = parkourCheckpointSequence();
             for (int i = idx + 1; i < sequence.size(); i++) {
                 BlockPos cp = sequence.get(i);
-                if (p.blockPosition().distSqr(cp) <= 9) {
+                if (ParkourCourse.isAtCheckpoint(p.getX(), p.getY(), p.getZ(), cp)) {
                     parkourCheckpointIndex.put(id, i);
                     parkourCheckpoints.put(id, cp);
                     Set<BlockPos> reached = parkourReachedCheckpoints
@@ -2876,6 +3081,9 @@ public class TournamentManager {
         parkourCheckpointIndex.remove(id);
         parkourReachedCheckpoints.remove(id);
         parkourResetCooldownTick.remove(id);
+        parkourCheckpointReachedTick.remove(id);
+        parkourBestDistanceToNext.remove(id);
+        parkourMovedPastStart.remove(id);
         returnPreviewer(server, id);
     }
 
@@ -2994,8 +3202,11 @@ public class TournamentManager {
      * normal relic/vanilla use is unaffected.
      */
     public InteractionResult onParkourItemUse(ServerPlayer sp, InteractionHand hand) {
-        if (sp == null || phase != Phase.RUNNING || mode != Mode.PARKOUR) return InteractionResult.PASS;
-        if (!isParticipant(sp.getUUID())) return InteractionResult.PASS;
+        if (sp == null) return InteractionResult.PASS;
+        UUID id = sp.getUUID();
+        boolean racing = phase == Phase.RUNNING && mode == Mode.PARKOUR && isParticipant(id);
+        boolean previewing = phase == Phase.IDLE && hasPreviewSession(id);
+        if (!racing && !previewing) return InteractionResult.PASS;
         ItemStack stack = sp.getItemInHand(hand);
         if (stack.isEmpty()) return InteractionResult.PASS;
         CustomData data = stack.get(DataComponents.CUSTOM_DATA);
@@ -3007,20 +3218,22 @@ public class TournamentManager {
 
         MinecraftServer server = sp.level().getServer();
         long now = server != null ? server.getTickCount() : 0L;
-        Long lastTick = parkourResetCooldownTick.get(sp.getUUID());
+        Long lastTick = parkourResetCooldownTick.get(id);
         if (lastTick != null && now - lastTick < 10L) {
             // Still consume the click: otherwise the client's prediction would
             // re-fire the tool on the next tick.
             return InteractionResult.SUCCESS;
         }
-        parkourResetCooldownTick.put(sp.getUUID(), now);
+        parkourResetCooldownTick.put(id, now);
 
         ServerLevel level = (ServerLevel) sp.level();
         if (tool.equals("restart")) {
-            UUID id = sp.getUUID();
             parkourCheckpointIndex.remove(id);
             parkourCheckpoints.remove(id);
             parkourReachedCheckpoints.remove(id);
+            parkourCheckpointReachedTick.remove(id);
+            parkourBestDistanceToNext.remove(id);
+            parkourMovedPastStart.remove(id);
             BlockPos spawn = parkourSpawnPoint != null
                     ? parkourSpawnPoint
                     : new BlockPos(0, RelicboundMod.CONFIG.parkourY + 1, 0);
@@ -3052,18 +3265,11 @@ public class TournamentManager {
     }
 
     private void awardWinner(MinecraftServer server, ServerPlayer winner) {
-        // Restore everyone first
+        // Restore everyone first; the arena teardown is deferred one tick so a
+        // cross-dimension return can settle its AreaMap/ChunkMap tickets before
+        // blocks are swept away.
         ServerLevel overworld = server.overworld();
-        for (Map.Entry<UUID, PlayerSnapshot> e : snapshots.entrySet()) {
-            ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
-            if (p != null) {
-                e.getValue().restore(p, server);
-                RelicboundMod.RELICS.onPlayerDeath(p);
-                vault.remove(e.getKey());
-            }
-        }
-        vault.save(server);
-        cleanupArena(overworld);
+        restoreSnapshots(server);
         creditFinished(server);
 
         if (winner != null) {
@@ -3080,22 +3286,145 @@ public class TournamentManager {
             }
             broadcast(server, winner.getName().getString() + " won the " + (grand ? "GRAND " : "") + mode.label + "!", ChatFormatting.GOLD);
         }
+        if (server.isRunning()) {
+            scheduleDeferredCleanup(server, overworld);
+        } else {
+            cleanupArena(overworld);
+            resetState();
+        }
+    }
+
+    /** Restores every participant snapshot and schedules a next-tick resync. */
+    private void restoreSnapshots(MinecraftServer server) {
+        for (Map.Entry<UUID, PlayerSnapshot> e : snapshots.entrySet()) {
+            ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
+            if (p == null) continue;
+            PlayerSnapshot snapshot = e.getValue();
+            snapshot.restore(p, server);
+            scheduleReturnVerify(p, snapshot);
+            RelicboundMod.RELICS.onPlayerDeath(p);
+            vault.remove(e.getKey());
+        }
+        vault.save(server);
+    }
+
+    /**
+     * Defers the parkour teardown for a tick. If anything still needs the
+     * active arena immediately (a new signup), {@link #cancelImmediate} is used
+     * instead.
+     */
+    public void cancel(MinecraftServer server) {
+        ServerLevel overworld = server.overworld();
+        restoreSnapshots(server);
+        if (phase == Phase.RUNNING && mode == Mode.PARKOUR && server.isRunning()) {
+            scheduleDeferredCleanup(server, overworld);
+        } else {
+            cleanupArena(overworld);
+            resetState();
+        }
+    }
+
+    /** Synchronous cancel used by /relic stop, shutdown and new signups. */
+    public void cancelImmediate(MinecraftServer server) {
+        ServerLevel overworld = server.overworld();
+        restoreSnapshots(server);
+        pendingTeleportVerifies.clear();
+        cleanupArena(overworld);
         resetState();
     }
 
-    public void cancel(MinecraftServer server) {
-        ServerLevel overworld = server.overworld();
-        for (Map.Entry<UUID, PlayerSnapshot> e : snapshots.entrySet()) {
-            ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
-            if (p != null) {
-                e.getValue().restore(p, server);
-                RelicboundMod.RELICS.onPlayerDeath(p);
-                vault.remove(e.getKey());
+    /** Queues a post-return verification one tick after the teleport. */
+    private void scheduleReturnVerify(ServerPlayer p, PlayerSnapshot snapshot) {
+        if (p == null) return;
+        pendingTeleportVerifies.add(new PendingTeleportVerify(
+                p.getUUID(), snapshot.dimension,
+                snapshot.returnPos.getX() + 0.5, snapshot.returnPos.getY() + 0.5,
+                snapshot.returnPos.getZ() + 0.5, snapshot.yRot, snapshot.xRot,
+                lastKnownTick + 1L));
+    }
+
+    private void scheduleDeferredCleanup(MinecraftServer server, ServerLevel level) {
+        pendingArenaCleanup = true;
+        pendingArenaCleanupTick = server.getTickCount() + 2L;
+        pendingArenaCleanupDimension = level != null ? level.dimension() : Level.OVERWORLD;
+    }
+
+    /** Runs queued cross-dimension resyncs and the deferred arena teardown. */
+    private void serviceDeferredWork(MinecraftServer server, long tick) {
+        if (!pendingTeleportVerifies.isEmpty()) {
+            Iterator<PendingTeleportVerify> it = pendingTeleportVerifies.iterator();
+            while (it.hasNext()) {
+                PendingTeleportVerify verify = it.next();
+                if (verify.dueTick() > tick) continue;
+                it.remove();
+                verifyReturnedPlayer(server, verify);
             }
         }
-        vault.save(server);
-        cleanupArena(overworld);
-        resetState();
+        if (pendingArenaCleanup && tick >= pendingArenaCleanupTick) {
+            pendingArenaCleanup = false;
+            ServerLevel level = pendingArenaCleanupDimension != null
+                    ? server.getLevel(pendingArenaCleanupDimension) : null;
+            if (level == null) level = server.overworld();
+            pendingArenaCleanupDimension = null;
+            cleanupArena(level);
+            resetState();
+        }
+    }
+
+    /**
+     * Re-applies the return teleport through the connection after installing
+     * chunk tickets, so VMP/AreaMap tracking cannot be left pointing at an
+     * unloaded chunk. Every step is wrapped because a disconnecting player must
+     * never take the server tick down.
+     */
+    private void verifyReturnedPlayer(MinecraftServer server, PendingTeleportVerify verify) {
+        try {
+            ServerPlayer p = server.getPlayerList().getPlayer(verify.playerId());
+            if (p == null) return;
+            ServerLevel dest = server.getLevel(verify.dimension());
+            if (dest == null) dest = server.overworld();
+            BlockPos pos = BlockPos.containing(verify.x(), verify.y(), verify.z());
+            dest.getChunkAt(pos);
+            if (p.level().dimension().equals(dest.dimension())) {
+                dest.getChunkSource().move(p);
+                p.connection.teleport(verify.x(), verify.y(), verify.z(),
+                        verify.yaw(), verify.pitch());
+                p.setDeltaMovement(Vec3.ZERO);
+                p.resetFallDistance();
+            } else if (p.level().dimension().equals(PARKOUR_DIMENSION)) {
+                p.teleportTo(dest, verify.x(), verify.y(), verify.z(), Set.of(),
+                        verify.yaw(), verify.pitch(), false);
+            }
+        } catch (Throwable t) {
+            RelicboundMod.LOGGER.warn("[Tourney] Could not resync returned player {}",
+                    verify.playerId(), t);
+        }
+    }
+
+    private void endPreviewOnDisconnect(MinecraftServer server, ServerPlayer player) {
+        if (server == null || player == null) return;
+        UUID id = player.getUUID();
+        previewSessions.remove(id);
+        previewReturns.remove(id);
+        parkourCheckpointIndex.remove(id);
+        parkourReachedCheckpoints.remove(id);
+        parkourCheckpointReachedTick.remove(id);
+        parkourBestDistanceToNext.remove(id);
+        parkourMovedPastStart.remove(id);
+        parkourResetCooldownTick.remove(id);
+        PreviewInventory saved = previewInventories.remove(id);
+        if (saved != null) saved.restore(player);
+    }
+
+    /** Restores any inventory snapshot whose stored return spot was already gone. */
+    private void restoreOrphanPreviewInventories(MinecraftServer server) {
+        if (server == null || previewInventories.isEmpty()) return;
+        for (UUID id : new ArrayList<>(previewInventories.keySet())) {
+            ServerPlayer p = server.getPlayerList().getPlayer(id);
+            if (p == null) continue;
+            PreviewInventory saved = previewInventories.remove(id);
+            if (saved != null) saved.restore(p);
+        }
     }
 
     private static Path arenaMarkerPath(MinecraftServer server) {
@@ -3417,11 +3746,36 @@ public class TournamentManager {
                 && level.canSeeSky(pos.above());
     }
 
+    /**
+     * A stored preview return is only trusted when its feet/head are not
+     * embedded in a collision shape. The saved spot itself does not need open
+     * sky (bases and caves are legitimate); it only fails for suffocation or
+     * out-of-world positions (the classic (0,0,0)-inside-deepslate bug).
+     */
+    private static boolean isPreviewReturnSafe(ServerLevel level, BlockPos feet, double exactY) {
+        if (feet.getY() < level.getMinY() || feet.getY() >= level.getMaxY()) return false;
+        if (isInsideCollision(level, feet, exactY)) return false;
+        BlockPos head = BlockPos.containing(feet.getX() + 0.5, exactY + 1.0, feet.getZ() + 0.5);
+        return !isInsideCollision(level, head, exactY + 1.0);
+    }
+
+    private static boolean isInsideCollision(ServerLevel level, BlockPos pos, double y) {
+        BlockState state = level.getBlockState(pos);
+        if (state.isAir()) return false;
+        net.minecraft.world.phys.shapes.VoxelShape shape =
+                state.getCollisionShape(level, pos);
+        if (shape.isEmpty()) return false;
+        double top = pos.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
+        return y < top - 1.0e-4;
+    }
+
     private void cleanupArena(ServerLevel level) {
         MinecraftServer server = level.getServer();
         // Restore previewers before anything is cleared, then make sure nobody
         // is left standing in the custom parkour dimension after a preview.
         returnPreviewers(server);
+        restoreOrphanPreviewInventories(server);
+        previewInventories.clear();
         evacuateParkourBystanders(server);
         // Clear transient items only; the preloaded .mca architecture stays.
         if (activeCoursePlacedInDimension && activeParkourLevel != null) {
@@ -3549,6 +3903,9 @@ public class TournamentManager {
         activeCoursePlacedInDimension = false;
         parkourCheckpointIndex.clear();
         parkourResetCooldownTick.clear();
+        parkourCheckpointReachedTick.clear();
+        parkourBestDistanceToNext.clear();
+        parkourMovedPastStart.clear();
         prebuiltBuildPlotCenters.clear();
         prebuiltBuildPlotRadius = 9;
         parkourFinish = null;
@@ -3684,8 +4041,14 @@ public class TournamentManager {
         activeCoursePlacedInDimension = false;
         previewReturns.clear();
         previewSessions.clear();
+        previewInventories.clear();
+        pendingArenaCleanup = false;
+        pendingArenaCleanupDimension = null;
         parkourCheckpointIndex.clear();
         parkourResetCooldownTick.clear();
+        parkourCheckpointReachedTick.clear();
+        parkourBestDistanceToNext.clear();
+        parkourMovedPastStart.clear();
         prebuiltBuildPlotCenters.clear();
         prebuiltBuildPlotRadius = 9;
         placedStructures.clear();

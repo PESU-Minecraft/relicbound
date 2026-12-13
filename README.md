@@ -86,8 +86,9 @@ Deployment-ready server files:
   `overrides/`); git-ignored and regenerated.
 - `pack/PESU-MC-S4-26.2.mrpack` — the packed Modrinth modpack; `verify_pack.py`
   and `verification.json` check it.
-- `dist/` — release outputs: `relicbound-1.0.0.jar`, the `.mrpack`, notes
-  and pack verification.
+- `dist/` — release outputs: `relicbound-1.0.0.jar`, the `.mrpack`, notes,
+  pack verification and the generated `PESU-MC-S4-26.2-client-mods.zip`
+  (78 flat JARs for Lunar/manual Fabric; git-ignored).
 - `ready-mods/` — legacy staging folder of downloaded mod JARs.
 
 ### `tools/`
@@ -277,19 +278,60 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   and saves remain compatible.
 
 ### Client anti-cheat
-- On join, clients send their loaded Fabric mod IDs and SHA-256 JAR hashes.
-- Blocks Freecam, X-Ray, CameraTweaks, Meteor, Baritone, Wurst, and similar.
+- On join, clients send their loaded Fabric mod IDs, SHA-256 JAR hashes, JAR
+  owner mod IDs and JAR filenames.
+- The default **Option A** handshake is a three-layer check:
+  - **Core integrity** (`requireCoreJarIntegrity=true`): the core mods in
+    `requiredCoreModIds` (`relicbound`, `bettercombat`, `xaerominimap`,
+    `xaeroworldmap`, `openpartiesandclaims`) must all be loaded and every JAR
+    owned by Relicbound or a required core mod must match a pinned SHA-256.
+    Missing or modified core JARs are rejected with
+    `missing required mod: <id>` / `modified core JAR` messages.
+  - **Blacklist** (always enforced): `blockedModIds` plus built-in cheat tokens
+    (Freecam, X-Ray, Meteor, Baritone, Wurst, Aristois, LiquidBounce,
+    Seedcracker, ESP clients, KillAura, auto-clickers, …) are checked against
+    every mod ID, JAR owner and lowercased JAR filename. A `Wurst-Client.jar`
+    whose `fabric.mod.json` claims a harmless ID is still rejected.
+  - **Audit** (`[ModCheck] AUDIT`): accepted clients that bring extra
+    non-core mods/JARs (Lunar's bundled `sodium`/`iris`, ReplayMod, Litematica,
+    BetterF3, …) are logged for online OPs instead of being kicked.
 - The client retries the handshake every 2s until the server acknowledges it,
   then stops; this survives EasyAuth dropping custom payloads before `/login`.
   Unacknowledged clients are kicked after 90 seconds on dedicated servers
   (leaves headroom for EasyAuth's 60s manual registration window and slow JAR
   hashing).
-- Optional strict whitelist mode for exact mod IDs and JAR hashes. In strict
-  mode a client that omits its JAR hashes is rejected; keep both
-  `allowedModIds` and `allowedJarHashes` populated. This is a deterrent, not a
-  cryptographic attestation: a modified client controls the list and hashes it
-  reports, so the server cannot prove a client's mods. Use a server-side
-  anti-cheat (GrimAC is included in the pack) for enforcement.
+- Optional `strictWhitelistMode=true` restores the exact-pack mode: every
+  non-optional mod ID must be in `allowedModIds` and every JAR hash in
+  `allowedJarHashes`; a client that omits its JAR hashes is rejected. Keep both
+  lists populated before enabling it. This is a deterrent, not a cryptographic
+  attestation: a modified client controls the list and hashes it reports, so
+  the server cannot prove a client's mods. Use a server-side anti-cheat
+  (GrimAC is included in the pack) for enforcement.
+- `allowedOptionalModIds` remains a narrow escape hatch for an explicitly
+  trusted optional mod with an unpinned JAR hash. Required core IDs, protected
+  loader IDs and every `blockedModIds` entry can never be waived this way.
+
+### Maps, claims and quality of life
+
+The S4 client pack ships **Xaero's Minimap 26.6.3** and **Xaero's World Map
+1.47.3** with **Open Parties and Claims 0.34.1**:
+
+- **Fair-Play mode** hides the global player radar and cave maps while still
+  showing party and mutual-ally markers shared through OPAC. Enable it with
+  `enforceXaeroFairPlay=true` (default in `server/config/relicbound.json`).
+- Press **`G`** for the OPAC party screen (the main OPAC menu binds apostrophe
+  **`'`**). Drag on the Xaero World Map to claim chunks; the server syncs all
+  claims (`claimsSynchronization = "ALL"`) so the map can draw the claim overlay.
+- Party members and mutual allies stay visible on the minimap/world map through
+  OPAC's location sharing. Defaults for a fresh world live in
+  `server/config/openpartiesandclaims-default-player-config.toml`.
+
+The pack also adds **Mouse Tweaks**, **Inventory Sorting**, **Zoomify**,
+**Better Advancements**, **Chat Heads**, **Ping Wheel**, **Tom's Simple
+Storage**, **Farmer's Delight**, **Universal Shops** (server-side shop blocks),
+**Trade Cycling**, **Macaw's Furniture**, and **Friends & Foes**. These are
+modded content/QoL only; none grants an information advantage beyond the
+server-approved map/claims setup.
 
 ## Installation
 
@@ -308,7 +350,7 @@ folder outside the git checkout** so the world, logs and secrets never enter
 version control (this guide uses `/srv/minecraft/pesu-mc-s4`).
 
 ```bash
-# 1. Populate server/mods (80 jars, SHA-512-verified against the manifest)
+# 1. Populate server/mods (88 jars, SHA-512-verified against the manifest)
 sh server/sync-mods.sh
 
 # 2. Copy the bundle to the runtime folder, outside the repo
@@ -338,11 +380,12 @@ journalctl -u pesu-mc-s4 -f          # logs
 
 | Area | File | What to set |
 | --- | --- | --- |
-| Admission | `server/server.properties` | Mode B offline (`online-mode=false`, `enforce-secure-profile=false`) **and** `white-list=true` + `enforce-whitelist=true`; `max-world-size=5000` (radius) and `spawn-protection=16`; keep `enable-rcon=false` / `enable-query=false`. |
+| Admission | `server/server.properties` | Mode B offline (`online-mode=false`, `enforce-secure-profile=false`) **and** `white-list=true` + `enforce-whitelist=true`; `max-players=50`, `difficulty=hard`, `allow-flight=true` (Hang Glider), `max-world-size=5000` (radius) and `spawn-protection=16`; keep `enable-rcon=false` / `enable-query=false`. |
+| Maps / claims | `server/config/openpartiesandclaims-server.toml` + `openpartiesandclaims-default-player-config.toml` | Keep parties and claims enabled with `claimsSynchronization = "ALL"`; the default player config seeds party/mutual-ally location sharing so Xaero markers work under Fair-Play. |
 | Auth | `server/config/EasyAuth/{main,extended}.conf` | Keep `relicbound:mod_check` in `allowed-custom-packets`, `min-password-length=6`, username-spoof protection, and only enable `hide-player-coords` after the world spawn is verified safe. |
 | Permissions | `server/config/luckperms/setup-groups.txt` | Paste the `default` / `mod` / `admin` groups into the console; minecraft command levels still come from `ops.json` (OP 2 for event staff). |
 | Anticheat | `server/config/GrimAC/punishments.yml` | Keep the Day-1 campus Wi-Fi rules alert-heavy (`[alert]`/`[log]`) with **no auto-ban**; review flags manually. |
-| Mod config | `server/config/relicbound.json` | `strictWhitelistMode=true`, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). |
+| Mod config | `server/config/relicbound.json` | Option A defaults (`strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds`), expanded `blockedModIds`, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), `parkourDurationMinutes=10`, and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). Set `strictWhitelistMode=true` only for an exact-pack event. |
 | Discord | `server/config/simple-discord-link/simple-discord-link.toml` | **MUST stay disabled/blank in git** (`enabled=false`, empty token/webhooks/IDs); add the bot token and channel IDs **only on the live host**, never in a commit. |
 | Pre-generation | console | `chunky world minecraft:overworld`, then `chunky center <x> <z>`, `chunky radius <blocks>`, `chunky start`. Chunky is server-only and must not enter the client allowlist or pack. |
 | Public address | `pack/extracted/overrides/servers.dat` + `.mrpack` | Stamp the real host/domain with `python3 tools/set-pack-server.py "<Name>" "<host[:port]>"`, then ship the regenerated pack. Commit only the `play.example.invalid` placeholder. |
@@ -405,12 +448,14 @@ after the match, restoring any pre-existing blocks. Set `useStructureArenas` to
 `false` to use the procedural octagonal colosseum instead. See
 `THIRD_PARTY_NOTICES.md` for the MIT attribution.
 
-The **Parkour** event runs in the preloaded **`relicbound:parkour`** void
-dimension (Option 1) with two short ~60–90 s races: **`line`** (*Parkour Line*,
-CurseForge `1384111`) and **`spiral`** (*Tryzz's Parkour Spiral*, CurseForge
-`1262775`). The dimension region files ship in
-`server/parkour-world/parkour-regions.tar.gz`; install them during server setup
-with `sh server/install-parkour-dimension.sh <world_dir>` so
+The **Parkour** event runs in the preloaded, permanently mob-free
+**`relicbound:parkour`** void dimension (Option 1) with two full courses and a
+**10:00** race timer: **`line`** (*Parkour Line*, CurseForge `1384111`) and
+**`spiral`** (*Tryzz's Parkour Spiral*, CurseForge `1262775`). Natural spawns
+are blocked by `ParkourMobBlockMixin`, and any mob saved in an old region file
+is discarded on chunk load, so the dimension stays clean. The dimension region
+files ship in `server/parkour-world/parkour-regions.tar.gz`; install them during
+server setup with `sh server/install-parkour-dimension.sh <world_dir>` so
 `<world>/dimensions/relicbound/parkour/region/*.mca` exist alongside a normal
 `sh server/sync-mods.sh` run. The script never writes to the Overworld
 `<world>/region/`. A random course is picked each event by default; list ids in
@@ -564,21 +609,47 @@ or `/kit reset`.
   "parkourSpawn": "",
   "parkourCheckpoints": [],
   "parkourFinish": "",
-  "useStructureBuildPlots": false,
+  "useStructureBuildPlots": true,
   "buildPlotStructure": "relicbound:build_plot/single_plot",
   "buildPlotSpacing": 28,
   "buildPlotSlots": 20,
   "enableClientModCheck": true,
   "strictWhitelistMode": false,
-  "allowedModIds": [],
-  "allowedJarHashes": []
+  "requireCoreJarIntegrity": true,
+  "requiredCoreModIds": ["relicbound", "bettercombat", "xaerominimap", "xaeroworldmap", "openpartiesandclaims"],
+  "parkourDurationMinutes": 10,
+  "enforceXaeroFairPlay": true,
+  "blockedModIds": ["freecam", "xray", "meteor-client", "baritone", "wurst", "aristois", "liquidbounce", "chestesp", "seedcracker", "killaura", "..."],
+  "allowedModIds": ["...158 Fabric mod IDs..."],
+  "allowedJarHashes": ["...78 SHA-256 hashes..."],
+  "allowedOptionalModIds": []
 }
 ```
 
-To enforce an exact client modpack, set `strictWhitelistMode` to `true` and
-populate `allowedModIds` / `allowedJarHashes` with the official pack values.
-Leave the lists empty to keep only the built-in blacklist active. The check
-only runs on dedicated servers; local integrated/LAN worlds are skipped.
+The default **Option A** profile (`strictWhitelistMode: false` +
+`requireCoreJarIntegrity: true`) enforces the required core mods and pins every
+core JAR hash, while allowing extra non-core client mods. Accepted additions are
+logged as `[ModCheck] AUDIT <player> joined with extra client mods (...)` and
+reported to online OPs, so staff can spot a modified client without kicking a
+Lunar/ReplayMod user. To enforce an exact client modpack for a competitive
+event, set `strictWhitelistMode` to `true` and keep `allowedModIds` /
+`allowedJarHashes` populated with the official pack values. Leaving both lists
+empty keeps only the blacklist and core-integrity layers active. The check only
+runs on dedicated servers; local integrated/LAN worlds are skipped.
+
+`allowedOptionalModIds` is the narrow trusted-optional escape hatch: a mod's
+JAR hash may be unpinned, but required core IDs, protected loader IDs and every
+`blockedModIds` entry can never be waived. Keep it empty for a uniform launch.
+
+Lunar Client and manual Fabric users can generate the flat drop-in zip with
+`python3 pack/export_client_mods_zip.py`; it verifies the 77 Modrinth client
+JARs against `modrinth.index.json` SHA-512, adds the Relicbound override, and
+writes `dist/PESU-MC-S4-26.2-client-mods.zip` (78 JARs at the zip root) for
+copying straight into `mods/`.
+
+`enforceXaeroFairPlay` makes the server request Xaero Fair-Play mode, hiding the
+global player radar and cave maps while leaving OPAC party/mutual-ally markers
+shared through the claim/party system.
 
 ### Weapon tuning (`relics.json`)
 
@@ -646,10 +717,10 @@ the preloaded `relicbound:parkour` courses `line` (Parkour Line) and `spiral`
 (Tryzz's Parkour Spiral). Set it to `false` to use the gap-free procedural
 **Sky Gauntlet** fallback instead.
 
-`useStructureBuildPlots` defaults to `false`: tournaments use the open,
-lighted procedural glass plots so competitors can see each other while voting.
-Set it to `true` to paste the bundled `build_plot/single_plot` structure
-instead.
+`useStructureBuildPlots` defaults to `true`: tournament Build Challenges paste
+the bundled `build_plot/single_plot` structure. Set it to `false` to use the
+open, lighted procedural glass plots instead (competitors can see each other
+while voting).
 
 ## Build
 

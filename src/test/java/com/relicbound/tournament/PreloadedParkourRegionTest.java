@@ -111,47 +111,125 @@ class PreloadedParkourRegionTest {
             AnvilRegion region = regionFor(regions, finish.x(), finish.z());
             assertNotNull(region, "no region loaded for " + course.id());
             String under = region.block(finish.x(), finish.y() - 1, finish.z());
-            String feet = region.block(finish.x(), finish.y(), finish.z());
+            String at = region.block(finish.x(), finish.y(), finish.z());
             String head = region.block(finish.x(), finish.y() + 1, finish.z());
             assertFalse(under.equals("minecraft:air") || PASSABLE.contains(under),
                     "course '" + course.id() + "' finish " + finish
                             + " has no solid ground under it (" + under + ")");
-            assertTrue(PASSABLE.contains(feet),
-                    "course '" + course.id() + "' finish feet block is " + feet);
-            assertTrue(PASSABLE.contains(head),
-                    "course '" + course.id() + "' finish head block is " + head);
-            assertTrue(ParkourCourse.isWithinFinish(finish.x(), finish.y(), finish.z(),
+            if (PASSABLE.contains(at)) {
+                assertTrue(PASSABLE.contains(head),
+                        "course '" + course.id() + "' finish head block is " + head);
+            } else {
+                // The finish Y may be the top surface of a solid trophy pad
+                // (the line's 3x3 gold pad), so a player stands at Y+1.
+                assertTrue(at.endsWith("gold_block"),
+                        "course '" + course.id() + "' finish pad is " + at);
+                assertTrue(PASSABLE.contains(head),
+                        "course '" + course.id() + "' finish standing space is " + head);
+            }
+            assertTrue(ParkourCourse.isWithinFinish(finish.x(), finish.y() + 1, finish.z(),
                             finish.x(), finish.y(), finish.z(), finish.radius()),
-                    "course '" + course.id() + "' own finish centre must pass detection");
+                    "course '" + course.id() + "' finish must detect a player standing on its pad");
         }
 
         ParkourCourse line = ParkourCourse.findById("line").orElseThrow();
+        assertEquals(new ParkourCourse.Finish(1000, 101, 1389, 3.5), line.finish(),
+                "line's finish must sit on the real 3x3 gold End trophy pad");
         AnvilRegion lineRegion = regionFor(regions, line.finish().x(), line.finish().z());
-        assertEquals("minecraft:gold_block",
-                lineRegion.block(line.finish().x(), line.finish().y() - 1, line.finish().z()),
-                "the line finish must stand on the celebratory gold pad");
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                assertEquals("minecraft:gold_block",
+                        lineRegion.block(line.finish().x() + dx, line.finish().y(),
+                                line.finish().z() + dz),
+                        "line finish must be a 3x3 gold pad at " + (line.finish().x() + dx)
+                                + "," + line.finish().y() + "," + (line.finish().z() + dz));
+            }
+        }
 
         ParkourCourse spiral = ParkourCourse.findById("spiral").orElseThrow();
-        assertEquals(new ParkourCourse.Finish(76, 66, -12, 3.0), spiral.finish(),
-                "spiral's finish must sit on the summit beacon pad, not the stair below it");
+        assertEquals(new ParkourCourse.Finish(36, 264, -27, 3.5), spiral.finish(),
+                "spiral's finish must sit on the real summit trophy pad, not a stair below it");
         AnvilRegion spiralRegion = regionFor(regions, spiral.finish().x(), spiral.finish().z());
-        assertEquals("minecraft:beacon",
-                spiralRegion.block(spiral.finish().x(), spiral.finish().y() - 1,
-                        spiral.finish().z()),
-                "spiral's finish must be supported by the summit beacon block");
+        assertEquals("minecraft:light_weighted_pressure_plate",
+                spiralRegion.block(spiral.finish().x(), spiral.finish().y(), spiral.finish().z()),
+                "spiral's summit finish must be the gold-plate trophy pad");
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                assertEquals("minecraft:gold_block",
+                        spiralRegion.block(spiral.finish().x() + dx, spiral.finish().y() - 1,
+                                spiral.finish().z() + dz),
+                        "spiral finish must be supported by a 3x3 gold trophy pad");
+            }
+        }
+    }
+
+    @Test
+    void checkpointCoordinatesSitOnGatePlates() throws IOException {
+        Map<String, AnvilRegion> regions = loadArchive();
+
+        ParkourCourse line = ParkourCourse.findById("line").orElseThrow();
+        assertEquals(6, line.checkpoints().size(),
+                "line must expose all six stage gate pressure plates");
+        int[] lineGates = {1067, 1127, 1181, 1236, 1295, 1350};
+        for (int i = 0; i < line.checkpoints().size(); i++) {
+            ParkourCourse.Checkpoint cp = line.checkpoints().get(i);
+            assertEquals(1000, cp.x());
+            assertEquals(103, cp.y(), "line gate plates sit at y=103");
+            assertEquals(lineGates[i], cp.z());
+            AnvilRegion region = regionFor(regions, cp.x(), cp.z());
+            assertEquals("minecraft:light_weighted_pressure_plate",
+                    region.block(cp.x(), cp.y(), cp.z()),
+                    "line checkpoint " + (i + 1) + " must be a real gate plate");
+            assertFalse(region.block(cp.x(), cp.y() - 1, cp.z()).equals("minecraft:air"),
+                    "line checkpoint " + (i + 1) + " must sit on the gate facade");
+        }
+
+        ParkourCourse spiral = ParkourCourse.findById("spiral").orElseThrow();
+        assertEquals(5, spiral.checkpoints().size(),
+                "spiral must expose all five stage gold plates");
+        for (int i = 0; i < spiral.checkpoints().size(); i++) {
+            ParkourCourse.Checkpoint cp = spiral.checkpoints().get(i);
+            AnvilRegion region = regionFor(regions, cp.x(), cp.z());
+            assertEquals("minecraft:light_weighted_pressure_plate",
+                    region.block(cp.x(), cp.y(), cp.z()),
+                    "spiral checkpoint " + (i + 1) + " must be a real gold plate");
+            assertEquals("minecraft:gold_block",
+                    region.block(cp.x(), cp.y() - 1, cp.z()),
+                    "spiral checkpoint " + (i + 1) + " must sit on a gold plate");
+        }
+    }
+
+    @Test
+    void lineEndSectionKeepsAFloorLevelLane() throws IOException {
+        Map<String, AnvilRegion> regions = loadArchive();
+        AnvilRegion region = regionFor(regions, 1000, 1384);
+        // The end slalom is decorative walls with narrow lanes; these surgical
+        // 2-high openings keep an Adventure-mode path at feet y=101.
+        int[][] arches = {{1000, 1377}, {1000, 1384}, {1001, 1386}};
+        for (int[] arch : arches) {
+            for (int y = 101; y <= 102; y++) {
+                String block = region.block(arch[0], y, arch[1]);
+                assertTrue(PASSABLE.contains(block),
+                        "end arch at " + arch[0] + "," + y + "," + arch[1]
+                                + " must be walkable, got " + block);
+            }
+        }
+        // Gate 1067's bamboo approach must stay a <=1-block staircase.
+        assertEquals("minecraft:bamboo_planks", region.block(1000, 101, 1064));
+        assertEquals("minecraft:bamboo_block", region.block(1000, 102, 1065));
     }
 
     @Test
     void finishDetectionIsGenerousButBounded() {
-        // 3.5-block fallback radius around (1000, 101, 1294).
-        assertTrue(ParkourCourse.isWithinFinish(1003, 101, 1294, 1000, 101, 1294, 3.0));
-        assertTrue(ParkourCourse.isWithinFinish(1000, 105, 1294, 1000, 101, 1294, 3.0));
-        assertTrue(ParkourCourse.isWithinFinish(1000, 99, 1294, 1000, 101, 1294, 3.0));
-        assertFalse(ParkourCourse.isWithinFinish(1000, 98, 1294, 1000, 101, 1294, 3.0),
+        // 3.5-block fallback radius around (1000, 101, 1389).
+        assertTrue(ParkourCourse.isWithinFinish(1003, 101, 1389, 1000, 101, 1389, 3.0));
+        assertTrue(ParkourCourse.isWithinFinish(1000, 105, 1389, 1000, 101, 1389, 3.0));
+        assertTrue(ParkourCourse.isWithinFinish(1000, 99, 1389, 1000, 101, 1389, 3.0));
+        assertFalse(ParkourCourse.isWithinFinish(1000, 98, 1389, 1000, 101, 1389, 3.0),
                 "more than two blocks below the pad must not finish");
-        assertFalse(ParkourCourse.isWithinFinish(1000, 106, 1294, 1000, 101, 1294, 3.0),
+        assertFalse(ParkourCourse.isWithinFinish(1000, 106, 1389, 1000, 101, 1389, 3.0),
                 "more than four blocks above the pad must not finish");
-        assertFalse(ParkourCourse.isWithinFinish(1005, 101, 1294, 1000, 101, 1294, 2.5),
+        assertFalse(ParkourCourse.isWithinFinish(1005, 101, 1389, 1000, 101, 1389, 2.5),
                 "a player six blocks away must not finish");
     }
 
@@ -159,7 +237,7 @@ class PreloadedParkourRegionTest {
     private static List<Box> courseBoxes() {
         return List.of(
                 new Box(985, 90, 985, 1015, 130, 1400),   // line: spawn -> End trophy pad
-                new Box(-10, 0, -62, 92, 80, 25));        // spiral: tower + summit
+                new Box(-10, -64, -62, 92, 280, 25));     // spiral: tower + summit
     }
 
     private static AnvilRegion regionFor(Map<String, AnvilRegion> regions, int x, int z) {

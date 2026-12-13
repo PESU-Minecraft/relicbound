@@ -61,7 +61,7 @@ rsync -av --delete server/ minecraft@play.example.org:/srv/minecraft/pesu-mc-s4/
 cd /srv/minecraft/pesu-mc-s4
 echo "eula=true" > eula.txt          # read the EULA first
 sh sync-mods.sh                      # downloads + SHA-512-verifies every manifest row
-ls mods/*.jar | wc -l                # expect 80 (Chunky 1.5.116 is one of them)
+ls mods/*.jar | wc -l                # expect 88 (Chunky 1.5.116 is one of them)
 # After world/ exists (first boot or pre-created), install the preloaded
 # relicbound:parkour dimension regions. This never writes to world/region/.
 sh install-parkour-dimension.sh world
@@ -70,9 +70,11 @@ sh install-parkour-dimension.sh world
 - [ ] `sync-mods.sh` ends with `Server mods are complete.`
 - [ ] `server/mods/Chunky-Fabric-1.5.116.jar` is present and SHA-512 matches the manifest.
 - [ ] `server/mods/` has **no** duplicate mod IDs (Fabric aborts on duplicates).
-- [ ] `config/relicbound.json` has `strictWhitelistMode=true` and the 62 client JAR hashes.
+- [ ] `config/relicbound.json` has `strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds` (relicbound/bettercombat/xaerominimap/xaeroworldmap/openpartiesandclaims), expanded `blockedModIds`, `parkourDurationMinutes=10`, `enforceXaeroFairPlay=true`, `useStructureBuildPlots=true`, 158 allowed IDs and the 78 client JAR hashes.
 - [ ] **Chunky is not in the client allowlist** and not in `pack/`. Chunky is server-only.
 - [ ] `install-parkour-dimension.sh` installed `r.0.-1.mca`, `r.0.0.mca`, `r.1.1.mca`, `r.1.2.mca` under `world/dimensions/relicbound/parkour/region/`; `world/region/` is untouched.
+- [ ] The parkour dimension is mob-free (no saved `entities/*.mca` mobs) and races use the full Line/Spiral courses with the **10:00** timer.
+- [ ] `python3 pack/export_client_mods_zip.py` wrote `dist/PESU-MC-S4-26.2-client-mods.zip`; `unzip -tq` passes and it contains **78** `.jar` files flat at the zip root (Lunar/manual Fabric installs).
 - [ ] `relic selftest` reports `[Relicbound] Self-test PASSED` and confirms `relicbound:parkour` plus the `line` and `spiral` courses are present.
 
 ### 1.3 Mode B `server.properties`
@@ -82,6 +84,9 @@ online-mode=false
 enforce-secure-profile=false
 white-list=true
 enforce-whitelist=true
+difficulty=hard
+allow-flight=true
+max-players=50
 max-world-size=5000
 spawn-protection=16
 server-ip=
@@ -97,6 +102,8 @@ pause-when-empty-seconds=60
       the public address. Never put a private/public IP in the committed template.
 - [ ] `max-world-size=5000` is a **radius** cap (10,000 blocks across), enough for the
       Week 1→3 border schedule without a restart.
+- [ ] `difficulty=hard` is the season setting; `allow-flight=true` prevents Hang Glider
+      false kicks; `max-players=50` is the public-launch cap.
 
 ### 1.4 Whitelist and ops
 

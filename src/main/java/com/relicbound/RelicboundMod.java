@@ -28,6 +28,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -172,6 +173,16 @@ public class RelicboundMod implements ModInitializer {
 
         ServerEntityEvents.ENTITY_LOAD.register((entity, world) ->
                 RELICS.onEntityLoad(entity, world));
+
+        // Parkour backstop: natural spawns are blocked by ParkourMobBlockMixin,
+        // but mobs already saved in the .mca (e.g. the Spiral's shulkers) are
+        // discarded as soon as their chunk loads. Players are not Mobs.
+        ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
+            if (entity instanceof net.minecraft.world.entity.Mob
+                    && world.dimension().equals(TournamentManager.PARKOUR_DIMENSION)) {
+                entity.discard();
+            }
+        });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (STATE == null) return;
@@ -468,11 +479,19 @@ public class RelicboundMod implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             TOURNAMENTS.restoreVaultOnJoin(server, handler.player);
             DUELS.onPlayerJoin(server, handler.player);
+            // Best-effort early notice; the handshake pass below repeats it once
+            // EasyAuth has let the player through and chat is guaranteed to work.
+            sendXaeroFairPlay(handler.player);
             if (CONFIG.enableClientModCheck && server.isDedicatedServer()) {
                 pendingModChecks.put(handler.player.getUUID(),
                         System.currentTimeMillis() + MOD_CHECK_TIMEOUT_MILLIS);
             }
         });
+
+        // Re-send the Fair-Play notice after any dimension change so it is not
+        // lost on respawn/portal transitions.
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL.register(
+                (player, origin, destination) -> sendXaeroFairPlay(player));
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             java.util.UUID uuid = handler.player.getUUID();
@@ -513,20 +532,61 @@ public class RelicboundMod implements ModInitializer {
         java.util.List<String> mismatches = com.relicbound.util.ModWhitelist.evaluate(
                 payload.modIds(),
                 payload.jarHashes(),
+                payload.jarOwners(),
+                payload.jarNames(),
                 CONFIG.blockedModIds,
                 CONFIG.allowedModIds,
+                CONFIG.allowedOptionalModIds,
+                CONFIG.requiredCoreModIds,
                 CONFIG.allowedJarHashes,
-                CONFIG.strictWhitelistMode);
+                CONFIG.strictWhitelistMode,
+                CONFIG.requireCoreJarIntegrity);
 
         if (mismatches.isEmpty()) {
             // Tell the client to stop retrying, even if EasyAuth dropped the
             // first few pre-auth attempts.
             sendModCheckAck(player);
-            if (verifiedClients.add(player.getUUID())) {
-                LOGGER.info("[AntiCheat] Verified {} ({} mods, {} JAR hashes)",
+            sendXaeroFairPlay(player);
+
+            com.relicbound.util.ModWhitelist.AuditReport audit =
+                    com.relicbound.util.ModWhitelist.collectAuditReport(
+                            payload.modIds(),
+                            payload.jarHashes(),
+                            payload.jarOwners(),
+                            payload.jarNames(),
+                            CONFIG.allowedModIds,
+                            CONFIG.allowedOptionalModIds,
+                            CONFIG.allowedJarHashes);
+            boolean firstVerification = verifiedClients.add(player.getUUID());
+
+            if (!audit.isEmpty()) {
+                LOGGER.info("[ModCheck] AUDIT {} joined with extra client mods ({}): {} | extra JARs ({}): {}",
                         player.getName().getString(),
-                        payload.modIds().size(),
-                        payload.jarHashes() == null ? 0 : payload.jarHashes().size());
+                        audit.extraModIds().size(), audit.extraModIds(),
+                        audit.extraJars().size(), audit.extraJars());
+                if (firstVerification) {
+                    notifyOpsOfAudit(server, player, audit);
+                }
+            }
+
+            if (firstVerification) {
+                java.util.List<String> usedOpt =
+                        com.relicbound.util.ModWhitelist.extractUsedOptionalModIds(
+                                payload.modIds(),
+                                CONFIG.allowedModIds,
+                                CONFIG.allowedOptionalModIds);
+                if (usedOpt.isEmpty()) {
+                    LOGGER.info("[AntiCheat] Verified {} ({} mods, {} JAR hashes)",
+                            player.getName().getString(),
+                            payload.modIds().size(),
+                            payload.jarHashes() == null ? 0 : payload.jarHashes().size());
+                } else {
+                    LOGGER.info("[AntiCheat] Verified {} ({} mods, {} JAR hashes; optional: {})",
+                            player.getName().getString(),
+                            payload.modIds().size(),
+                            payload.jarHashes() == null ? 0 : payload.jarHashes().size(),
+                            usedOpt);
+                }
             }
             return;
         }
@@ -538,8 +598,62 @@ public class RelicboundMod implements ModInitializer {
                 buildMismatchMessage(mismatches)));
     }
 
-    private static void sendModCheckAck(ServerPlayer player) {
-        if (!ServerPlayNetworking.canSend(player, ModCheckAckPayload.TYPE)) {
+    /**
+     * Sends the (intentionally invisible-to-vanilla) colour-code notice that
+     * Xaero's minimap clients render as their Fair-Play badge. Only dedicated
+     * servers send it, and only while the config flag is enabled.
+     */
+    private static void sendXaeroFairPlay(ServerPlayer player) {
+        if (player == null) return;
+        if (CONFIG == null || !CONFIG.enforceXaeroFairPlay) return;
+        var server = player.level().getServer();
+        if (server == null || !server.isDedicatedServer()) return;
+        player.sendSystemMessage(net.minecraft.network.chat.Component.literal("§f§a§i§r§x§a§e§r§o"), false);
+    }
+
+    /**
+     * Option A audit notice: OPs see accepted-but-extra client mods/JARs without
+     * the player being kicked. The extra lists are already sorted/deduped and
+     * capped so the chat line stays readable.
+     */
+    private static void notifyOpsOfAudit(net.minecraft.server.MinecraftServer server,
+                                         ServerPlayer source,
+                                         com.relicbound.util.ModWhitelist.AuditReport audit) {
+        if (server == null || audit == null || audit.isEmpty()) return;
+        String extras = audit.extraModIds().size() > 8
+                ? audit.extraModIds().subList(0, 8) + " +" + (audit.extraModIds().size() - 8)
+                : String.valueOf(audit.extraModIds());
+        String extraJars = audit.extraJars().size() > 5
+                ? audit.extraJars().subList(0, 5) + " +" + (audit.extraJars().size() - 5)
+                : String.valueOf(audit.extraJars());
+        net.minecraft.network.chat.Component message =
+                net.minecraft.network.chat.Component.literal("[ModCheck] ")
+                        .withStyle(net.minecraft.ChatFormatting.DARK_GRAY)
+                        .append(net.minecraft.network.chat.Component.literal(
+                                        source.getName().getString())
+                                .withStyle(net.minecraft.ChatFormatting.YELLOW))
+                        .append(net.minecraft.network.chat.Component.literal(
+                                        " extra mods (" + audit.extraModIds().size() + "): ")
+                                .withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
+                        .append(net.minecraft.network.chat.Component.literal(extras)
+                                .withStyle(net.minecraft.ChatFormatting.YELLOW))
+                        .append(net.minecraft.network.chat.Component.literal(
+                                        " | extra JARs (" + audit.extraJars().size() + "): ")
+                                .withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
+                        .append(net.minecraft.network.chat.Component.literal(extraJars)
+                                .withStyle(net.minecraft.ChatFormatting.YELLOW));
+        for (ServerPlayer op : server.getPlayerList().getPlayers()) {
+            if (op == null || op.getUUID().equals(source.getUUID())) continue;
+            boolean isOp = op.permissions().hasPermission(
+                    net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)
+                    || server.getPlayerList().isOp(op.nameAndId());
+            if (isOp) {
+                op.sendSystemMessage(message, false);
+            }
+        }
+    }
+
+    private static void sendModCheckAck(ServerPlayer player) {        if (!ServerPlayNetworking.canSend(player, ModCheckAckPayload.TYPE)) {
             LOGGER.warn("[AntiCheat] Cannot ack mod check for {}: client has not negotiated the channel yet.",
                     player.getName().getString());
             return;

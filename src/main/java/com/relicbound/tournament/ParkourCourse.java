@@ -2,6 +2,7 @@ package com.relicbound.tournament;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import net.minecraft.core.BlockPos;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -77,6 +78,29 @@ public record ParkourCourse(
         double dx = px - fx;
         double dz = pz - fz;
         return dx * dx + dz * dz <= r * r;
+    }
+
+    /** Horizontal checkpoint radius (blocks) shared by races and practice. */
+    public static final double CHECKPOINT_RADIUS = 3.5;
+    /** Maximum steps above a checkpoint plate that still count as standing on it. */
+    public static final double CHECKPOINT_MAX_ABOVE = 4.0;
+    /** Maximum steps below a checkpoint plate that still count as landing on it. */
+    public static final double CHECKPOINT_MAX_BELOW = 2.0;
+
+    /**
+     * Generous checkpoint test used by both tournament races and solo practice.
+     * A player walking or jumping onto a gate pressure plate (the plate block is
+     * at {@code cp.getY()}, so their feet are one block higher) must always
+     * trigger. Horizontal distance uses the block coordinates directly, so a
+     * wide 4-block gap is deliberately excluded.
+     */
+    public static boolean isAtCheckpoint(double px, double py, double pz, BlockPos cp) {
+        if (cp == null) return false;
+        double dx = px - cp.getX();
+        double dz = pz - cp.getZ();
+        if (dx * dx + dz * dz > CHECKPOINT_RADIUS * CHECKPOINT_RADIUS) return false;
+        double dy = py - cp.getY();
+        return dy >= -CHECKPOINT_MAX_BELOW && dy <= CHECKPOINT_MAX_ABOVE;
     }
 
     public ParkourCourse {

@@ -10,15 +10,15 @@ production copy is `server/config/relicbound.json`.
 
 | Item | State |
 | --- | --- |
-| Server mod set | **Complete** — 80 jars, every jar verified against `server/mods-manifest.tsv` (SHA-512); Chunky is server-only and upgraded to `1.5.116` |
+| Server mod set | **Complete** — 88 jars, every jar verified against `server/mods-manifest.tsv` (SHA-512); Chunky is server-only and upgraded to `1.5.116` |
 | Fabric API | `0.161.1+26.2` |
 | Launch mode | **Mode B** — `online-mode=false`, `enforce-secure-profile=false`, `white-list=true`, `enforce-whitelist=true`; EasyAuth is the password gate, the whitelist is the admission gate |
-| Client mod allowlist | Locked (`strictWhitelistMode=true`), 110 mod IDs + 62 JAR SHA-256 hashes, matching the extracted `pack/extracted/modrinth.index.json`; **Chunky is not in the client allowlist or pack** |
+| Client mod allowlist | **Option A**: core integrity (`requireCoreJarIntegrity=true`, `requiredCoreModIds`) + always-on `blockedModIds` + `[ModCheck] AUDIT` logging. 158 mod IDs + 78 JAR SHA-256 hashes ship for the optional `strictWhitelistMode=true` exact-pack mode, matching the 77 mods in `pack/extracted/modrinth.index.json` plus the Relicbound override; **Chunky is not in the client allowlist or pack** |
 | Performance / crash safety | Krypton, C2ME, VMP, ScalableLux, ServerCore, Neruina (+ Configurable), Get It Together Drops, Let Me Despawn (+ Almanac), Fabric Per-Player Spawns, Debugify, Ksyxis |
 | GrimAC | **Fabric 26.2 build exists and is included** (`2.3.75-078259b`), optional defence-in-depth; datastore history disabled via `config/GrimAC/database.yml`; Day-1 `config/GrimAC/punishments.yml` is alert-heavy and never auto-bans; PacketEvents modded-item guard lives in the mod so `/relic testkit` items do not trip checks |
 | EasyAuth | Included, server-side only, **required for Mode B**; hardened 24h sessions, 5 login tries, 6-char password floor, username-spoof checks, NAT-safe `ip-limit`, single custom-packet allowlist |
 | Discord | **Simple Discord Link 3.4.5 + CraterLib 26.2-3.1.3**, shipped **disabled** (`enabled = false`, blank token/webhooks/channel IDs); no Discord API traffic until an admin adds fresh S4 credentials |
-| Permissions / skins / QoL | LuckPerms (paste-ready groups in `config/luckperms/setup-groups.txt`), Skin Restorer, InvRestore, No Portals, AntiFreecam (**skipped**), Locator Bar Removed, Sparse Structures, Styled Player List, Voice Chat Interaction, AudioPlayer, Players Drop Heads, RightClickHarvest, Trade Cycling (**skipped**), Image2Map, Sit! |
+| Permissions / skins / QoL | LuckPerms (paste-ready groups in `config/luckperms/setup-groups.txt`), Skin Restorer, InvRestore, No Portals, Locator Bar Removed, Sparse Structures, Styled Player List, Voice Chat Interaction, AudioPlayer, Players Drop Heads, RightClickHarvest, Trade Cycling, Universal Shops, Image2Map, Sit! |
 | Chunky | Server-only `Chunky-Fabric-1.5.116.jar`; pre-gen commands in §8; border expands 5,000 → 7,500 → 10,000 blocks across over three weeks |
 | systemd | `server/pesu-mc-s4.service` — Java 25 Aikar G1GC, `-Xms6G -Xmx10G` template, `User=minecraft`, journald, graceful SIGINT stop |
 | Backups | `server/backup.sh`: world + configs, configurable `KEEP` (default 7), lock + log, cron-friendly; hourly cron example in `docs/LAUNCH_CHECKLIST.md` |
@@ -53,7 +53,7 @@ server/
 │   ├── sparsestructures.json5     # spreadFactor 2
 │   ├── invrestore/config.json     # snapshot retention
 │   └── skinrestorer/config.json   # Mojang auto-fetch, empty Mineskin key
-├── mods/                          # 80 server jars (populated by sync-mods.sh)
+├── mods/                          # 88 server jars (populated by sync-mods.sh)
 ├── mods-manifest.tsv              # file, size, SHA-512, source, URL — source of truth
 ├── sync-mods.sh                   # idempotent download + SHA-512 verification
 ├── install-parkour-dimension.sh   # installs relicbound:parkour regions into a world
@@ -64,7 +64,7 @@ server/
 ├── pesu-mc-s4.service             # production systemd unit template
 ├── whitelist.json                 # [] — add players before opening
 ├── ops.json                       # [] — add admins before opening
-└── client-allowlist-sha256.tsv    # audit list of the 62 client JAR SHA-256s
+└── client-allowlist-sha256.tsv    # audit list of the 78 client JAR SHA-256s
 ready-mods/                        # download cache for server extras + pack deps
 dist/PESU-MC-S4-26.2.mrpack        # client pack (built from pack/extracted/modrinth.index.json)
 tools/set-pack-server.py           # raw-NBT servers.dat stamper + .mrpack repacker
@@ -96,7 +96,7 @@ Then copy the bundle:
 ```bash
 cp -a /path/to/relicbound-26.2/server/. /srv/relicbound/server/
 cd /srv/relicbound/server
-sh sync-mods.sh          # downloads/copies all 80 jars and verifies SHA-512
+sh sync-mods.sh          # downloads/copies all 88 jars and verifies SHA-512
 sh install-parkour-dimension.sh world   # installs relicbound:parkour regions
 ```
 
@@ -106,7 +106,10 @@ Line** (`line`) and **Tryzz's Parkour Spiral** (`spiral`) regions into
 `r.1.1.mca`, `r.1.2.mca`). It creates only that custom-dimension folder and never
 writes the Overworld `<world_dir>/region/`. Run it once against the server world
 directory (after `world/` exists or is pre-created) before opening the server,
-alongside the normal `sync-mods.sh` run.
+alongside the normal `sync-mods.sh` run. The dimension is mob-free:
+`ParkourMobBlockMixin` blocks natural spawns and saved mobs are discarded on
+chunk load. Parkour races use the full courses with a **10:00** limit
+(`parkourDurationMinutes=10`).
 
 Accept the Minecraft EULA (read it first):
 
@@ -149,27 +152,26 @@ Key values in the shipped file:
 | --- | --- | --- |
 | `white-list` | `true` | Admission control |
 | `enforce-whitelist` | `true` | Kicks players removed while online |
-| `online-mode` | `true` | Mojang authentication; no cracked accounts |
-| `enforce-secure-profile` | `true` | Signed chat/profile enforcement |
+| `online-mode` | `false` | Mode B: cracked/SKLauncher allowed; EasyAuth passwords are the account gate |
+| `enforce-secure-profile` | `false` | Required with offline mode |
 | `max-world-size` | `5000` | Caps the world border radius at 5,000 blocks (10,000 across), leaving room for the Week 2/3 expansions |
-| `max-players` | `20` | Event-server sizing |
+| `max-players` | `50` | Public-launch sizing |
 | `view-distance` / `simulation-distance` | `10` / `10` | Default; lower if CPU-bound |
 | `spawn-protection` | `16` | Protects spawn |
 | `enable-rcon` / `enable-query` | `false` | No unauthenticated remote admin surface |
 | `pause-when-empty-seconds` | `60` | Saves CPU on an empty server |
-| `difficulty` | `easy` | Gameplay choice; raise deliberately |
+| `difficulty` | `hard` | Season difficulty |
+| `allow-flight` | `true` | Hang Glider and elytra-safe; GrimAC still checks movement |
 
-`allow-flight=false` is intentional for a survival event; if Hang Glider players are
-false-kicked, set it to `true` and rely on GrimAC + the client allowlist instead.
+`allow-flight=true` is required for Hang Glider and prevents false kicks; movement
+exploits remain covered by GrimAC plus the strict client allowlist.
 
 ## 3. Mod list and verification
 
-The full server set is `server/mods-manifest.tsv` (80 rows; the repo already carried Chunky
-as one of the 80, so this change upgrades it to the latest 26.2 build rather than adding an
-81st jar). Every row contains the exact file name, byte size, SHA-512, source and Modrinth
-CDN URL. `sync-mods.sh` refuses to install a jar whose SHA-512 does not match. Current
-`server/mods/` has **80 jars** and all of them match the manifest. A static audit of every
-top-level jar plus every nested
+The full server set is `server/mods-manifest.tsv` (88 rows). Every row contains the exact
+file name, byte size, SHA-512, source and Modrinth CDN URL. `sync-mods.sh` refuses to
+install a jar whose SHA-512 does not match. Current `server/mods/` has **88 jars** and all
+of them match the manifest. A static audit of every top-level jar plus every nested
 `META-INF/jars/*.jar` reports **0 unsatisfied hard dependencies** and **0 triggered
 breaks/conflicts** for the 26.2 server set.
 
@@ -190,7 +192,7 @@ breaks/conflicts** for the 26.2 server set.
 
 Modrinth versions and hashes were checked through the Modrinth v2 API; every added mod
 reports a `26.2` Fabric build and a `client_side` of `unsupported` or `optional`. The
-static dependency audit of all 80 top-level jars (342 active server-side mod entries, 289
+static dependency audit of all 88 top-level jars (333 active server-side mod entries, 277
 distinct IDs) reports 0 unsatisfied hard `depends` and 0 triggered `breaks`/`conflicts`.
 Multi-version aggregator jars (GrimAC and PacketEvents) ship one nested variant per MC era;
 41 out-of-range nested variants are inactive on 26.2 by design (for example
@@ -260,7 +262,7 @@ are not gameplay mods and do not need to be in the client allowlist.
 | Candidate | Why it was skipped |
 | --- | --- |
 | `antifreecam` | Modrinth reports `client_side = required`; the project is a client+server mod, so it fails the strict server-only filter. Not installed. |
-| `trade-cycling` | Modrinth reports `client_side = required`; the project is a client+server mod, so it fails the strict server-only filter. Not installed. |
+| ~~`trade-cycling`~~ | **Now installed** as a client+server S4 addition (`1.0.23+26.2`); it is no longer a server-only candidate. |
 | `placeholder-api` (standalone) | Not needed: Styled Player List bundles `placeholder-api-3.1.0-beta.1+26.2.jar` as a nested jar. Adding the standalone jar would duplicate the mod ID. |
 | `dcintegration` | Removed in favour of Simple Discord Link. The old jar and its `config/Discord-Integration.toml` are not part of the S4 bundle. |
 | `packet-fixer` | 26.2 Fabric release `3.3.6` has no declared `breaks`/`conflicts` and its mixin plugin disables the Krypton-overlapping `VarInt` patch. Skipped anyway because its default config is `allSizesUnlimited=true` (unbounded packet/NBT allocation = DoS surface) and the safe tuning lives in a new `config/packetfixer.properties` outside this change's scope. |
@@ -278,16 +280,84 @@ Better Combat, Lootr, Simple Voice Chat, Clumps, Lithium, FerriteCore, the world
 Dungeons & Taverns, Moog's structures), and the Relicbound jar
 `relicbound-1.0.0.jar`.
 
+### S4 client + server additions (26.2 Fabric)
+
+These jars are in both the `.mrpack` and `server/mods-manifest.tsv` (source `pack`):
+
+| Jar | Role | Project / version |
+| --- | --- | --- |
+| `open-parties-and-claims-fabric-26.2-0.34.1.jar` | Parties, claims, ally/party location sharing | [`open-parties-and-claims`](https://modrinth.com/mod/open-parties-and-claims) `0.34.1` |
+| `inventorysorter-fabric-3.0.3+mc26.2.jar` | Inventory/chest sorting | [`inventory-sorting`](https://modrinth.com/mod/inventory-sorting) `3.0.3` |
+| `Ping-Wheel-1.12.1-fabric-26.2.jar` | Party pings | [`ping-wheel`](https://modrinth.com/mod/ping-wheel) `1.12.1` |
+| `toms_storage_fabric-26.2-2.11.4.jar` | Simple storage terminals | [`toms-storage`](https://modrinth.com/mod/toms-storage) `2.11.4` |
+| `FarmersDelight-26.2-3.6.30+refabricated.jar` | Crops, cooking, knives | [`farmers-delight-refabricated`](https://modrinth.com/mod/farmers-delight-refabricated) `3.6.30` |
+| `trade-cycling-fabric-1.0.23+26.2.jar` | Villager trade reroll | [`trade-cycling`](https://modrinth.com/mod/trade-cycling) `1.0.23` |
+| `mcw-furniture-3.4.2-mc26.2fabric.jar` | Decorative furniture | [`macaws-furniture`](https://modrinth.com/mod/macaws-furniture) `3.4.2` |
+| `friendsandfoes-fabric-5.0.7+mc26.2.jar` | Vanilla-style mobs | [`friends-and-foes`](https://modrinth.com/mod/friends-and-foes) `5.0.7` |
+
+Client-only additions (in the `.mrpack`, allowlist and `allowedJarHashes`, not in the
+server manifest): `xaerominimap-fabric-26.2-26.6.3.jar`, `xaeroworldmap-fabric-26.2-1.47.3.jar`,
+`MouseTweaks-fabric-mc26.2-2.31.jar`, `zoomify-2.17.2+mc26.2-universal.jar`,
+`yet_another_config_lib_v3-3.9.12+26.2-fabric.jar`,
+`fabric-language-kotlin-1.14.4+kotlin.2.5.0.jar` (already a server-side Ledger dependency),
+`chat_heads-1.3.3-fabric-26.1.jar` and `BetterAdvancements-Fabric-26.2-0.6.0.77.jar`.
+`chat_heads` declares `minecraft >=26.1 <=26.2`, so Fabric Loader accepts it on 26.2.
+`mcw-furniture-3.4.2` ships `"version": "3.4.1"` inside `fabric.mod.json`; that is an
+upstream metadata quirk, the filename and Modrinth version are 3.4.2.
+
+**Server-only addition:** `universal_shops-1.15.1+26.2.jar` (source `extra`). Universal
+Shops requires Polymer, which is already supplied by `polymer-bundled-0.17.5+26.2.jar`;
+it is intentionally absent from the client pack because Polymer makes the shop blocks
+visible to unmodded clients.
+
+### Open Parties and Claims + Xaero Fair-Play
+
+Server config: `server/config/openpartiesandclaims-server.toml` (root `[serverConfig]`,
+sub-tables `[serverConfig.parties]` / `[serverConfig.claims]`, verified from
+`xaero.pac.common.server.config.ServerConfig`). It keeps parties and claims enabled and
+sets `claimsSynchronization = "ALL"` so the Xaero World Map can draw every claim.
+
+Player-config defaults: OPAC stores them in
+`<world>/serverconfig/openpartiesandclaims-default-player-config.toml`; the shipped
+`server/config/openpartiesandclaims-default-player-config.toml` is copied there on a fresh
+world. It sets `playerConfig.parties.shareLocationWithParty` and
+`playerConfig.parties.shareLocationWithMutualAllyParties` (plus the two
+`receiveLocations...` options) to `true`. Upstream defaults are `false`, which would hide
+party markers under Fair-Play. Players can still opt out in the OPAC GUI. On an existing
+world, edit `<world>/serverconfig/openpartiesandclaims-default-player-config.toml`
+directly (or use the OPAC config GUI); the `server/config/` copy only seeds new worlds.
+
+Xaero's Minimap 26.2 Fair-Play is a client-side mode forced by a hidden system-chat
+code. `xaero.common.events.ClientEvents.handleClientSystemChatReceivedEvent(Component)`
+matches the following strings:
+
+| Code | Effect |
+| --- | --- |
+| `§f§a§i§r§x§a§e§r§o` | `MinimapProcessor.setFairPlayOnlyMessageReceived(true)` — force Fair-Play (hide global radar/cave maps) |
+| `§r§e§s§e§t§x§a§e§r§o` | Reset all three forced-mode flags |
+| `§n§o§m§i§n§i§m§a§p` | Force-hide the minimap |
+| `§x§a§e§r§o§m§m§n§e§t§h§e§r§i§s§f§a§i§r` | `setConsideringNetherFairPlayMessage(true)` — Nether Fair-Play cave-map context |
+
+`HudMod.isFairPlay()` reads `MinimapProcessor.getForcedFairPlay()`. There is **no**
+`xaerominimap_server.txt` reader in the 26.2 jar, and `everyoneTracksEveryone` is a legacy
+client common-config option, not a server config. A server plugin can also enforce rules
+with `xaero.hud.packet.basic.ClientboundRulesPacket` (NBT keys `cm`, `ncm`, `r` for cave
+mode, Nether cave mode and radar). Xaero 26.6.3 includes `SupportOPACServer`,
+`OPACPlayerTrackerSystem` and `ClaimsHighlighter`; it reads OPAC's
+`SHARE_LOCATION_WITH_PARTY` / `SHARE_LOCATION_WITH_PARTY_MUTUAL_ALLIES` effective player
+config, so no extra Xaero server file is required.
+
 **Server-only additions** (not in the client pack, so deliberately absent from
 `allowedModIds`): Simple Discord Link, CraterLib, LuckPerms, Skin Restorer, InvRestore,
 No Portals, C2ME, VMP, ScalableLux, ServerCore, Neruina, Configurable, Get It
 Together Drops, Fabric Per-Player Spawns, Let Me Despawn, Almanac (with its nested
 DungeonConfig), Debugify, Ksyxis, Locator Bar Removed, Sparse Structures, Styled Player
 List, Voice Chat Interaction, AudioPlayer, Players Drop Heads, RightClickHarvest, JamLib,
-Image2Map, Sit!, OtterLib, Open Parties and Claims (client side optional; Polymer makes it
-work with unmodded clients), Universal Graves, Ledger, Fabric Language Kotlin, Chunky,
-Spark, EasyAuth, and GrimAC. Krypton is now shipped in **both** the server bundle and the
-client `.mrpack`, so its ID and JAR hash are part of the client allowlist as well.
+Universal Shops (Polymer virtual blocks), Image2Map, Sit!, OtterLib, Universal Graves,
+Ledger, Fabric Language Kotlin, Chunky, Spark, EasyAuth, and GrimAC. Krypton and Fabric
+Language Kotlin are shipped in **both** the server bundle and the client `.mrpack`, so
+their IDs and JAR hashes are part of the client allowlist as well. Open Parties and Claims
+is now a full client+server pack mod (not server-only).
 
 ### Portal phase toggle (`no-portals`)
 
@@ -365,30 +435,48 @@ because there is no Mojang UUID check. EasyAuth is the password gate; the whitel
 admission gate. If you deliberately switch back to `online-mode=true` (Mode A), add players
 by their Mojang name and keep EasyAuth optional.
 
-### Relicbound strict client-mod check
+### Relicbound Option A client-mod check
 
-`server/config/relicbound.json` sets:
+`server/config/relicbound.json` ships the **Option A** profile:
 
 ```json
 {
   "enableClientModCheck": true,
-  "strictWhitelistMode": true,
-  "blockedModIds": ["freecam", "xray", "meteor-client", "baritone", "wurst", "..."],
-  "allowedModIds": ["...110 Fabric mod IDs..."],
-  "allowedJarHashes": ["...62 SHA-256 hashes..."]
+  "strictWhitelistMode": false,
+  "requireCoreJarIntegrity": true,
+  "requiredCoreModIds": ["relicbound", "bettercombat", "xaerominimap", "xaeroworldmap", "openpartiesandclaims"],
+  "blockedModIds": ["freecam", "xray", "meteor-client", "baritone", "wurst", "killaura", "..."],
+  "allowedModIds": ["...158 Fabric mod IDs (used by strict mode)..."],
+  "allowedJarHashes": ["...78 SHA-256 hashes..."],
+  "allowedOptionalModIds": []
 }
 ```
 
-How it works (see `RelicboundClientMod` / `RelicboundMod`):
+How it works (see `RelicboundClientMod` / `RelicboundMod` / `ModWhitelist`):
 
-* The client hashes every `mods/*.jar` with SHA-256 and sends the digest list plus the
-  loaded Fabric mod IDs after joining. It retries every 2s until the server sends a
-  `relicbound:mod_check_ack`, so a handshake sent before EasyAuth `/login` is not lost.
-* The server exempts `minecraft`, `java`, `fabric*`, `mixinextras` and
-  `relicbound`; every other mod ID must be in `allowedModIds`.
-* Every client JAR hash must be in `allowedJarHashes` — the current list is exactly the
-  61 mod jars in `pack/extracted/modrinth.index.json` plus the `relicbound` override jar.
-* `server/client-allowlist-sha256.tsv` is the audit copy of that mapping
+* The client hashes every `mods/**/*.jar` (8 levels deep) with SHA-256 and sends the
+  digest list, the loaded Fabric mod IDs, the comma-separated owner mod IDs for each
+  JAR, and each JAR filename after joining. It retries every 2s until the server sends
+  a `relicbound:mod_check_ack`, so a handshake sent before EasyAuth `/login` is not lost.
+* **Layer 1 — core integrity** (`requireCoreJarIntegrity=true`): every id in
+  `requiredCoreModIds` (always plus `relicbound`) must be present; at least one
+  Relicbound-owned JAR must match a pinned hash; and every JAR owned by Relicbound or a
+  required core mod must match `allowedJarHashes`. Failures name the problem:
+  `missing required mod: <id>`, `unverified relicbound JAR`, or
+  `modified core JAR: <file> (<owners>)`. This layer runs even when
+  `strictWhitelistMode=false`.
+* **Layer 2 — blacklist** (always): every mod ID, every comma-split JAR owner and every
+  lowercased `.jar` filename is checked against `blockedModIds` and the built-in cheat
+  tokens. A cheat JAR whose `fabric.mod.json` claims a harmless ID is rejected by its
+  filename (`blocked JAR: Wurst-Client-26.2.jar`).
+* **Layer 3 — audit** (accepted clients): extra non-core mod IDs and unpinned JARs are
+  logged as
+  `[ModCheck] AUDIT <player> joined with extra client mods (n): [...] | extra JARs (n): [...]`
+  and sent to currently online OPs as a dark-gray/yellow chat line. Lunar's bundled
+  `sodium`/`iris`, ReplayMod, Litematica or BetterF3 therefore pass without a kick.
+  The audit is logged once per verification, and the in-game OP notice only fires on the
+  player's first successful verification in that session.
+* `server/client-allowlist-sha256.tsv` is the audit copy of the 78 pinned hashes
   (file name → SHA-256).
 
 **Do not add server-only jars** (GrimAC, Ledger, Fabric Language Kotlin, Spark, Chunky,
@@ -399,13 +487,24 @@ Let Me Despawn `client_side = optional`, but neither jar is in the client pack, 
 ID belongs in the allowlist.)
 
 **If the client pack changes**, regenerate the two arrays before opening the server.
-Otherwise players get `Mod not in server whitelist` or `Modified or unapproved mod JAR`.
-The current values were produced by downloading every `mods/*.jar` listed in
-`pack/extracted/modrinth.index.json`, hashing with SHA-256, and collecting Fabric mod IDs
-(including jar-in-jar `id` and `provides` aliases). Update
-`server/client-allowlist-sha256.tsv` in the same commit as the config. If you cannot
-regenerate confidently, set `strictWhitelistMode=false` while keeping
-`enableClientModCheck=true` (blacklist still active) and document the gap.
+Otherwise strict-mode players get `Mod not in server whitelist` or
+`Modified or unapproved mod JAR`. The current values were produced by downloading every
+`mods/*.jar` listed in `pack/extracted/modrinth.index.json`, hashing with SHA-256, and
+collecting Fabric mod IDs (including jar-in-jar `id` and `provides` aliases). Update
+`server/client-allowlist-sha256.tsv` in the same commit as the config.
+
+**Exact-pack events (`strictWhitelistMode: true`).** This restores the full allowlist:
+every non-optional mod ID must be in `allowedModIds` and every JAR hash in
+`allowedJarHashes`; an omitted hash list is rejected. `blockedModIds` and core integrity
+remain enforced, and `allowedOptionalModIds` can still waive only an explicitly trusted
+optional JAR. Leave it `false` for normal public play.
+
+**Lunar / manual Fabric users.** Build the flat drop-in zip with
+`python3 pack/export_client_mods_zip.py`; it reuses/downloads every client JAR into
+`pack/cache/verify/`, verifies SHA-512 against `modrinth.index.json`, adds the
+Relicbound override and writes `dist/PESU-MC-S4-26.2-client-mods.zip` with 78 JARs at
+the zip root. The zip is git-ignored and should be rebuilt after every mod or
+Relicbound change.
 
 ### Editable tuning and loot templates (`config/relicbound/`)
 
@@ -855,8 +954,10 @@ Expected:
 * Both syntax checks exit 0.
 * Every `server/config/**/*.json` parses — including `relicbound.json`,
   `relicbound/relics.json`, and `relicbound/loot.json`.
-* `relicbound.json` has `strictWhitelistMode=true`; 110 allowed IDs; 62 hashes.
-* `server/mods` contains **80** jars; `ready-mods` contains the extras/cache.
+* `relicbound.json` has `strictWhitelistMode=false`, `requireCoreJarIntegrity=true`,
+  `enforceXaeroFairPlay=true`, `useStructureBuildPlots=true`, `parkourDurationMinutes=10`,
+  158 allowed IDs and 78 hashes.
+* `server/mods` contains **88** jars; `ready-mods` contains the extras/cache.
 * `sync-mods.sh` ends with `Server mods are complete.`
 
 Quick consistency checks:
@@ -960,7 +1061,7 @@ startup.
 Quick verification:
 
 ```bash
-# manifest and jars agree (expect 80 / 80)
+# manifest and jars agree (expect 88 / 88)
 awk 'NF && $0 !~ /^#/' server/mods-manifest.tsv | wc -l
 ls server/mods/*.jar | wc -l
 

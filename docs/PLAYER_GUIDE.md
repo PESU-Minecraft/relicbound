@@ -60,6 +60,20 @@ mods.
 If the launcher offers to update a mod or “fix” the pack, **decline**. The server checks
 your exact mod IDs and JAR hashes.
 
+### Lunar Client / manual Fabric installs
+
+Lunar Client's Fabric profile does not import `.mrpack` files directly. Install the
+required client mods from **`dist/PESU-MC-S4-26.2-client-mods.zip`** (shipped beside the
+`.mrpack`) into your Lunar Fabric `mods/` folder, or import the `.mrpack` into Prism and
+copy its `mods/` folder. Organizers build that zip with
+`python3 pack/export_client_mods_zip.py`; it contains all 78 client JARs (77 Modrinth
+mods + Relicbound) flat at the zip root, each verified by SHA-512. Do not mix in your own
+`bettercombat`, `xaerominimap`, `xaeroworldmap`, `openpartiesandclaims` or `relicbound`
+JARs: those core mods are SHA-256-pinned by the server. Extra non-core client-side mods
+are accepted under the default Option A check and reported to staff via
+`[ModCheck] AUDIT`; exact-pack events may enable `strictWhitelistMode`, so keep the
+official pack clean unless staff approve an addition.
+
 ---
 
 ## 3. Join and authenticate (cracked / SKLauncher)
@@ -180,6 +194,48 @@ hide a second combat/utility relic there. Relics cannot be stored in Ender Chest
   clicking will not stack them. Better Combat animations/reach are part of the pack.
 - **Architect’s Scepter** — `R` opens the build GUI; use the radial shape wheel, undo/redo,
   and material pull from your inventory/offhand.
+- **`'`** (apostrophe) — open the OPAC main menu; **`G`** — open the party screen
+  (allies, invites, party settings).
+- **`M`** — open Xaero's World Map; drag to select chunks to claim (where allowed).
+- **`C`** (Zoomify default) — hold to zoom. Rebind it in **Options → Controls** if it
+  conflicts with another key.
+- **Mouse wheel / middle-click** in inventories — Inventory Sorting (sort, transfer,
+  and mouse-tweaks shortcuts).
+- **Mouse button 4** (Ping Wheel default; rebind if your mouse lacks it) — open the ping
+  wheel to mark a location/entity for your party.
+
+### Maps, claims and Fair-Play
+
+The server runs **Xaero's Minimap** and **World Map** in **Fair-Play** mode. Fair-Play
+hides the global player radar and cave maps so nobody can track enemies through walls or
+underground. It does **not** hide your party:
+
+- Party members and **mutual allies** still appear on the minimap/world map because OPAC
+  shares their positions with you (default-on for a fresh world).
+- Create/join a party with `/party`, or press **`G`** for the party screen (or **`'`** for
+  the OPAC main menu). Use OPAC's player config to toggle
+  **Share Position With Party** / **Share Position With Mutual Allies** if you prefer to
+  stay private.
+- Claim chunks by dragging on the Xaero World Map, or open the **`'`** OPAC menu for the
+  claim controls. Claims protect builds from other players; server claims and party claims
+  are drawn on the map.
+- If party markers disappear, check that both players are online, in the same party, and
+  have location sharing enabled — Fair-Play itself does not remove them.
+
+### Quality-of-life mods
+
+- **Mouse Tweaks** — drag/scroll item stacks faster in inventories.
+- **Inventory Sorting** — sort buttons and quick-stack shortcuts in chests/inventories.
+- **Zoomify** — smooth zoom key (with YACL config).
+- **Better Advancements** — resizable, searchable advancement screen.
+- **Chat Heads** — player faces next to chat messages.
+- **Ping Wheel** — quick location/entity pings for your party.
+- **Tom's Simple Storage** — craftable storage terminals/chests for sorting large bases.
+- **Farmer's Delight** — new crops, cooking and knife-based harvesting.
+- **Universal Shops** — server-side shop blocks (staff place them at spawn/markets).
+- **Trade Cycling** — reroll villager trades without breaking and replacing the workstation.
+- **Macaw's Furniture** — decorative furniture set.
+- **Friends & Foes** — extra vanilla-style mobs (copper golem, glare, iceologer, etc.).
 
 ### Bosses and events
 
@@ -273,11 +329,12 @@ practice; tournaments/duels have their own rules.
 
 Staff start/stop tournaments with `/relic start tourney_pvp` (or `tourney_bracket`,
 `tourney_ffa`, `tourney_parkour`, `tourney_build`) and `/relic stop`. There is no
-`/tourney start` player command. The parkour event runs short ~60–90 s races in
-the preloaded `relicbound:parkour` void dimension: **line** (Parkour Line) and
-**spiral** (Tryzz's Parkour Spiral); staff can preview one with
-`/relic parkour line|spiral`. Tournament inventories are snapshotted
-before a match and restored afterwards, including after a server crash.
+`/tourney start` player command. The parkour event runs full **Parkour Line**
+and **Tryzz's Parkour Spiral** courses in the preloaded, mob-free
+`relicbound:parkour` void dimension with a **10:00** race timer; staff can
+preview one with `/relic parkour line|spiral`. Tournament inventories are
+snapshotted before a match and restored afterwards, including after a server
+crash.
 
 ---
 

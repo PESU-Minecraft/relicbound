@@ -76,13 +76,39 @@ public class RelicboundConfig {
     // Client-side anti-cheat (mod-list + JAR SHA-256 whitelist/blacklist)
     public boolean enableClientModCheck = true;
     public boolean strictWhitelistMode = false; // Set true on server once allowedModIds / allowedJarHashes are locked
-    public java.util.List<String> blockedModIds = java.util.List.of(
+    /**
+     * Option A core-integrity layer: the official core mods must always be
+     * installed and their JARs must match {@link #allowedJarHashes}. This runs
+     * independently of {@link #strictWhitelistMode}, so Lunar/Prism users may
+     * add extra client-side mods without being kicked.
+     */
+    public boolean requireCoreJarIntegrity = true;
+    /**
+     * Mod ids that every verified client must have. The list is always
+     * extended with {@code relicbound} by the handshake verifier.
+     */
+    public java.util.List<String> requiredCoreModIds = new java.util.ArrayList<>(java.util.List.of(
+            "relicbound", "bettercombat", "xaerominimap", "xaeroworldmap", "openpartiesandclaims"));
+    public java.util.List<String> blockedModIds = new java.util.ArrayList<>(java.util.List.of(
             "freecam", "legacyfreecam", "freecammc", "cameratweaks",
-            "xray", "advanced-xray", "meteor-client", "baritone",
-            "wurst", "aristois", "impact", "liquidbounce", "rusherhack"
-    );
+            "xray", "x-ray", "advanced-xray", "meteor-client", "baritone",
+            "wurst", "aristois", "impact", "liquidbounce", "rusherhack",
+            "chestesp", "entityesp", "playeresp", "seedcracker", "seedcrackerx",
+            "bleachhack", "killaura", "triggerbot", "autoclicker", "auto-clicker",
+            "do_a_barrel_roll", "doabarrelroll"
+    ));
     public java.util.List<String> allowedModIds = java.util.List.of();
+    /**
+     * Optional mods that may be installed on top of the official pack. Their
+     * JARs are allowed to have an unpinned SHA-256 hash, but only when the
+     * client reports one of these ids as the JAR owner and every other owner
+     * is a benign nested library (e.g. a Fabric API module or MixinExtras).
+     * Core pack mods, Relicbound itself and blacklisted ids can never be waived.
+     */
+    public java.util.List<String> allowedOptionalModIds = new java.util.ArrayList<>();
     public java.util.List<String> allowedJarHashes = java.util.List.of();
+    /** Sends the client-side Xaero Fair-Play notice on the dedicated server. */
+    public boolean enforceXaeroFairPlay = true;
     public boolean builderPreviewParticles = true;
 
     // GrimAC soft compatibility. Relic movement abilities grant a short
@@ -144,6 +170,8 @@ public class RelicboundConfig {
     public int tournamentSignupSeconds = 120;
     public int buildChallengeMinutes = 12;
     public int buildVotingSeconds = 60;
+    /** Parkour race time limit in minutes (clamped to 3..30). */
+    public int parkourDurationMinutes = 10;
 
     // Duel / 1v1 settings
     public boolean duelsEnabled = true;
@@ -189,7 +217,7 @@ public class RelicboundConfig {
     // Defaults to the open, lighted procedural glass plots so competitors can
     // see (and fly around) each other's builds while voting instead of being
     // sealed inside single_plot.nbt.
-    public boolean useStructureBuildPlots = false;
+    public boolean useStructureBuildPlots = true;
     public String buildPlotStructure = "relicbound:build_plot/single_plot";
     public int buildPlotSpacing = 28;
     public int buildPlotSlots = 20;
@@ -219,8 +247,16 @@ public class RelicboundConfig {
         if (blockedModIds == null) {
             blockedModIds = new java.util.ArrayList<>(def.blockedModIds);
         }
+        if (requiredCoreModIds == null) {
+            requiredCoreModIds = new java.util.ArrayList<>(def.requiredCoreModIds);
+        }
         if (allowedModIds == null) {
             allowedModIds = new java.util.ArrayList<>();
+        }
+        if (allowedOptionalModIds == null) {
+            // Older configs predate optional mods; keep them as an empty list
+            // instead of leaving a null that would NPE the handshake checks.
+            allowedOptionalModIds = new java.util.ArrayList<>();
         }
         if (allowedJarHashes == null) {
             allowedJarHashes = new java.util.ArrayList<>();
@@ -272,6 +308,7 @@ public class RelicboundConfig {
         tournamentSignupSeconds = Math.max(10, Math.min(600, tournamentSignupSeconds));
         buildChallengeMinutes = Math.max(1, Math.min(60, buildChallengeMinutes));
         buildVotingSeconds = Math.max(10, Math.min(600, buildVotingSeconds));
+        parkourDurationMinutes = Math.max(3, Math.min(30, parkourDurationMinutes));
         duelCountdownSeconds = Math.max(1, Math.min(30, duelCountdownSeconds));
         duelMaxDurationSeconds = Math.max(30, Math.min(3600, duelMaxDurationSeconds));
         duelDefaultRating = Math.max(100, Math.min(4000, duelDefaultRating));

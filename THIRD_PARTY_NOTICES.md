@@ -2,6 +2,25 @@
 
 Relicbound bundles or adapts the following third-party assets.
 
+## Modrinth mods (external downloads)
+
+The modpack does **not** redistribute most mod JARs. `pack/extracted/modrinth.index.json`
+records each Modrinth CDN URL, SHA-1, SHA-512 and byte size; launchers download the files
+directly from Modrinth. Each mod remains under the license published on its Modrinth
+project page. The S4 additions are:
+
+- **Xaero's Minimap** and **Xaero's World Map** by xaero96 — **All Rights Reserved**
+  (downloaded, not redistributed). Fair-Play is used to hide global player/cave radar.
+- **Open Parties and Claims** by xaero96 — parties, claims and ally location sharing.
+- **Mouse Tweaks**, **Inventory Sorting**, **Zoomify**, **YACL**, **Fabric Language
+  Kotlin**, **Chat Heads**, **Better Advancements**, **Ping Wheel**, **Tom's Simple
+  Storage**, **Farmer's Delight Refabricated**, **Universal Shops**, **Trade Cycling**,
+  **Macaw's Furniture**, and **Friends & Foes** — see each Modrinth project for its
+  license and source link.
+
+The server bundle (`server/mods-manifest.tsv`) likewise records CDN URLs and SHA-512
+digests; `server/sync-mods.sh` downloads and verifies them at deploy time.
+
 ## PVP Arena — arena structure maps
 
 - Project: **PVP Arena** by **BizCub**
