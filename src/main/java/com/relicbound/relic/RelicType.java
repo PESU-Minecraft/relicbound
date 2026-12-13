@@ -53,7 +53,7 @@ public enum RelicType {
     SOULREAPER_BOW(
             "soulreaper_bow",
             "Soulreaper Bow",
-            "Goodbye.",
+            "Stand proud, you're strong.",
             "Arrows Soul Mark & ricochet | Press R: Thick Soul Piercer beam pierces walls & enemies (detonates Marks)",
             () -> RelicboundItems.SOULREAPER_BOW,
             ChatFormatting.LIGHT_PURPLE,
@@ -79,7 +79,7 @@ public enum RelicType {
     WHISPERWIND(
             "whisperwind",
             "Whisperwind",
-            "Hesitation is defeat.",
+            "I can't stop...",
             "Momentum wind dmg | Press R: Throw 3D Javelin (18b) -> Press R again to zip to it",
             () -> RelicboundItems.WHISPERWIND,
             ChatFormatting.AQUA,

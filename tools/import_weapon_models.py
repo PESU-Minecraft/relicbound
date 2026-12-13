@@ -7,6 +7,7 @@ Private-server use only. Source pack: Zerotekz's Blades of War 2 v2.1
 Usage:
     python3 tools/import_weapon_models.py /path/to/extracted/pack
     python3 tools/import_weapon_models.py /path/to/extracted/pack --reskins-only
+    python3 tools/import_weapon_models.py --textures-only
 
 The default run regenerates the base relic weapons. ``--reskins-only`` imports
 only the secret Anvil cosmetic reskins (``reskin_*``), which is what the 26.2
@@ -42,6 +43,8 @@ ASSETS = ROOT / "src/main/resources/assets/relicbound"
 MODELS = ASSETS / "models/item"
 TEXTURES = ASSETS / "textures/item"
 ITEMS = ASSETS / "items"
+EQUIPMENT = ASSETS / "equipment"
+ARMOR_HUMANOID = ASSETS / "textures/entity/equipment/humanoid"
 
 
 # ---------------------------------------------------------------------------
@@ -259,6 +262,224 @@ def terraspark_recolor(path: Path):
             if px[sx, y][3]:
                 px[sx, y] = (*c, px[sx, y][3])
     img.save(path)
+
+
+# ---------------------------------------------------------------------------
+# Worn boot armor: 64x32 humanoid equipment textures (MC 26.2 layout)
+# ---------------------------------------------------------------------------
+
+# Vanilla ``textures/entity/equipment/humanoid/*.png`` boot UVs (64x32):
+#   * leg side faces: x 0..15, y 26..31
+#       outer x 0..3 | front x 4..7 | inner x 8..11 | back x 12..15
+#   * leg sole/bottom face: x 8..11, y 16..19
+# Every other texel must stay fully transparent or the boots grow stray plates.
+BOOT_SIDE = (range(0, 16), range(26, 32))
+BOOT_SOLE = (range(8, 12), range(16, 20))
+BOOT_TEXEL_COUNT = len(BOOT_SIDE[0]) * len(BOOT_SIDE[1]) + len(BOOT_SOLE[0]) * len(BOOT_SOLE[1])
+
+ZEPHYR_PALETTE = {
+    "upper": (46, 214, 255),      # #2ed6ff sky cyan
+    "frost": (140, 244, 255),     # #8cf4ff frost highlight
+    "white": (255, 255, 255),
+    "silver": (219, 236, 255),
+    "slate": (26, 53, 80),        # #1a3550 storm slate sole
+}
+
+TERRASPARK_PALETTE = {
+    "emerald": (20, 200, 108),    # #14c86c
+    "jade": (46, 240, 156),       # #2ef09c
+    "icy": (124, 245, 255),       # #7cf5ff toe accent
+    "gold": (255, 216, 69),       # #ffd845
+    "gold_light": (255, 242, 156),  # #fff29c
+    "orange": (255, 84, 0),       # #ff5400 lava
+    "amber": (255, 153, 0),       # #ff9900
+    "lava": (255, 225, 74),       # #ffe14a
+}
+
+
+def _boot_face(x: int) -> str:
+    if x < 4:
+        return "outer"
+    if x < 8:
+        return "front"
+    if x < 12:
+        return "inner"
+    return "back"
+
+
+def _zephyr_boot_pixel(x: int, y: int):
+    p = ZEPHYR_PALETTE
+    face = _boot_face(x)
+    row = y - 26
+    if face == "outer":
+        # Crisp white-silver ankle wing sweeping up the outside of the boot.
+        wing = [
+            (p["white"], p["silver"], p["silver"], p["frost"]),
+            (p["silver"], p["white"], p["frost"], p["upper"]),
+            (p["white"], p["frost"], p["upper"], p["upper"]),
+            (p["silver"], p["upper"], p["upper"], p["upper"]),
+            (p["upper"], p["upper"], p["upper"], p["upper"]),
+            (p["slate"], p["upper"], p["upper"], p["slate"]),
+        ]
+        return wing[row][x]
+    if face == "front":
+        # Frost-white toe cap over sky cyan.
+        toe = [p["frost"], p["white"], p["white"], p["frost"]]
+        if row < 2:
+            return toe[x - 4]
+        return p["frost"] if row == 2 else p["upper"]
+    if face == "back":
+        if row in (0, 1):
+            return p["frost"]
+        if row >= 4:
+            return p["slate"]
+        return p["upper"]
+    # inner face
+    if row == 0:
+        return p["frost"]
+    if row >= 4:
+        return p["slate"]
+    return p["upper"]
+
+
+def _terraspark_boot_pixel(x: int, y: int):
+    p = TERRASPARK_PALETTE
+    face = _boot_face(x)
+    row = y - 26
+    if face == "outer":
+        # Iconic golden-yellow Terraspark wings on the outer ankle.
+        wing = [
+            (p["gold_light"], p["gold"], p["gold"], p["gold_light"]),
+            (p["gold"], p["gold_light"], p["gold"], p["jade"]),
+            (p["gold_light"], p["gold"], p["jade"], p["emerald"]),
+            (p["gold"], p["jade"], p["emerald"], p["emerald"]),
+            (p["amber"], p["amber"], p["orange"], p["amber"]),
+            (p["orange"], p["lava"], p["orange"], p["orange"]),
+        ]
+        return wing[row][x]
+    if face == "front":
+        # Icy-cyan toe accent above the lava sole.
+        if row <= 1:
+            return p["jade"] if (x + row) % 2 else p["icy"]
+        if row == 2:
+            return p["icy"] if x in (4, 5) else p["jade"]
+        if row == 3:
+            return p["icy"] if x in (6, 7) else p["jade"]
+        return p["orange"] if row == 4 else p["lava"]
+    if face == "back":
+        if row <= 1:
+            return p["jade"]
+        if row == 2:
+            return p["emerald"]
+        if row == 3:
+            return p["jade"]
+        return p["amber"] if row == 4 else p["orange"]
+    # inner face: luminous emerald with a molten lower band.
+    inner = [p["jade"], p["emerald"], p["emerald"], p["jade"],
+             p["amber"], p["orange"]]
+    return inner[row]
+
+
+def _sole_pixel(x: int, y: int, palette_name: str):
+    p = ZEPHYR_PALETTE if palette_name == "zephyr" else TERRASPARK_PALETTE
+    ix, iy = x - 8, y - 16
+    if palette_name == "zephyr":
+        # Dark storm-slate sole with one frost edge for readability.
+        if ix == 0 and iy in (0, 3):
+            return p["frost"]
+        if iy == 3:
+            return p["upper"]
+        return p["slate"]
+    # Fiery Terraspark sole: lava cracks radiating through orange/gold.
+    cracks = {(0, 0), (3, 0), (1, 1), (2, 1), (0, 2), (3, 2), (1, 3), (2, 3)}
+    if (ix, iy) in cracks:
+        return p["lava"]
+    if (ix + iy) % 2 == 0:
+        return p["amber"]
+    return p["orange"]
+
+
+def build_armor_texture(name: str, palette_name: str) -> Path:
+    """Write a deterministic 64x32 humanoid boot-armor texture.
+
+    Only the vanilla boot UV islands are painted; every other texel is left
+    exactly ``(0, 0, 0, 0)`` so no stray armor plates render on the legs.
+    """
+    ARMOR_HUMANOID.mkdir(parents=True, exist_ok=True)
+    img = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
+    px = img.load()
+    for y in BOOT_SIDE[1]:
+        for x in BOOT_SIDE[0]:
+            if palette_name == "zephyr":
+                color = _zephyr_boot_pixel(x, y)
+            else:
+                color = _terraspark_boot_pixel(x, y)
+            px[x, y] = (*color, 255)
+    for y in BOOT_SOLE[1]:
+        for x in BOOT_SOLE[0]:
+            px[x, y] = (*_sole_pixel(x, y, palette_name), 255)
+    path = ARMOR_HUMANOID / (name + ".png")
+    img.save(path)
+    # Deterministic guard: exactly the boot islands, nothing else.
+    opaque = [(x, y) for y in range(32) for x in range(64) if px[x, y][3] > 0]
+    assert len(opaque) == BOOT_TEXEL_COUNT, (name, len(opaque))
+    outside = [coord for coord in opaque
+               if not ((coord[0] < 16 and 26 <= coord[1] <= 31)
+                       or (8 <= coord[0] <= 11 and 16 <= coord[1] <= 19))]
+    assert not outside, (name, outside[:4])
+    return path
+
+
+def write_equipment(name: str):
+    """MC 26.2 equipment asset pointing the humanoid layer at our boot texture."""
+    EQUIPMENT.mkdir(parents=True, exist_ok=True)
+    data = {"layers": {"humanoid": [{"texture": "relicbound:" + name}]}}
+    (EQUIPMENT / (name + ".json")).write_text(json.dumps(data, indent=2) + "\n")
+
+
+TERRASPARK_ICON_PALETTE = (
+    (20, 120, 80),
+    TERRASPARK_PALETTE["emerald"],
+    TERRASPARK_PALETTE["jade"],
+    TERRASPARK_PALETTE["icy"],
+    TERRASPARK_PALETTE["gold"],
+    TERRASPARK_PALETTE["gold_light"],
+    TERRASPARK_PALETTE["amber"],
+    TERRASPARK_PALETTE["orange"],
+    TERRASPARK_PALETTE["lava"],
+)
+
+
+def terraspark_icon_polish(path: Path):
+    """Snap the 16x16 inventory icon onto the vivid Terraspark armor palette.
+
+    Alpha is preserved byte-for-byte, so the silhouette never changes; only the
+    hue ramp is nudged toward the emerald / lava-orange / gold set worn on feet.
+    """
+    img = Image.open(path).convert("RGBA")
+    px = img.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            best = min(
+                TERRASPARK_ICON_PALETTE,
+                key=lambda c: (c[0] - r) ** 2 + (c[1] - g) ** 2 + (c[2] - b) ** 2,
+            )
+            px[x, y] = (*best, a)
+    img.save(path)
+
+
+def build_armor_textures():
+    """Generate both worn-boot textures, equipment assets, and reskin icon."""
+    build_armor_texture("zephyr_boots", "zephyr")
+    build_armor_texture("terraspark_boots", "terraspark")
+    write_equipment("zephyr_boots")
+    write_equipment("terraspark_boots")
+    icon = TEXTURES / "reskin_terraspark.png"
+    if icon.exists():
+        terraspark_icon_polish(icon)
 
 
 def spirit_recolor(path: Path):
@@ -598,14 +819,23 @@ def _ginrei_bezier(p0, c, p2, steps=64):
     return points
 
 
+GINREI_OUTER = (0, 232, 255)      # #00e8ff electric cyan
+GINREI_MID = (76, 246, 255)       # #4cf6ff neon ice
+GINREI_CORE = (255, 255, 255)     # #ffffff core
+
+
 def ginrei_kojaku_texture(path: Path):
-    """Crisp 256x256 face-on Ginrei Kojaku: 8-spoke web, ice-white on Quincy blue."""
+    """Crisp 256x256 face-on Ginrei Kojaku: 8-spoke web, electric cyan on reishi.
+
+    Only single-channel grayscale masks are blurred and downsampled; colour is
+    synthesized afterwards.  This is deliberate: compositing a blurred RGBA
+    layer over ``(0, 0, 0, 0)`` produced thousands of near-black semi-transparent
+    pixels, and mipmapping then smeared that mud into the glowing web.  Here
+    every pixel with ``alpha > 0`` is pure cyan/ice-white, and transparent
+    texels carry ``(0, 232, 255, 0)`` so filtering never darkens toward black.
+    """
     s = 512
     cx = cy = s // 2
-    blue = (56, 212, 255, 255)
-    mid = (112, 238, 255, 255)
-    core = (244, 254, 255, 255)
-    pure = (255, 255, 255, 255)
 
     def spike_points(ang, r0, r1, w0, wm, rm):
         a = math.radians(ang)
@@ -634,54 +864,74 @@ def ginrei_kojaku_texture(path: Path):
                     cy + math.sin(math.radians(am)) * r_ctrl)
             draw.line(_ginrei_bezier(p0, ctrl, p2), fill=fill, width=width, joint="curve")
 
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(glow)
+    # Three single-channel masks.  The glow mask is blurred at 512 and every
+    # mask is LANCZOS-downsampled as grayscale, never as RGBA over black.
+    glow = Image.new("L", (s, s), 0)
+    mid = Image.new("L", (s, s), 0)
+    core = Image.new("L", (s, s), 0)
 
+    gd = ImageDraw.Draw(glow)
     for ang in range(0, 360, 45):
         if ang % 90:
-            spike(gd, ang, 36, 200, 6.0, 7.0, 110, (56, 212, 255, 105), 3.6)
+            spike(gd, ang, 36, 200, 6.0, 7.0, 110, 150, 3.6)
         else:
             bold = 1.18 if ang % 180 else 1.0
-            spike(gd, ang, 36, 250, 8.0 * bold, 10.0 * bold, 110,
-                  (56, 212, 255, 105), 3.4)
-    web(gd, 148, 116, 30, (56, 212, 255, 105))
-    gd.ellipse([cx - 54, cy - 54, cx + 54, cy + 54],
-               outline=(56, 212, 255, 120), width=28)
-    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(10)))
+            spike(gd, ang, 36, 250, 8.0 * bold, 10.0 * bold, 110, 150, 3.4)
+    web(gd, 148, 116, 30, 150)
+    gd.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=165, width=28)
+    glow = glow.filter(ImageFilter.GaussianBlur(10))
+    glow = glow.resize((256, 256), Image.LANCZOS)
 
+    md = ImageDraw.Draw(mid)
     cardinals = []
     for ang in (0, 90, 180, 270):
         bold = 1.18 if ang % 180 else 1.0
         cardinals.append((ang, 34, 250, 7.0 * bold, 9.5 * bold, 112))
     diagonals = [(ang, 34, 200, 5.6, 6.6, 112) for ang in (45, 135, 225, 315)]
     spikes = cardinals + diagonals
+    for args in spikes:  # electric cyan outer stroke
+        spike(md, *args, 255, 1.0, 1.0)
+    web(md, 148, 116, 20, 255)
+    md.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=255, width=22)
 
-    d = ImageDraw.Draw(img)
-    for args in spikes:  # electric blue outer stroke
-        spike(d, *args, blue, 1.0, 1.0)
-    web(d, 148, 116, 20, blue)
-    d.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=blue, width=22)
-    for args in spikes:  # Quincy sky-blue mid glow
-        spike(d, *args, mid, 0.74, 0.998)
-    web(d, 148, 116, 13, mid)
-    d.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=mid, width=13)
+    cd = ImageDraw.Draw(core)
     for args in spikes:  # luminous ice-white core
-        spike(d, *args, core, 0.42, 0.995)
-    web(d, 148, 116, 6, core)
-    d.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=core, width=6)
+        spike(cd, *args, 255, 0.42, 0.995)
+    web(cd, 148, 116, 6, 255)
+    cd.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=255, width=6)
 
     # Bright glowing cross junction at the open ring's hub.
-    d.rectangle([cx - 11, cy - 34, cx + 11, cy + 34], fill=blue)
-    d.rectangle([cx - 34, cy - 11, cx + 34, cy + 11], fill=blue)
-    d.rectangle([cx - 8, cy - 30, cx + 8, cy + 30], fill=mid)
-    d.rectangle([cx - 30, cy - 8, cx + 30, cy + 8], fill=mid)
-    d.rectangle([cx - 5, cy - 26, cx + 5, cy + 26], fill=core)
-    d.rectangle([cx - 26, cy - 5, cx + 26, cy + 5], fill=core)
-    d.polygon([(cx, cy - 10), (cx + 10, cy), (cx, cy + 10), (cx - 10, cy)],
-              fill=pure)
+    md.rectangle([cx - 11, cy - 34, cx + 11, cy + 34], fill=255)
+    md.rectangle([cx - 34, cy - 11, cx + 34, cy + 11], fill=255)
+    cd.rectangle([cx - 5, cy - 26, cx + 5, cy + 26], fill=255)
+    cd.rectangle([cx - 26, cy - 5, cx + 26, cy + 5], fill=255)
+    cd.polygon([(cx, cy - 10), (cx + 10, cy), (cx, cy + 10), (cx - 10, cy)],
+               fill=255)
 
-    img.resize((256, 256), Image.LANCZOS).save(path)
+    mid = mid.resize((256, 256), Image.LANCZOS)
+    core = core.resize((256, 256), Image.LANCZOS)
+
+    gpx, mpx, cpx = glow.load(), mid.load(), core.load()
+    out = Image.new("RGBA", (256, 256), (*GINREI_OUTER, 0))
+    op = out.load()
+    for y in range(256):
+        for x in range(256):
+            g, m, c = gpx[x, y], mpx[x, y], cpx[x, y]
+            alpha = max(g, m, c)
+            if alpha == 0:
+                continue
+            if c:
+                color = _mix(GINREI_MID, GINREI_CORE, c / 255.0)
+            elif m:
+                color = _mix(GINREI_OUTER, GINREI_MID, m / 255.0)
+            else:
+                color = GINREI_OUTER
+            op[x, y] = (*color, alpha)
+
+    bad = [(x, y) for y in range(256) for x in range(256)
+           if op[x, y][3] > 0 and max(op[x, y][:3]) < 180]
+    assert not bad, f"{len(bad)} dark / muddy semi-transparent texels in {path.name}"
+    out.save(path)
 
 
 def _ginrei_plane(frm, to, name):
@@ -690,6 +940,8 @@ def _ginrei_plane(frm, to, name):
         "name": name,
         "from": frm,
         "to": to,
+        "shade": False,
+        "light_emission": 15,
         "faces": {
             "north": {"uv": [16, 0, 0, 16], "texture": "#0", "shade": False},
             "south": {"uv": [0, 0, 16, 16], "texture": "#0", "shade": False},
@@ -698,7 +950,10 @@ def _ginrei_plane(frm, to, name):
 
 
 def _ginrei_box(frm, to, name):
-    return _box(frm, to, GINREI_HUB_UV, shade=False, name=name)
+    box = _box(frm, to, GINREI_HUB_UV, shade=False, name=name)
+    box["shade"] = False
+    box["light_emission"] = 15
+    return box
 
 
 def _heilig_pfeil(shaft_z0, shaft_z1, tip_z0):
@@ -764,11 +1019,13 @@ GINREI_DISPLAY = {
     },
 }
 
+# Every draw state keeps the exact same 8-spoke web/frame geometry.  Only the
+# 3D Heilig Pfeil arrow (charged down local -Z) changes between states.
 GINREI_VARIANTS = (
     ("", 1.0, None),
     ("_pulling_0", 1.0, (3.5, 10.5, 1.5)),
-    ("_pulling_1", 1.5, (0.5, 12.5, -2.0)),
-    ("_pulling_2", 2.0, (-3.0, 14.5, -6.5)),
+    ("_pulling_1", 1.0, (0.5, 12.5, -2.0)),
+    ("_pulling_2", 1.0, (-3.0, 14.5, -6.5)),
 )
 
 
@@ -1059,6 +1316,9 @@ def import_reskins():
         clone_model(*job)
         print("cloned", job[1])
 
+    build_armor_textures()
+    print("built worn-boot armor textures + equipment assets")
+
     build_ginrei_kojaku()
     print("built", GINREI_NAME)
 
@@ -1082,6 +1342,17 @@ def main():
     global SOURCE
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     reskins_only = "--reskins-only" in sys.argv
+    textures_only = "--textures-only" in sys.argv
+    if textures_only:
+        # Reproducible asset pass with no upstream pack required.
+        MODELS.mkdir(parents=True, exist_ok=True)
+        TEXTURES.mkdir(parents=True, exist_ok=True)
+        ITEMS.mkdir(parents=True, exist_ok=True)
+        build_armor_textures()
+        print("generated worn-boot armor textures + equipment assets")
+        build_ginrei_kojaku()
+        print("built", GINREI_NAME)
+        return
     if len(args) != 1:
         raise SystemExit(__doc__)
     SOURCE = Path(args[0]).resolve()

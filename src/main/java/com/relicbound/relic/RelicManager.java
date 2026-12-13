@@ -27,6 +27,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -63,6 +64,7 @@ import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -381,6 +383,20 @@ public class RelicManager {
     }
 
     /**
+     * Writes (or re-writes) the Mythic instance UID on a stack without
+     * disturbing any other custom-data key. Used when an admin Creative/OP
+     * spawn adopts a Mythic that PacketEvents/an older build handed out
+     * without an instance stamp.
+     */
+    private void stampMythicUid(ItemStack stack, String uid) {
+        if (stack == null || stack.isEmpty() || uid == null || uid.isEmpty()) return;
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        CompoundTag tag = cd != null ? cd.copyTag() : new CompoundTag();
+        tag.putString(TAG_MYTHIC_UID, uid);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }
+
+    /**
      * Keeps one held relic's secret anvil reskin, provenance and kill counters
      * in sync with the live tuning/lore rules.
      *
@@ -408,6 +424,18 @@ public class RelicManager {
             }
         } else if (currentModel != null) {
             stack.remove(DataComponents.CUSTOM_MODEL_DATA);
+        }
+
+        // 1b. Terraspark boot reskin: swap only the worn armor asset id. The
+        //     Netherite ATTRIBUTE_MODIFIERS component is never touched, so
+        //     armor, toughness and knockback resistance stay identical.
+        if (rt == RelicType.ZEPHYR_BOOTS) {
+            Equippable desiredEquippable = (match != null && "terraspark".equals(match.modelKey()))
+                    ? RelicboundItems.equippableBoots(RelicboundItems.TERRASPARK_EQUIPMENT_ASSET)
+                    : RelicboundItems.equippableBoots(RelicboundItems.ZEPHYR_EQUIPMENT_ASSET);
+            if (!Objects.equals(stack.get(DataComponents.EQUIPPABLE), desiredEquippable)) {
+                stack.set(DataComponents.EQUIPPABLE, desiredEquippable);
+            }
         }
 
         // 2. Provenance + living counters.
@@ -460,7 +488,12 @@ public class RelicManager {
             stack.set(DataComponents.LORE, rebuilt);
         }
         if (tagDirty) {
-            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+            CustomData rebuiltTag = CustomData.of(tag);
+            // Strict idempotency: never dirty the slot when the rebuilt tag is
+            // byte-for-byte the same value already on the stack.
+            if (!Objects.equals(stack.get(DataComponents.CUSTOM_DATA), rebuiltTag)) {
+                stack.set(DataComponents.CUSTOM_DATA, rebuiltTag);
+            }
         }
     }
 
@@ -1510,6 +1543,28 @@ public class RelicManager {
             String uid = getMythicUid(invStack);
             RelicboundState.MythicRecord mrec = RelicboundMod.STATE.mythicOwners.get(rt.id);
             boolean stolenMarked = false;
+            if (mrec == null && owned && canAdoptSpawnedMythic(player)) {
+                // Creative /give or admin spawn: adopt the instance into the
+                // ledger instead of confiscating it. This is deliberately only
+                // allowed when NO record exists. If a record already exists,
+                // a missing/different UID is a forged or duplicated Mythic and
+                // still falls through to the anti-dupe confiscation below.
+                if (uid.isEmpty()) {
+                    uid = UUID.randomUUID().toString();
+                    stampMythicUid(invStack, uid);
+                }
+                RelicboundMod.STATE.mythicOwners.put(rt.id, new RelicboundState.MythicRecord(
+                        player.getUUID(), player.getName().getString(), uid, now));
+                dirty[0] = true;
+                syncRelicCosmeticsAndLore(invStack, rt, true, player, isInDuelOrTourney(player));
+                player.sendSystemMessage(Component.literal("[MYTHIC] Adopted the ")
+                        .withStyle(ChatFormatting.LIGHT_PURPLE)
+                        .append(Component.literal("MYTHIC " + rt.displayName)
+                                .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD))
+                        .append(Component.literal(" you spawned into the server ledger.")
+                                .withStyle(ChatFormatting.GRAY)), false);
+                return BackpackSupport.CHANGED;
+            }
             if (mrec == null || uid.isEmpty() || !uid.equals(mrec.instanceUid)) {
                 RelicboundMod.LOGGER.warn("[AntiDupe] Confiscated invalid/reclaimed Mythic {} from {}",
                         rt.displayName, player.getName().getString());
@@ -1623,6 +1678,13 @@ public class RelicManager {
             rec.lastSeenEpochMs = now;
         }
         return itemChanged ? BackpackSupport.CHANGED : 0;
+    }
+
+    /** Creative or gamemaster (op level 2+) spawned Mythics may be adopted. */
+    private static boolean canAdoptSpawnedMythic(ServerPlayer player) {
+        if (player == null) return false;
+        if (player.isCreative()) return true;
+        return player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
     private void logDuplicate(ServerPlayer player, RelicType rt) {

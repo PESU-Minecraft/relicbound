@@ -6,6 +6,7 @@ import net.minecraft.nbt.CompoundTag;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -184,6 +185,36 @@ class KitEditRecoveryTest {
                 List.of(new TaggedStack(relicTag(UUID.randomUUID().toString()), 1)),
                 dropped, 5, 40, TaggedStack::same, TaggedStack::countOf),
                 "a relic already present in full is an extra drop, not a gap");
+    }
+
+    // ------------------------------------------------------------------
+    // Terraspark reskin identity (EQUIPPABLE asset + model only)
+    // ------------------------------------------------------------------
+
+    /**
+     * Registry-free mirror of {@code RelicUidIdentity.withoutRelicUid}: the
+     * live ItemStack path is exercised end-to-end by
+     * {@code RelicboundSystemsPlaytestGameTest.terrasparkReskinSwapsEquippableOnly}.
+     */
+    @Test
+    void zephyrAndTerrasparkBootsCompareEqualAfterReskinNormalization() {
+        Map<String, String> zephyr = new LinkedHashMap<>();
+        zephyr.put("minecraft:item_model", "relicbound:zephyr_boots");
+        zephyr.put("minecraft:equippable", "relicbound:zephyr_boots");
+
+        Map<String, String> terraspark = new LinkedHashMap<>(zephyr);
+        terraspark.put("minecraft:equippable", "relicbound:terraspark_boots");
+        terraspark.put("minecraft:custom_model_data", "terraspark");
+
+        assertFalse(zephyr.equals(terraspark),
+                "the raw reskin component map really does differ");
+        assertTrue(RelicUidIdentity.sameCosmeticNormalizedComponents(
+                        RelicUidIdentity.withoutCosmeticReskinComponents(zephyr),
+                        RelicUidIdentity.withoutCosmeticReskinComponents(terraspark)),
+                "a Terraspark-reskinned Zephyr Boots is still the same kit item");
+        assertTrue(RelicUidIdentity.isCosmeticReskinComponentId("minecraft:equippable"));
+        assertTrue(RelicUidIdentity.isCosmeticReskinComponentId("minecraft:custom_model_data"));
+        assertFalse(RelicUidIdentity.isCosmeticReskinComponentId("minecraft:lore"));
     }
 
     // ------------------------------------------------------------------

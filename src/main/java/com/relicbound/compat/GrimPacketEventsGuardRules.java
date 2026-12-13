@@ -3,6 +3,7 @@ package com.relicbound.compat;
 import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -184,12 +185,33 @@ public final class GrimPacketEventsGuardRules {
             "CUSTOM_CLICK_ACTION"
     );
 
+    /**
+     * Outbound packets that carry a real item stack for the player's own
+     * inventory or equipment. PacketEvents re-encodes an outbound packet from
+     * its cached wrapper whenever a listener touched it; when that wrapper was
+     * built from a modded item whose registry id PacketEvents cannot resolve,
+     * the re-encode writes {@code ItemStack.EMPTY} (AIR) and the weapon vanishes
+     * from the client hotbar. For these packet types the raw vanilla bytes are
+     * always the safe source of truth.
+     */
+    public static final Set<String> INVENTORY_RESYNC_PACKETS = Set.of(
+            "SET_SLOT",
+            "WINDOW_ITEMS",
+            "SET_PLAYER_INVENTORY",
+            "ENTITY_EQUIPMENT"
+    );
+
     private static final ConcurrentHashMap<Class<?>, Method> GET_PACKET_TYPE_METHODS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, Method> GET_PACKET_TYPE_NAME_METHODS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, Method> GET_BYTE_BUF_METHODS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, Method> READER_INDEX_GETTERS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, Method> READER_INDEX_SETTERS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, Method> LAST_USED_WRAPPER_METHODS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, Method> IS_EMPTY_METHODS = new ConcurrentHashMap<>();
     private static final Set<String> LOGGED_FAILURES = ConcurrentHashMap.newKeySet();
+    /** One vanilla inventory resync request per player per second at most. */
+    private static final long VANILLA_RESYNC_THROTTLE_MS = 1000L;
+    private static final ConcurrentHashMap<UUID, Long> LAST_VANILLA_RESYNC = new ConcurrentHashMap<>();
 
     private GrimPacketEventsGuardRules() {
     }
@@ -213,6 +235,93 @@ public final class GrimPacketEventsGuardRules {
     /** True when the name is a real PacketType name known to carry modded data. */
     public static boolean isKnownModdedOutboundPacket(String packetType) {
         return packetType != null && KNOWN_MODDED_OUTBOUND_PACKETS.contains(packetType);
+    }
+
+    /** True for outbound packets whose payload is a real player item stack. */
+    public static boolean isInventoryResyncPacket(String packetType) {
+        return packetType != null && INVENTORY_RESYNC_PACKETS.contains(packetType);
+    }
+
+    /**
+     * PacketEvents must forward these packets raw, even when a listener left a
+     * decoded wrapper behind. A modded item cannot be faithfully re-encoded, so
+     * re-encoding can only risk erasing it with AIR.
+     */
+    public static boolean shouldBypassWrapperReencode(String packetType) {
+        return isInventoryResyncPacket(packetType);
+    }
+
+    /**
+     * Exact corruption shape: a non-empty native (Minecraft) stack converted to
+     * an empty PacketEvents stack because the modded item id could not be
+     * resolved. GrimAC must never use that AIR value in a resync.
+     */
+    public static boolean isCorruptEmptyConversion(boolean nativeEmpty, boolean convertedEmpty) {
+        return !nativeEmpty && convertedEmpty;
+    }
+
+    /** Reflective {@code ItemStack.isEmpty()} for either stack implementation. */
+    public static boolean isStackEmpty(Object stack) {
+        if (stack == null) return true;
+        try {
+            Method method = IS_EMPTY_METHODS.computeIfAbsent(stack.getClass(),
+                    type -> findMethodOrNull(type, "isEmpty", 0));
+            if (method == null) return false;
+            return Boolean.TRUE.equals(method.invoke(stack));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Short, safe description of a stack for one-time diagnostics. */
+    public static String describeStack(Object stack) {
+        if (stack == null) return "null";
+        if (isStackEmpty(stack)) return "empty";
+        try {
+            String text = String.valueOf(stack);
+            return text.length() > 120 ? text.substring(0, 120) + "..." : text;
+        } catch (RuntimeException e) {
+            return stack.getClass().getSimpleName();
+        }
+    }
+
+    /**
+     * Throttled permission to schedule one clean vanilla inventory resync for a
+     * player after a corrupt modded conversion. Runs at most once per second so
+     * a per-tick inventory read cannot spam full-state packets.
+     */
+    public static boolean shouldRequestVanillaResync(UUID playerId, long nowMs) {
+        if (playerId == null) return false;
+        final boolean[] granted = {false};
+        LAST_VANILLA_RESYNC.compute(playerId, (id, previous) -> {
+            if (previous != null && nowMs - previous < VANILLA_RESYNC_THROTTLE_MS) {
+                return previous;
+            }
+            granted[0] = true;
+            return nowMs;
+        });
+        return granted[0];
+    }
+
+    /** The event's cached wrapper, resolved without a PacketEvents class dependency. */
+    public static Object lastUsedWrapper(Object event) {
+        if (event == null) return null;
+        try {
+            Method method = LAST_USED_WRAPPER_METHODS.computeIfAbsent(event.getClass(),
+                    type -> findMethodOrNull(type, "getLastUsedWrapper", 0));
+            return method == null ? null : method.invoke(event);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Method findMethodOrNull(Class<?> type, String name, int parameterCount) {
+        for (Method method : type.getMethods()) {
+            if (method.getName().equals(name) && method.getParameterCount() == parameterCount) {
+                return method;
+            }
+        }
+        return null;
     }
 
     /**
@@ -420,5 +529,64 @@ public final class GrimPacketEventsGuardRules {
                         + " modded-registry decode failure; the connection stays open."
                         + " Further reports for this failure type are suppressed."
                         + " (" + throwable.getClass().getSimpleName() + ")");
+    }
+
+    /**
+     * Logs the exact S5/x modded-item conversion failure once per stack shape.
+     * The conversion itself returns AIR; the guard then requests a clean vanilla
+     * inventory sync so the client keeps the real item.
+     */
+    public static void logCorruptItemConversion(String stackText) {
+        String key = "conversion:" + stackText;
+        if (!LOGGED_FAILURES.add(key)) return;
+        LOGGER.log(Level.WARNING,
+                "relicbound: GrimAC could not convert modded ItemStack [" + stackText + "] to"
+                        + " PacketEvents; suppressing the empty resync and requesting a vanilla"
+                        + " inventory sync so the real item stays on the client.");
+    }
+
+    public static void logVanillaResync(UUID playerId) {
+        String key = "vanilla-resync:" + playerId;
+        if (!LOGGED_FAILURES.add(key)) return;
+        LOGGER.log(Level.INFO,
+                "relicbound: queued a clean vanilla inventory sync for " + playerId
+                        + " after a corrupt modded-item conversion.");
+    }
+
+    /** One-time diagnostic when a corrupted re-encode is replaced by raw bytes. */
+    public static void logSuppressedReencode(String packetType) {
+        String key = "reencode:" + packetType;
+        if (!LOGGED_FAILURES.add(key)) return;
+        LOGGER.log(Level.INFO,
+                "relicbound: kept the raw vanilla bytes for outbound " + packetType
+                        + " instead of a PacketEvents re-encode built from a modded item.");
+    }
+
+    /** Reads a declared field (or inherited) reflectively; {@code null} when absent. */
+    public static Object readField(Object target, String name) {
+        if (target == null || name == null) return null;
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch (NoSuchFieldException ignored) {
+                // Keep walking the hierarchy.
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** Invokes a public no-arg method reflectively; {@code null} when absent. */
+    public static Object invokeNoArg(Object target, String name) {
+        if (target == null || name == null) return null;
+        try {
+            Method method = findMethodOrNull(target.getClass(), name, 0);
+            return method == null ? null : method.invoke(target);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
     }
 }

@@ -5,6 +5,7 @@ import com.relicbound.compat.GrimPacketEventsGuardRules;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -102,9 +103,67 @@ class GrimPacketEventsGuardMixinTest {
     void grimPluginGatesBothGuardMixinsOnGrimPresence() {
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimPacketEventsGuardMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("PacketEventsEncoderGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimItemConversionGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "PacketEventsInventoryReencodeGuardMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
                 "com.relicbound.mixin.PacketEventsEncoderGuardMixin"));
         assertFalse(RelicboundMixinPlugin.isGrimPacketEventsMixin("ServerExplosionMixin"));
+    }
+
+    // ------------------------------------------------------------------
+    // S5/x: modded conversion must never erase a real item with AIR
+    // ------------------------------------------------------------------
+
+    @Test
+    void itemCarryingOutboundPacketsAreForcedBackToRawBytes() {
+        for (String name : List.of("SET_SLOT", "WINDOW_ITEMS",
+                "SET_PLAYER_INVENTORY", "ENTITY_EQUIPMENT")) {
+            assertTrue(GrimPacketEventsGuardRules.isInventoryResyncPacket(name), name);
+            assertTrue(GrimPacketEventsGuardRules.shouldBypassWrapperReencode(name), name);
+        }
+        // Unrelated packets keep PacketEvents' normal re-encode semantics.
+        assertFalse(GrimPacketEventsGuardRules.isInventoryResyncPacket("PLAYER_POSITION"));
+        assertFalse(GrimPacketEventsGuardRules.shouldBypassWrapperReencode("SET_TITLE_TEXT"));
+        assertFalse(GrimPacketEventsGuardRules.shouldBypassWrapperReencode(null));
+    }
+
+    @Test
+    void corruptEmptyConversionIsOnlyAnAirResultFromARealItem() {
+        assertTrue(GrimPacketEventsGuardRules.isCorruptEmptyConversion(false, true));
+        assertFalse(GrimPacketEventsGuardRules.isCorruptEmptyConversion(true, true));
+        assertFalse(GrimPacketEventsGuardRules.isCorruptEmptyConversion(false, false));
+        // A real item that converted successfully is left alone.
+        assertFalse(GrimPacketEventsGuardRules.isCorruptEmptyConversion(true, false));
+    }
+
+    @Test
+    void reflectiveStackHelpersRecogniseEmptyAndDescribeSafely() {
+        assertTrue(GrimPacketEventsGuardRules.isStackEmpty(null));
+        assertTrue(GrimPacketEventsGuardRules.isStackEmpty(new FakeEmptyStack()));
+        assertFalse(GrimPacketEventsGuardRules.isStackEmpty(new FakeFullStack()));
+        assertEquals("empty", GrimPacketEventsGuardRules.describeStack(new FakeEmptyStack()));
+        assertEquals("relicbound:soulreaper_bow", GrimPacketEventsGuardRules.describeStack(
+                new FakeFullStack("relicbound:soulreaper_bow")));
+        assertEquals("null", GrimPacketEventsGuardRules.describeStack(null));
+    }
+
+    @Test
+    void vanillaResyncRequestsAreThrottledPerPlayer() {
+        UUID player = UUID.randomUUID();
+        long now = 10_000L;
+        assertTrue(GrimPacketEventsGuardRules.shouldRequestVanillaResync(player, now));
+        assertFalse(GrimPacketEventsGuardRules.shouldRequestVanillaResync(player, now + 500L));
+        assertTrue(GrimPacketEventsGuardRules.shouldRequestVanillaResync(player, now + 1500L));
+        assertFalse(GrimPacketEventsGuardRules.shouldRequestVanillaResync(null, now));
+    }
+
+    @Test
+    void lastUsedWrapperIsResolvedReflectively() {
+        Object wrapper = new Object();
+        FakeEventWithWrapper event = new FakeEventWithWrapper(null, wrapper);
+        assertEquals(wrapper, GrimPacketEventsGuardRules.lastUsedWrapper(event));
+        assertEquals(null, GrimPacketEventsGuardRules.lastUsedWrapper(new Object()));
     }
 
     @Test
@@ -297,6 +356,56 @@ class GrimPacketEventsGuardMixinTest {
 
         public Object getByteBuf() {
             return byteBuf;
+        }
+    }
+
+    public static class FakeEmptyStack {
+        public boolean isEmpty() {
+            return true;
+        }
+    }
+
+    public static class FakeFullStack {
+        private final String label;
+
+        FakeFullStack() {
+            this("relicbound:soulreaper_bow");
+        }
+
+        FakeFullStack(String label) {
+            this.label = label;
+        }
+
+        public boolean isEmpty() {
+            return false;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    /** Buffered event that also exposes a cached PacketEvents-style wrapper. */
+    public static final class FakeEventWithWrapper {
+        private final Object byteBuf;
+        private final Object lastUsedWrapper;
+
+        FakeEventWithWrapper(Object lastUsedWrapper) {
+            this(null, lastUsedWrapper);
+        }
+
+        FakeEventWithWrapper(Object byteBuf, Object lastUsedWrapper) {
+            this.byteBuf = byteBuf;
+            this.lastUsedWrapper = lastUsedWrapper;
+        }
+
+        public Object getByteBuf() {
+            return byteBuf;
+        }
+
+        public Object getLastUsedWrapper() {
+            return lastUsedWrapper;
         }
     }
 }

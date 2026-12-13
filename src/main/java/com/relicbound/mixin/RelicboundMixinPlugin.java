@@ -69,8 +69,12 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
         return simpleName.equals("GrimPacketEventsGuardMixin")
                 || simpleName.equals("PacketEventsEncoderGuardMixin")
+                || simpleName.equals("GrimItemConversionGuardMixin")
+                || simpleName.equals("PacketEventsInventoryReencodeGuardMixin")
                 || mixinClassName.contains("GrimPacketEvents")
-                || mixinClassName.contains("PacketEventsEncoderGuard");
+                || mixinClassName.contains("PacketEventsEncoderGuard")
+                || mixinClassName.contains("GrimItemConversion")
+                || mixinClassName.contains("PacketEventsInventoryReencode");
     }
 
     /**

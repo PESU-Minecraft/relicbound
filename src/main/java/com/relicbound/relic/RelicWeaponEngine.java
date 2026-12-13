@@ -100,6 +100,8 @@ public final class RelicWeaponEngine {
     private final Map<UUID, Long> slipstreamCooldown = new HashMap<>();
     /** Whisperwind zip fall protection, in monotonic server ticks. */
     private final Map<UUID, Long> zipFallImmunity = new HashMap<>();
+    /** Active multi-tick Slipstream pulls, keyed by owner. */
+    private final Map<UUID, ActiveZip> activeZips = new HashMap<>();
     /** Blackhand Molten Vault landing protection, in monotonic server ticks. */
     private final Map<UUID, Long> vaultFallImmunity = new HashMap<>();
 
@@ -161,6 +163,26 @@ public final class RelicWeaponEngine {
             this.display = display;
             this.pos = pos;
             this.dir = dir;
+        }
+    }
+
+    private static final class ActiveZip {
+        final UUID owner;
+        final ServerLevel level;
+        final Javelin javelin;
+        final Vec3 target;
+        final Set<UUID> hit = new HashSet<>();
+        Vec3 previous;
+        int ticks;
+        double lastDistance = Double.MAX_VALUE;
+        int stuckTicks;
+
+        ActiveZip(UUID owner, ServerLevel level, Javelin javelin, Vec3 target, Vec3 start) {
+            this.owner = owner;
+            this.level = level;
+            this.javelin = javelin;
+            this.target = target;
+            this.previous = start;
         }
     }
 
@@ -587,61 +609,178 @@ public final class RelicWeaponEngine {
     }
 
     private void zipToJavelin(ServerPlayer sp, ServerLevel sl, Javelin javelin) {
-        Vec3 start = sp.position();
-        Vec3 end = javelin.pos;
-        // Stop at the first wall in the zip corridor instead of flying through it.
-        BlockHitResult clip = sl.clip(new ClipContext(start.add(0, 0.5, 0), end,
-                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, sp));
-        if (clip.getType() != HitResult.Type.MISS) {
-            Vec3 dirToEnd = end.subtract(start);
-            if (dirToEnd.lengthSqr() > 1.0E-4) {
-                end = clip.getLocation().subtract(dirToEnd.normalize().scale(0.5));
-            }
+        Vec3 target = resolveZipLanding(sp, sl, javelin);
+        Vec3 delta = target.subtract(sp.position());
+        if (delta.lengthSqr() <= 0.0025) {
+            finishZip(sp.getUUID(), sp, sl, javelin, true);
+            return;
         }
-
-        Vec3 delta = end.subtract(start);
-        double dist = delta.length();
-        if (dist > 0.05) {
-            Vec3 dir = delta.normalize();
-            double speed = Math.min(WHISPER.d("zip.max_speed"), WHISPER.d("zip.speed_base") + dist * WHISPER.d("zip.speed_per_block"));
-            GrimExemption.grant(sp);
-            sp.setDeltaMovement(dir.x * speed, Math.max(WHISPER.d("zip.min_up"), dir.y * speed) + WHISPER.d("zip.up_bonus"), dir.z * speed);
-            sp.hurtMarked = true;
-        }
+        activeZips.put(sp.getUUID(), new ActiveZip(sp.getUUID(), sl, javelin, target, sp.position()));
+        GrimExemption.grant(sp);
         sp.resetFallDistance();
         zipFallImmunity.put(sp.getUUID(), serverTick(sl) + WHISPER.i("zip.fall_immunity_ticks"));
-        sp.addEffect(new MobEffectInstance(MobEffects.SPEED, WHISPER.i("zip.speed_effect_ticks"), 1, false, false, true));
+        sp.addEffect(new MobEffectInstance(MobEffects.SPEED,
+                WHISPER.i("zip.speed_effect_ticks"), 1, false, false, true));
+        sl.sendParticles(ParticleTypes.CLOUD, sp.getX(), sp.getY() + 0.3, sp.getZ(),
+                14, 0.28, 0.12, 0.28, 0.07);
+        sp.sendSystemMessage(Component.literal("[Whisperwind] Slipstream!")
+                .withStyle(ChatFormatting.AQUA), true);
+    }
 
-        Set<UUID> hit = new HashSet<>();
-        double length = start.distanceTo(end);
-        double zipStep = Math.max(0.05, WHISPER.d("zip.step"));
-        int steps = Math.max(1, Math.min(MAX_STEP_ITERATIONS, (int) Math.ceil(length / zipStep)));
+    /**
+     * Sustained, one-tick-at-a-time Slipstream pull. A single impulse stalled on
+     * ledges, stairs and drag; this keeps steering toward a safe landing spot
+     * until the player actually arrives (or a genuine full wall blocks them).
+     */
+    private void tickZips() {
+        if (activeZips.isEmpty()) return;
+        Iterator<Map.Entry<UUID, ActiveZip>> it = activeZips.entrySet().iterator();
+        while (it.hasNext()) {
+            ActiveZip zip = it.next().getValue();
+            ServerPlayer sp = zip.level.getServer() == null ? null
+                    : zip.level.getServer().getPlayerList().getPlayer(zip.owner);
+            if (sp == null || sp.level() != zip.level || sp.isDeadOrDying() || sp.isSpectator()
+                    || zip.javelin.display.isRemoved()) {
+                it.remove();
+                finishZip(zip.owner, sp, zip.level, zip.javelin, false);
+                continue;
+            }
+            if (++zip.ticks > WHISPER.i("zip.max_ticks")) {
+                it.remove();
+                finishZip(zip.owner, sp, zip.level, zip.javelin, false);
+                continue;
+            }
+
+            GrimExemption.grant(sp);
+            sp.resetFallDistance();
+            zipFallImmunity.put(zip.owner, serverTick(zip.level) + WHISPER.i("zip.fall_immunity_ticks"));
+
+            Vec3 here = sp.position();
+            damageZipSegment(sp, zip.level, zip, zip.previous, here);
+            zip.previous = here;
+            // Crisp wind trail all the way to the spear.
+            zip.level.sendParticles(ParticleTypes.CLOUD,
+                    here.x, here.y + 0.35, here.z, 4, 0.18, 0.12, 0.18, 0.04);
+            zip.level.sendParticles(ParticleTypes.GUST,
+                    here.x, here.y + 0.25, here.z, 2, 0.12, 0.06, 0.12, 0.02);
+
+            Vec3 delta = zip.target.subtract(here);
+            double dist = delta.length();
+            if (dist <= WHISPER.d("zip.arrive_distance")) {
+                Vec3 dir = delta.lengthSqr() > 1.0E-6 ? delta.normalize() : Vec3.ZERO;
+                double damp = WHISPER.d("zip.arrive_damp");
+                sp.setDeltaMovement(dir.x * damp, WHISPER.d("zip.arrive_settle"), dir.z * damp);
+                sp.hurtMarked = true;
+                it.remove();
+                finishZip(zip.owner, sp, zip.level, zip.javelin, true);
+                continue;
+            }
+
+            // Stuck guard: a fully solid wall must end the pull instead of
+            // looping forever, but a slow ledge/step must not.
+            boolean progressing = dist < zip.lastDistance - WHISPER.d("zip.stuck_progress");
+            if (progressing || !sp.horizontalCollision) {
+                zip.stuckTicks = 0;
+            } else {
+                zip.stuckTicks++;
+            }
+            zip.lastDistance = dist;
+            if (zip.stuckTicks >= WHISPER.i("zip.stuck_ticks")) {
+                it.remove();
+                finishZip(zip.owner, sp, zip.level, zip.javelin, false);
+                continue;
+            }
+
+            Vec3 dir = delta.normalize();
+            double speed = Math.max(WHISPER.d("zip.pull_min"),
+                    Math.min(WHISPER.d("zip.pull_max"), dist * WHISPER.d("zip.pull_gain")));
+            // Small upward lift near the ground clears 1-block steps/stairs
+            // without launching the player over the spear.
+            double lift = (sp.onGround() || delta.y >= -0.35) ? WHISPER.d("zip.lift") : 0.0;
+            // A full solid block is taller than the player's 0.6 step height;
+            // give the pull a real jump impulse while it is pressed against a
+            // step so ledges/stairs never stall it.
+            if (sp.horizontalCollision && sp.onGround()) {
+                lift = Math.max(lift, WHISPER.d("zip.step_assist"));
+            }
+            sp.setDeltaMovement(dir.x * speed, dir.y * speed + lift, dir.z * speed);
+            sp.hurtMarked = true;
+        }
+    }
+
+    /**
+     * Resolves a safe, standable landing point at the pinned javelin. If the
+     * javelin tip is embedded in a wall/floor, step back along the approach and
+     * then nudge upward until a 2-block-tall player box fits cleanly.
+     */
+    private Vec3 resolveZipLanding(ServerPlayer sp, ServerLevel sl, Javelin javelin) {
+        Vec3 base = javelin.pos;
+        if (playerBoxFits(sp, sl, base)) return base;
+
+        Vec3 back = javelin.dir.lengthSqr() > 1.0E-6
+                ? javelin.dir.normalize().scale(-WHISPER.d("zip.landing_backstep"))
+                : Vec3.ZERO;
+        Vec3 candidate = base.add(back);
+        if (playerBoxFits(sp, sl, candidate)) return candidate;
+
+        double maxStep = WHISPER.d("zip.landing_step");
+        for (double dy = 0.25; dy <= maxStep + 1.0E-6; dy += 0.25) {
+            candidate = base.add(back).add(0, dy, 0);
+            if (playerBoxFits(sp, sl, candidate)) return candidate;
+            candidate = base.add(0, dy, 0);
+            if (playerBoxFits(sp, sl, candidate)) return candidate;
+        }
+        return base.add(0, Math.min(0.6, maxStep), 0);
+    }
+
+    private boolean playerBoxFits(ServerPlayer sp, ServerLevel sl, Vec3 at) {
+        Vec3 offset = at.subtract(sp.position());
+        return sl.noCollision(sp, sp.getBoundingBox().move(offset));
+    }
+
+    /** Hits every not-yet-hit hostile living entity along the actual pull path. */
+    private void damageZipSegment(ServerPlayer sp, ServerLevel sl, ActiveZip zip,
+                                  Vec3 from, Vec3 to) {
+        double length = from.distanceTo(to);
+        if (length < 1.0E-4) return;
+        double step = Math.max(0.05, WHISPER.d("zip.step"));
+        int steps = Math.max(1, Math.min(MAX_STEP_ITERATIONS, (int) Math.ceil(length / step)));
+        double zh = WHISPER.d("zip.hitbox_horizontal");
         for (int i = 0; i <= steps; i++) {
-            Vec3 p = start.lerp(end, i / (double) steps);
-            double zh = WHISPER.d("zip.hitbox_horizontal");
+            Vec3 p = from.lerp(to, i / (double) steps);
             AABB box = new AABB(p.x - zh, p.y - WHISPER.d("zip.hitbox_down"), p.z - zh,
                     p.x + zh, p.y + WHISPER.d("zip.hitbox_up"), p.z + zh);
             for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                    e -> e.isAlive() && !relics.isFriendly(sp, e) && !hit.contains(e.getUUID())
+                    e -> e.isAlive() && !relics.isFriendly(sp, e)
+                            && !zip.hit.contains(e.getUUID())
                             && hasLineOfSight(sl, p.add(0, 1.0, 0), e.getEyePosition()))) {
-                hit.add(e.getUUID());
+                zip.hit.add(e.getUUID());
                 relics.recordAbilityHit(sp, e, AbilityKillKind.WHISPERWIND_STRIKE);
-                e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) WHISPER.d("zip.damage"));
+                e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp),
+                        (float) WHISPER.d("zip.damage"));
                 sl.sendParticles(ParticleTypes.GUST, e.getX(), e.getY() + 1.0, e.getZ(),
                         10, 0.3, 0.4, 0.3, 0.08);
             }
         }
+    }
 
-        sl.sendParticles(ParticleTypes.CLOUD, sp.getX(), sp.getY() + 0.3, sp.getZ(),
-                16, 0.3, 0.15, 0.3, 0.08);
-        sl.sendParticles(ParticleTypes.GUST, sp.getX(), sp.getY() + 0.3, sp.getZ(),
-                10, 0.25, 0.1, 0.25, 0.05);
-        sl.playSound(null, sp.blockPosition(), RelicboundSounds.WHISPERWIND_ZIP,
-                SoundSource.PLAYERS, 1.0f, 1.25f);
-
-        discard(javelin.display);
-        javelins.remove(sp.getUUID());
-        sp.sendSystemMessage(Component.literal("[Whisperwind] Slipstream zip!").withStyle(ChatFormatting.AQUA), true);
+    /** Retires a zip: discards the javelin display and plays the arrival burst. */
+    private void finishZip(UUID owner, ServerPlayer sp, ServerLevel sl, Javelin javelin, boolean arrived) {
+        if (javelin != null) {
+            if (sp != null && arrived) {
+                Vec3 at = sp.position();
+                sl.sendParticles(ParticleTypes.CLOUD, at.x, at.y + 0.3, at.z,
+                        16, 0.3, 0.15, 0.3, 0.08);
+                sl.sendParticles(ParticleTypes.GUST, at.x, at.y + 0.3, at.z,
+                        10, 0.25, 0.1, 0.25, 0.05);
+                sl.playSound(null, sp.blockPosition(), RelicboundSounds.WHISPERWIND_ZIP,
+                        SoundSource.PLAYERS, 1.0f, 1.25f);
+                sp.sendSystemMessage(Component.literal("[Whisperwind] Slipstream zip!")
+                        .withStyle(ChatFormatting.AQUA), true);
+            }
+            discard(javelin.display);
+        }
+        if (owner != null) javelins.remove(owner);
     }
 
     private boolean whisperwindSlipstream(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
@@ -1580,6 +1719,7 @@ public final class RelicWeaponEngine {
                 }
             }
             tickJavelins();
+            tickZips();
             tickBoomerangs();
             tickCeroBeams();
             tickWaves(server);
@@ -1634,6 +1774,7 @@ public final class RelicWeaponEngine {
         primedBackstab.remove(uuid);
         zipFallImmunity.remove(uuid);
         vaultFallImmunity.remove(uuid);
+        activeZips.remove(uuid);
         vaults.remove(uuid);
         Javelin j = javelins.remove(uuid);
         if (j != null) discard(j.display);
@@ -1652,6 +1793,7 @@ public final class RelicWeaponEngine {
         slipstreamCooldown.remove(uuid);
         zipFallImmunity.remove(uuid);
         vaultFallImmunity.remove(uuid);
+        activeZips.remove(uuid);
         vaults.remove(uuid);
         reaperCounter.remove(uuid);
         dawnCounter.remove(uuid);
@@ -1684,6 +1826,7 @@ public final class RelicWeaponEngine {
         sanctuaries.clear();
         waves.clear();
         vaults.clear();
+        activeZips.clear();
         zipFallImmunity.clear();
         vaultFallImmunity.clear();
         pendingDeathCleanup.clear();

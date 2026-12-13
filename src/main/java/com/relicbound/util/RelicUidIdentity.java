@@ -6,6 +6,9 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * Relic instance UID normalization for inventory comparisons.
  *
@@ -25,7 +28,35 @@ public final class RelicUidIdentity {
     /** NBT key stamped by {@code RelicManager.ensureRelicUid}. */
     public static final String UID_KEY = "relicbound_relic_uid";
 
+    /** Registry ids of the two purely cosmetic reskin components. */
+    public static final String EQUIPPABLE_COMPONENT_ID = "minecraft:equippable";
+    public static final String CUSTOM_MODEL_DATA_COMPONENT_ID = "minecraft:custom_model_data";
+
     private RelicUidIdentity() {
+    }
+
+    /** True for components that only change a relic's appearance. */
+    public static boolean isCosmeticReskinComponentId(String componentId) {
+        return EQUIPPABLE_COMPONENT_ID.equals(componentId)
+                || CUSTOM_MODEL_DATA_COMPONENT_ID.equals(componentId);
+    }
+
+    /**
+     * Registry-free mirror of {@link #withoutRelicUid(ItemStack)} for tests and
+     * callers that already have a component-id map: strips the Terraspark
+     * EQUIPPABLE asset and model override without mutating the input.
+     */
+    public static Map<String, String> withoutCosmeticReskinComponents(Map<String, String> components) {
+        if (components == null || components.isEmpty()) return Map.of();
+        Map<String, String> copy = new LinkedHashMap<>(components);
+        copy.keySet().removeIf(RelicUidIdentity::isCosmeticReskinComponentId);
+        return copy;
+    }
+
+    /** Component-map equality that ignores the cosmetic reskin components. */
+    public static boolean sameCosmeticNormalizedComponents(Map<String, String> a,
+                                                          Map<String, String> b) {
+        return withoutCosmeticReskinComponents(a).equals(withoutCosmeticReskinComponents(b));
     }
 
     /**
@@ -63,10 +94,19 @@ public final class RelicUidIdentity {
      * Returns a copy of {@code stack} with the relic UID stripped from its
      * custom data. If custom data becomes empty it is removed entirely so the
      * normalized stack matches a pristine, never-stamped stack.
+     *
+     * <p>Secret anvil reskins are cosmetic too: the Terraspark reskin swaps
+     * {@link DataComponents#CUSTOM_MODEL_DATA} and
+     * {@link DataComponents#EQUIPPABLE} (asset id only) without changing the
+     * actual kit item, so both components are removed from the temporary copy
+     * as well. The caller's stack is never touched.</p>
      */
     public static ItemStack withoutRelicUid(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return stack == null ? ItemStack.EMPTY : stack;
         ItemStack copy = stack.copy();
+        // Cosmetic reskin state: model override + armor asset id.
+        copy.remove(DataComponents.CUSTOM_MODEL_DATA);
+        copy.remove(DataComponents.EQUIPPABLE);
         CustomData data = copy.get(DataComponents.CUSTOM_DATA);
         if (data == null) return copy;
         CompoundTag tag = withoutUid(data.copyTag());

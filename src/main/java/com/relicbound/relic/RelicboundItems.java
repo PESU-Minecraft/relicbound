@@ -9,6 +9,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -22,6 +23,9 @@ import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.component.Weapon;
 import net.minecraft.world.item.equipment.ArmorMaterials;
 import net.minecraft.world.item.equipment.ArmorType;
+import net.minecraft.world.item.equipment.Equippable;
+import net.minecraft.world.item.equipment.EquipmentAsset;
+import net.minecraft.world.item.equipment.EquipmentAssets;
 
 import java.util.List;
 import java.util.function.Function;
@@ -39,6 +43,26 @@ public final class RelicboundItems {
     public static Item ZEPHYR_BOOTS;
     public static Item RELIC_SHARD;
     public static Item BOSS_SUMMON_TOTEM;
+
+    /**
+     * Dedicated boot armor layers so the Terraspark reskin can swap the worn
+     * texture without touching the Netherite armor/toughness/knockback
+     * attributes. Both keys point at {@code assets/relicbound/equipment/}.
+     */
+    public static final ResourceKey<EquipmentAsset> ZEPHYR_EQUIPMENT_ASSET =
+            ResourceKey.create(EquipmentAssets.ROOT_ID,
+                    Identifier.fromNamespaceAndPath("relicbound", "zephyr_boots"));
+    public static final ResourceKey<EquipmentAsset> TERRASPARK_EQUIPMENT_ASSET =
+            ResourceKey.create(EquipmentAssets.ROOT_ID,
+                    Identifier.fromNamespaceAndPath("relicbound", "terraspark_boots"));
+
+    /** Builds the shared FEET {@link Equippable} component for a boot asset. */
+    public static Equippable equippableBoots(ResourceKey<EquipmentAsset> asset) {
+        return Equippable.builder(EquipmentSlot.FEET)
+                .setEquipSound(ArmorMaterials.NETHERITE.equipSound())
+                .setAsset(asset)
+                .build();
+    }
 
     // 4 Mythic Server-Unique Variants (1 of each on the entire server)
     public static Item MYTHIC_ARCANITE_REAPER;
@@ -95,6 +119,10 @@ public final class RelicboundItems {
                         RelicType.ARCHITECT_SCEPTER)));
         ZEPHYR_BOOTS = registerItem("zephyr_boots",
                 props -> new Item(relicLore(props.humanoidArmor(ArmorMaterials.NETHERITE, ArmorType.BOOTS)
+                        // Keep Netherite armor/toughness/knockback attributes, but
+                        // point the worn layer at our own boots asset so the
+                        // Terraspark reskin can swap textures cleanly.
+                        .component(DataComponents.EQUIPPABLE, equippableBoots(ZEPHYR_EQUIPMENT_ASSET))
                         .rarity(Rarity.EPIC).fireResistant(), RelicType.ZEPHYR_BOOTS)));
         RELIC_SHARD = registerItem("relic_shard",
                 props -> new Item(customLore(props.stacksTo(64).rarity(Rarity.RARE).fireResistant(),

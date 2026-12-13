@@ -7,6 +7,7 @@ import com.relicbound.relic.RelicType;
 import com.relicbound.tournament.ParkourCourse;
 import com.relicbound.tournament.TournamentManager;
 import com.relicbound.util.RelicLootConfig;
+import com.relicbound.util.RelicUidIdentity;
 import com.relicbound.util.WaystoneGuard;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -18,6 +19,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.resources.Identifier;
@@ -31,9 +33,11 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.zombie.Zombie;
@@ -42,12 +46,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.BundleContents;
+import net.minecraft.world.item.component.CustomModelData;
+import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -466,6 +473,10 @@ public class RelicboundSystemsPlaytestGameTest {
                     "the stripped relic must be returned to the owner's inventory");
 
             // Mythic 1-of-1 uniqueness: an unknown instance UID is confiscated.
+            // Spawn bots are OP for build gates, and OP/Creative players are
+            // allowed to adopt a locally spawned Mythic (Bug 1B), so drop OP
+            // first to exercise the ordinary survival anti-dupe path.
+            f.server.getPlayerList().deop(new NameAndId(bot.id, bot.name));
             bot.player.getInventory().clearContent();
             ItemStack bogusMythic = RelicboundMod.RELICS.createMythicStack(
                     RelicType.PHANTOM_BLADE, "bogus-" + UUID.randomUUID());
@@ -1013,6 +1024,268 @@ public class RelicboundSystemsPlaytestGameTest {
     }
 
     // ==================================================================
+    // 7. Whisperwind Slipstream: sustained pull across a step
+    // ==================================================================
+
+    @GameTest(maxTicks = 2000)
+    public void whisperwindSlipstreamPullsAcrossStep(GameTestHelper helper) {
+        runNow(helper, "Whisperwind Slipstream", f -> {
+            ServerLevel level = f.level;
+            Bot bot = f.bot("zip");
+            BlockPos base = f.base(2);
+            f.platform(base, 24);
+            // One-block ground step on the way to the spear.
+            level.setBlockAndUpdate(base.offset(0, 0, 9),
+                    Blocks.SMOOTH_STONE.defaultBlockState());
+            // Solid wall to pin the javelin ~18 blocks ahead (+Z).
+            for (int y = 2; y <= 4; y++) {
+                level.setBlockAndUpdate(base.offset(0, y, 18),
+                        Blocks.STONE.defaultBlockState());
+            }
+            // The auto-generated GameTest structure is only a few blocks deep and
+            // rings its border with barrier blocks (the javelin stalled at ~5
+            // blocks). This scenario deliberately needs a ~20-block runway, so
+            // open a corridor through the border before throwing.
+            for (int dz = 1; dz <= 24; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dy = 0; dy <= 3; dy++) {
+                        BlockPos p = base.offset(dx, dy, dz);
+                        if (level.getBlockState(p).is(Blocks.BARRIER)) {
+                            level.setBlockAndUpdate(p, Blocks.AIR.defaultBlockState());
+                        }
+                    }
+                }
+            }
+
+            bot.player.getInventory().clearContent();
+            bot.player.getInventory().setItem(0,
+                    RelicboundMod.RELICS.createRelicStack(RelicType.WHISPERWIND));
+            bot.player.getInventory().setSelectedSlot(0);
+            f.place(bot, base);
+            bot.player.setDeltaMovement(Vec3.ZERO);
+            bot.player.resetFallDistance();
+
+            // Throw the javelin, then let it travel/pin.
+            RelicboundMod.RELICS.handleArchitectAction(bot.player, "relic_key");
+            for (int i = 0; i < 30; i++) {
+                RelicboundMod.RELICS.tick(f.server);
+            }
+            Vec3 spear = nearestJavelin(level, base);
+            helper.assertTrue(spear != null, "the javelin must be pinned in the world");
+            helper.assertTrue(spear.z - (base.getZ() + 0.5) >= 12.0,
+                    "the javelin must travel at least 12 blocks, got "
+                            + (spear.z - (base.getZ() + 0.5)));
+
+            // Activate Slipstream and simulate client movement each tick.
+            RelicboundMod.RELICS.handleArchitectAction(bot.player, "relic_key");
+            for (int i = 0; i < 20; i++) {
+                RelicboundMod.RELICS.tick(f.server);
+                bot.player.move(MoverType.SELF, bot.player.getDeltaMovement());
+                bot.player.resetFallDistance();
+                if (bot.player.position().distanceTo(spear) <= 2.5) break;
+            }
+            double distance = bot.player.position().distanceTo(spear);
+            helper.assertTrue(distance <= 2.5,
+                    "Slipstream must pull the player within 2.5 blocks of the spear, got "
+                            + distance);
+            helper.assertTrue(bot.player.getZ() >= base.getZ() + 12.0,
+                    "the pull must carry the player past the 1-block step");
+        });
+    }
+
+    // ==================================================================
+    // 8. Personality milestones: provenance, bonk, clutch, creative Mythic
+    // ==================================================================
+
+    @GameTest(maxTicks = 2000)
+    public void provenanceKillCounterAndPrideOfPesu(GameTestHelper helper) {
+        runNow(helper, "Provenance & Pride of PESU", f -> {
+            Bot killer = f.bot("provk");
+            Bot victim = f.bot("provv");
+            f.place(killer, f.base(2));
+            f.place(victim, f.base(2).offset(2, 0, 0));
+            killer.player.getInventory().clearContent();
+            if (killer.player.containerMenu != null) {
+                killer.player.containerMenu.setCarried(ItemStack.EMPTY);
+            }
+            ItemStack blade = RelicboundMod.RELICS.createRelicStack(RelicType.PHANTOM_BLADE);
+            killer.player.getInventory().setItem(0, blade);
+            killer.player.getInventory().setSelectedSlot(0);
+
+            for (int i = 0; i < 15; i++) {
+                RelicboundMod.RELICS.onPlayerPvpKill(f.server, killer.player, victim.player, false);
+            }
+
+            ItemLore lore = killer.player.getMainHandItem().get(DataComponents.LORE);
+            helper.assertTrue(lore != null, "the combat relic must carry lore");
+            List<String> lines = lore.lines().stream().map(Component::getString).toList();
+            helper.assertTrue(lines.contains("Forged by " + killer.name),
+                    "lore must record 'Forged by', got " + lines);
+            helper.assertTrue(lines.contains("Player Kills: 15"),
+                    "lore must record 15 player kills, got " + lines);
+            helper.assertTrue(lines.contains("\u2605 Pride of PESU"),
+                    "crossing 15 kills must unlock the PESU title, got " + lines);
+        });
+    }
+
+    @GameTest(maxTicks = 1000)
+    public void zephyrUpdraftBonksOnLowCeiling(GameTestHelper helper) {
+        runNow(helper, "Zephyr ceiling bonk", f -> {
+            ServerLevel level = f.level;
+            Bot bot = f.recordingBot("bonk");
+            BlockPos base = f.base(2);
+            f.platform(base, 4);
+            bot.player.getInventory().clearContent();
+            bot.player.setItemSlot(EquipmentSlot.FEET,
+                    RelicboundMod.RELICS.createRelicStack(RelicType.ZEPHYR_BOOTS));
+            f.place(bot, base);
+
+            RelicboundMod.RELICS.handleArchitectAction(bot.player, "relic_key");
+            helper.assertTrue(bot.player.getDeltaMovement().y > 0.0,
+                    "Zephyr Updraft must launch the player upward");
+
+            // Solid ceiling exactly two blocks above the player's feet.
+            level.setBlockAndUpdate(base.offset(0, 2, 0), Blocks.STONE.defaultBlockState());
+            bot.player.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+            bot.player.setDeltaMovement(Vec3.ZERO);
+            bot.player.setOnGround(false);
+            RelicboundMod.RELICS.watchCeilingBonk(bot.player, f.server.getTickCount() - 5);
+            RelicboundMod.RELICS.tick(f.server);
+
+            helper.assertTrue(bot.actionBarContains("*bonk*"),
+                    "a Zephyr launch into a low ceiling must print *bonk*");
+        });
+    }
+
+    @GameTest(maxTicks = 1000)
+    public void clutchPvpKillShowsCallout(GameTestHelper helper) {
+        runNow(helper, "Clutch kill callout", f -> {
+            Bot killer = f.recordingBot("clutchk");
+            Bot victim = f.bot("clutchv");
+            f.place(killer, f.base(2));
+            f.place(victim, f.base(2).offset(2, 0, 0));
+            killer.player.getInventory().clearContent();
+            killer.player.getInventory().setItem(0,
+                    RelicboundMod.RELICS.createRelicStack(RelicType.PHANTOM_BLADE));
+            killer.player.getInventory().setSelectedSlot(0);
+
+            killer.player.setHealth(2.0f);
+            RelicboundMod.RELICS.onPlayerPvpKill(f.server, killer.player, victim.player, false);
+
+            helper.assertTrue(killer.actionBarContains("Not even close."),
+                    "a PvP kill at 2.0 HP must print 'Not even close.'");
+        });
+    }
+
+    @GameTest(maxTicks = 1000)
+    public void creativeSpawnedMythicIsAdopted(GameTestHelper helper) {
+        runNow(helper, "Creative Mythic adoption", f -> {
+            Bot bot = f.bot("cmk");
+            f.place(bot, f.base(2));
+            bot.player.getInventory().clearContent();
+            bot.player.setGameMode(GameType.CREATIVE);
+
+            RelicType type = RelicType.PHANTOM_BLADE;
+            var previousRecord = RelicboundMod.STATE.mythicOwners.remove(type.id);
+            f.onCleanup(() -> {
+                if (previousRecord == null) {
+                    RelicboundMod.STATE.mythicOwners.remove(type.id);
+                } else {
+                    RelicboundMod.STATE.mythicOwners.put(type.id, previousRecord);
+                }
+            });
+
+            String uid = UUID.randomUUID().toString();
+            bot.player.getInventory().setItem(0,
+                    RelicboundMod.RELICS.createMythicStack(type, uid));
+            bot.player.getInventory().setSelectedSlot(0);
+
+            RelicboundMod.RELICS.tickPlayers(f.server);
+
+            ItemStack after = bot.player.getInventory().getItem(0);
+            helper.assertTrue(RelicboundMod.RELICS.isMythicStack(after),
+                    "a Creative-spawned Mythic must survive the anti-dupe sweep");
+            helper.assertTrue(uid.equals(RelicboundMod.RELICS.getMythicUid(after)),
+                    "the adopted Mythic must keep its current instance UID");
+            var record = RelicboundMod.STATE.mythicOwners.get(type.id);
+            helper.assertTrue(record != null && uid.equals(record.instanceUid),
+                    "the Mythic must be registered in the server ledger");
+            helper.assertTrue(bot.id.toString().equals(record.uuid),
+                    "the Creative player must become the adopted owner");
+        });
+    }
+
+    // ==================================================================
+    // 9. Terraspark reskin: EQUIPPABLE asset swap only
+    // ==================================================================
+
+    @GameTest(maxTicks = 1000)
+    public void terrasparkReskinSwapsEquippableOnly(GameTestHelper helper) {
+        runNow(helper, "Terraspark EQUIPPABLE", f -> {
+            Bot bot = f.bot("terr");
+            f.place(bot, f.base(2));
+            ItemStack boots = RelicboundMod.RELICS.createRelicStack(RelicType.ZEPHYR_BOOTS);
+
+            Equippable baseEquippable = boots.get(DataComponents.EQUIPPABLE);
+            helper.assertTrue(baseEquippable != null,
+                    "Zephyr Boots must carry an EQUIPPABLE component");
+            helper.assertTrue(baseEquippable.assetId()
+                            .map(RelicboundItems.ZEPHYR_EQUIPMENT_ASSET::equals).orElse(false),
+                    "Zephyr Boots must default to relicbound:zephyr_boots");
+            ItemAttributeModifiers netheriteAttributes =
+                    boots.get(DataComponents.ATTRIBUTE_MODIFIERS);
+            helper.assertTrue(netheriteAttributes != null,
+                    "Zephyr Boots must keep Netherite attribute modifiers");
+
+            boots.set(DataComponents.CUSTOM_NAME, Component.literal("Terraspark"));
+            RelicboundMod.RELICS.syncRelicCosmeticsAndLore(
+                    boots, RelicType.ZEPHYR_BOOTS, false, bot.player, false);
+            Equippable terraspark = boots.get(DataComponents.EQUIPPABLE);
+            helper.assertTrue(terraspark != null && terraspark.assetId()
+                            .map(RelicboundItems.TERRASPARK_EQUIPMENT_ASSET::equals).orElse(false),
+                    "renaming to Terraspark must swap the EQUIPPABLE asset id");
+            helper.assertTrue(netheriteAttributes.equals(
+                            boots.get(DataComponents.ATTRIBUTE_MODIFIERS)),
+                    "the Terraspark reskin must not change Netherite armor attributes");
+
+            boots.set(DataComponents.CUSTOM_NAME, Component.literal("Zephyr Boots"));
+            RelicboundMod.RELICS.syncRelicCosmeticsAndLore(
+                    boots, RelicType.ZEPHYR_BOOTS, false, bot.player, false);
+            helper.assertTrue(boots.get(DataComponents.EQUIPPABLE).assetId()
+                            .map(RelicboundItems.ZEPHYR_EQUIPMENT_ASSET::equals).orElse(false),
+                    "renaming back must restore relicbound:zephyr_boots");
+
+            // UID identity treats the cosmetic swap as the same kit item.
+            ItemStack plain = new ItemStack(RelicboundItems.ZEPHYR_BOOTS);
+            ItemStack variant = plain.copy();
+            variant.set(DataComponents.CUSTOM_MODEL_DATA, new CustomModelData(
+                    List.of(), List.of(), List.of("terraspark"), List.of()));
+            variant.set(DataComponents.EQUIPPABLE,
+                    RelicboundItems.equippableBoots(RelicboundItems.TERRASPARK_EQUIPMENT_ASSET));
+            helper.assertFalse(ItemStack.isSameItemSameComponents(plain, variant),
+                    "the raw components must differ before normalization");
+            helper.assertTrue(RelicUidIdentity.sameItemSameComponentsIgnoringUid(plain, variant),
+                    "RelicUidIdentity must treat a Terraspark reskin as the same item");
+        });
+    }
+
+    private static Vec3 nearestJavelin(ServerLevel level, BlockPos base) {
+        Vec3 center = new Vec3(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+        Vec3 best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (Display.ItemDisplay display : level.getEntitiesOfClass(Display.ItemDisplay.class,
+                new AABB(base).inflate(48.0))) {
+            if (!display.entityTags().contains("relicbound_vfx")) continue;
+            double distance = display.position().distanceTo(center);
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = display.position();
+            }
+        }
+        return best;
+    }
+
+    // ==================================================================
     // Harness
     // ==================================================================
 
@@ -1087,6 +1360,12 @@ public class RelicboundSystemsPlaytestGameTest {
 
         Bot bot(String label) {
             Bot bot = spawnBot(level, label);
+            bots.add(bot);
+            return bot;
+        }
+
+        Bot recordingBot(String label) {
+            Bot bot = spawnBot(level, label, true);
             bots.add(bot);
             return bot;
         }
@@ -1172,16 +1451,61 @@ public class RelicboundSystemsPlaytestGameTest {
             } catch (Throwable ignored) {
             }
         }
+
+        /** True when an action-bar message sent to this bot contains {@code text}. */
+        boolean actionBarContains(String text) {
+            if (!(player instanceof RecordingPlayer recording)) return false;
+            for (Component message : recording.actionBar) {
+                if (message.getString().contains(text)) return true;
+            }
+            return false;
+        }
+
+        /** True when a chat message sent to this bot contains {@code text}. */
+        boolean chatContains(String text) {
+            if (!(player instanceof RecordingPlayer recording)) return false;
+            for (Component message : recording.chat) {
+                if (message.getString().contains(text)) return true;
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Test-only player that captures action-bar/chat messages so Easter eggs
+     * such as {@code *bonk*} and {@code Not even close.} can be asserted
+     * end-to-end without a real client.
+     */
+    private static final class RecordingPlayer extends ServerPlayer {
+        final List<Component> actionBar = new ArrayList<>();
+        final List<Component> chat = new ArrayList<>();
+
+        RecordingPlayer(MinecraftServer server, ServerLevel level, GameProfile profile,
+                        CommonListenerCookie cookie) {
+            super(server, level, profile, cookie.clientInformation());
+        }
+
+        @Override
+        public void sendSystemMessage(Component component, boolean actionBar) {
+            (actionBar ? this.actionBar : this.chat).add(component);
+            super.sendSystemMessage(component, actionBar);
+        }
     }
 
     private static Bot spawnBot(ServerLevel level, String label) {
+        return spawnBot(level, label, false);
+    }
+
+    private static Bot spawnBot(ServerLevel level, String label, boolean recording) {
         MinecraftServer server = level.getServer();
         String name = "pt" + label + Integer.toHexString(BOT_IDS.incrementAndGet())
                 + Integer.toHexString((int) (System.nanoTime() & 0xff));
         if (name.length() > 16) name = name.substring(0, 16);
         GameProfile profile = new GameProfile(UUID.randomUUID(), name);
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
-        ServerPlayer player = new ServerPlayer(server, level, profile, cookie.clientInformation());
+        ServerPlayer player = recording
+                ? new RecordingPlayer(server, level, profile, cookie)
+                : new ServerPlayer(server, level, profile, cookie.clientInformation());
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);
         server.getPlayerList().placeNewPlayer(connection, player, cookie);

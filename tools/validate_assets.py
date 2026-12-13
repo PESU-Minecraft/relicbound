@@ -3,8 +3,13 @@
 
 Checks every ``assets/relicbound/**/*.json`` document for well-formed JSON and,
 for item models, that elements have sane geometry, UVs stay inside the 0-16
-atlas space, and every referenced ``relicbound:item/*`` texture exists as a
-readable PNG. Every PNG under ``assets/relicbound`` is decoded as well.
+atlas space, every referenced ``relicbound:item/*`` texture exists as a
+readable PNG, display translations stay within one block (|t| <= 16), and
+``light_emission`` is an integer in 0..15. Every PNG under
+``assets/relicbound`` is decoded as well.
+
+Equipment assets are checked against the MC 26.2 64x32 humanoid boot UV
+islands, and the Ginrei Kojaku atlas is checked for black-rim alpha bleed.
 
 Usage: python3 tools/validate_assets.py
 Exit code 0 = clean, 1 = errors (warnings alone do not fail the run).
@@ -19,16 +24,41 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "src/main/resources/assets/relicbound"
 FACES = {"north", "east", "south", "west", "up", "down"}
 
+# Display slots whose translations are sanity-checked. Minecraft clamps the
+# raw value to +/-5 blocks, but anything past one block is a hand/grip mistake.
+MAX_TRANSLATION = 16.0
+
+
+def checked_translation_slot(slot: str) -> bool:
+    return (slot in {"ground", "gui"}
+            or slot.startswith("thirdperson_")
+            or slot.startswith("firstperson_"))
+
+
+# MC 26.2 64x32 humanoid boot UV islands (vanilla netherite/diamond/iron layout).
+BOOT_SIDE_X = range(0, 16)
+BOOT_SIDE_Y = range(26, 32)
+BOOT_SOLE_X = range(8, 12)
+BOOT_SOLE_Y = range(16, 20)
+GINREI_TEXTURE = ASSETS / "textures/item/reskin_ginrei_kojaku.png"
+
 errors: list[str] = []
 warnings: list[str] = []
 
 
+def _display_path(path: Path) -> Path:
+    try:
+        return path.resolve().relative_to(ROOT)
+    except ValueError:
+        return path
+
+
 def err(path: Path, message: str):
-    errors.append(f"{path.relative_to(ROOT)}: {message}")
+    errors.append(f"{_display_path(path)}: {message}")
 
 
 def warn(path: Path, message: str):
-    warnings.append(f"{path.relative_to(ROOT)}: {message}")
+    warnings.append(f"{_display_path(path)}: {message}")
 
 
 def texture_path(ref: str):
@@ -53,6 +83,13 @@ def validate_model(path: Path, data: dict):
         return
     for index, element in enumerate(elements):
         where = f"elements[{index}]"
+        emission = element.get("light_emission")
+        if emission is not None and (
+            isinstance(emission, bool)
+            or not isinstance(emission, int)
+            or not (0 <= emission <= 15)
+        ):
+            err(path, f"{where} light_emission must be an integer in 0..15, got {emission!r}")
         try:
             frm, to = element["from"], element["to"]
         except (KeyError, TypeError):
@@ -82,12 +119,112 @@ def validate_model(path: Path, data: dict):
             if isinstance(tex, str) and tex.startswith("#"):
                 if tex[1:] not in textures:
                     err(path, f"{where}.{face} references unknown texture {tex}")
+    display = data.get("display", {})
+    if not isinstance(display, dict):
+        err(path, "display is not an object")
+    else:
+        for slot, transform in display.items():
+            if not checked_translation_slot(slot) or not isinstance(transform, dict):
+                continue
+            translation = transform.get("translation", [0, 0, 0])
+            if not (isinstance(translation, list) and len(translation) == 3):
+                err(path, f"display.{slot}.translation must have 3 values")
+                continue
+            for axis, value in enumerate(translation):
+                if not isinstance(value, (int, float)) or isinstance(value, bool):
+                    err(path, f"display.{slot}.translation[{axis}] is not numeric")
+                elif abs(value) > MAX_TRANSLATION:
+                    err(path, f"display.{slot}.translation[{axis}]={value} exceeds "
+                              f"|{MAX_TRANSLATION:g}| (broken grip/hand placement)")
+
     for group in data.get("groups", []):
         if not isinstance(group, dict):
             continue
         for child in group.get("children", []):
             if not (0 <= child < len(elements)):
                 err(path, f"group {group.get('name')} child {child} out of range")
+
+
+def validate_equipment(path: Path, data: dict) -> None:
+    layers = data.get("layers")
+    if not isinstance(layers, dict):
+        err(path, "layers is not an object")
+        return
+    humanoid_entries = layers.get("humanoid")
+    if not isinstance(humanoid_entries, list) or not humanoid_entries:
+        err(path, "equipment must define a non-empty humanoid layer")
+        return
+    for entry in humanoid_entries:
+        if not isinstance(entry, dict):
+            err(path, "humanoid layer entry is not an object")
+            continue
+        ref = entry.get("texture")
+        if not isinstance(ref, str) or ":" not in ref:
+            err(path, f"humanoid layer has invalid texture reference {ref!r}")
+            continue
+        namespace, texture_name = ref.split(":", 1)
+        if namespace != "relicbound":
+            err(path, f"humanoid layer texture must be relicbound:*, got {ref!r}")
+            continue
+        png = ASSETS / "textures/entity/equipment/humanoid" / (texture_name + ".png")
+        if not png.exists():
+            err(path, f"missing humanoid equipment texture {ref} ({png.name})")
+            continue
+        try:
+            with Image.open(png) as img:
+                img.load()
+                if img.size != (64, 32):
+                    err(png, f"humanoid armor texture must be 64x32, got {img.width}x{img.height}")
+                    continue
+                rgba = img.convert("RGBA")
+                px = rgba.load()
+                boot_rows = 0
+                outside = []
+                for y in range(img.height):
+                    for x in range(img.width):
+                        if px[x, y][3] == 0:
+                            continue
+                        in_side = x in BOOT_SIDE_X and y in BOOT_SIDE_Y
+                        in_sole = x in BOOT_SOLE_X and y in BOOT_SOLE_Y
+                        if y in BOOT_SIDE_Y:
+                            boot_rows += 1
+                        if not (in_side or in_sole):
+                            outside.append((x, y))
+                if not boot_rows:
+                    err(png, "has no non-empty boot pixels in y=26..31")
+                if outside:
+                    err(png, f"{len(outside)} non-transparent pixels outside boot UVs, "
+                             f"first {outside[:3]}")
+        except Exception as exc:  # noqa: BLE001
+            err(png, f"invalid humanoid armor texture: {exc}")
+
+
+def validate_ginrei_texture(path: Path) -> None:
+    """Every visible Ginrei Kojaku texel must stay bright (no black rim bleed)."""
+    if not path.exists():
+        err(path, "missing Ginrei Kojaku texture")
+        return
+    try:
+        with Image.open(path) as img:
+            img.load()
+            rgba = img.convert("RGBA")
+    except Exception as exc:  # noqa: BLE001
+        err(path, f"invalid Ginrei Kojaku texture: {exc}")
+        return
+    px = rgba.load()
+    dark = 0
+    worst = 255
+    for y in range(rgba.height):
+        for x in range(rgba.width):
+            r, g, b, a = px[x, y]
+            if a > 0:
+                peak = max(r, g, b)
+                worst = min(worst, peak)
+                if peak < 150:
+                    dark += 1
+    if dark:
+        err(path, f"{dark} visible pixels have max(R,G,B) < 150 (worst {worst}); "
+                  f"black-rim alpha bleed")
 
 
 def main() -> int:
@@ -102,6 +239,8 @@ def main() -> int:
             continue
         if path.parent.name == "item" and "elements" in data:
             validate_model(path, data)
+        elif path.parent.name == "equipment":
+            validate_equipment(path, data)
         elif not isinstance(data, (dict, list)):
             err(path, "root must be an object or array")
 
@@ -117,6 +256,8 @@ def main() -> int:
                     warn(path, f"unusually large {img.width}x{img.height}")
         except Exception as exc:  # noqa: BLE001
             err(path, f"invalid PNG: {exc}")
+
+    validate_ginrei_texture(GINREI_TEXTURE)
 
     print(f"validated {json_count} JSON files, {png_count} PNG files")
     for line in warnings:

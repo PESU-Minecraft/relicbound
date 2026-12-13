@@ -40,6 +40,13 @@ class RelicboundMixinPluginTest {
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimPacketEventsGuardMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
                 "com.relicbound.mixin.GrimPacketEventsGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimItemConversionGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "com.relicbound.mixin.GrimItemConversionGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "PacketEventsInventoryReencodeGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "com.relicbound.mixin.PacketEventsInventoryReencodeGuardMixin"));
     }
 
     @Test
@@ -103,7 +110,9 @@ class RelicboundMixinPluginTest {
                     "PlayerDropLockdownMixin",
                     "ActionUseLockdownMixin",
                     "KitEditItemPickupMixin",
-                    "ContainerThrowLockdownMixin")) {
+                    "ContainerThrowLockdownMixin",
+                    "GrimItemConversionGuardMixin",
+                    "PacketEventsInventoryReencodeGuardMixin")) {
                 assertTrue(json.contains("\"" + name + "\""),
                         name + " must be listed in relicbound.mixins.json");
             }

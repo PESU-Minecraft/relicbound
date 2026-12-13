@@ -10,6 +10,8 @@
     "WaystonesWarpPortalMixin",
     "GrimPacketEventsGuardMixin",
     "PacketEventsEncoderGuardMixin",
+    "GrimItemConversionGuardMixin",
+    "PacketEventsInventoryReencodeGuardMixin",
     "KitEditItemPickupMixin",
     "ProgressionSuppressionMixin",
     "ServerPlayerLockdownMixin",

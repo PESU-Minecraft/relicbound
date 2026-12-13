@@ -8991,7 +8991,7 @@
 		"firstperson_lefthand": {
 			"rotation": [
 				17,
-				-91,
+				91,
 				0
 			],
 			"translation": [

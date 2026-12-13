@@ -1,5 +1,6 @@
 package com.relicbound.util;
 
+import com.relicbound.relic.RelicType;
 import com.relicbound.util.RelicPersonality.AbilityKillKind;
 import com.relicbound.util.RelicPersonality.ReskinMatch;
 
@@ -21,27 +22,27 @@ class RelicPersonalityTest {
 
     @Test
     void sisterReskinsMatchTheirOwningRelic() {
-        assertReskin("phantom_blade", "yamato", "yamato", "Foolishness.");
-        assertReskin("stormcaller_axe", "gorehowl", "gorehowl", "Blood and thunder.");
-        assertReskin("bloodfang_mace", "sulfuras", "sulfuras", "BY FIRE BE PURGED.");
+        assertReskin("phantom_blade", "yamato", "yamato", "now im a little motivated.");
+        assertReskin("stormcaller_axe", "gorehowl", "gorehowl", "Let's dance, boys!");
+        assertReskin("bloodfang_mace", "sulfuras", "sulfuras", "I'm not gonna sugarcoat it.");
         assertReskin("soulreaper_bow", "ginrei kojaku", "ginrei_kojaku", "Heilig Pfeil.");
-        assertReskin("whisperwind", "gae bolg", "gae_bolg", "Always pierces the heart.");
+        assertReskin("whisperwind", "gae bolg", "gae_bolg", "No refund on missed throws.");
         assertReskin("architect_scepter", "//wand", "worldedit_wand", "First position set.");
-        assertReskin("forgeheart", "deep silk", "deep_silk", "Echoes of the Deep Dark.");
+        assertReskin("forgeheart", "deep silk", "deep_silk", "Mine faster, think later.");
         assertReskin("zephyr_boots", "terraspark", "terraspark", "Walk on water. Sprint on air.");
         assertReskin("blight_scythe", "crescent rose", "crescent_rose", "It's also a gun.");
-        assertReskin("dawnbreaker", "radiance", "radiance", "The light\u2026 unforgotten.");
+        assertReskin("dawnbreaker", "radiance", "radiance", "Praise the sun.");
     }
 
     @Test
     void aliasesWhitespaceAndCaseAreNormalized() {
         assertReskin("soulreaper_bow", "GinreiKojaku", "ginrei_kojaku", "Heilig Pfeil.");
-        assertReskin("whisperwind", "  GAE   BOLG  ", "gae_bolg", "Always pierces the heart.");
+        assertReskin("whisperwind", "  GAE   BOLG  ", "gae_bolg", "No refund on missed throws.");
         assertReskin("architect_scepter", "WAND", "worldedit_wand", "First position set.");
-        assertReskin("forgeheart", "DeepSilk", "deep_silk", "Echoes of the Deep Dark.");
+        assertReskin("forgeheart", "DeepSilk", "deep_silk", "Mine faster, think later.");
         assertReskin("zephyr_boots", "Terraspark Boots", "terraspark", "Walk on water. Sprint on air.");
         assertReskin("blight_scythe", "CrescentRose", "crescent_rose", "It's also a gun.");
-        assertReskin("dawnbreaker", "Absolute Radiance", "radiance", "The light\u2026 unforgotten.");
+        assertReskin("dawnbreaker", "Absolute Radiance", "radiance", "Praise the sun.");
     }
 
     @Test
@@ -77,8 +78,8 @@ class RelicPersonalityTest {
     @Test
     void pesuSubtitlesAreGlobalAndNeverSwapModels() {
         for (String relicId : new String[]{"phantom_blade", "dawnbreaker", "blight_scythe", "forgeheart"}) {
-            assertSubtitleOnly(relicId, "Rowlet", "I'm not gonna sugarcoat it.");
-            assertSubtitleOnly(relicId, "rowlet-owl", "I'm not gonna sugarcoat it.");
+            assertSubtitleOnly(relicId, "Rowlet", "Check the FAQ's.");
+            assertSubtitleOnly(relicId, "rowlet-owl", "Check the FAQ's.");
             assertSubtitleOnly(relicId, "74.9%", "Not eligible for ESA.");
             assertSubtitleOnly(relicId, "74.9", "Not eligible for ESA.");
             assertSubtitleOnly(relicId, "ESA", "Studying starts tomorrow.");
@@ -90,29 +91,42 @@ class RelicPersonalityTest {
     // ------------------------------------------------------------------
 
     @Test
+    void baseRelicQuotesMatchTheApprovedScript() {
+        assertEquals("Stand proud, you're strong.", RelicType.SOULREAPER_BOW.flavor);
+        assertEquals("I can't stop...", RelicType.WHISPERWIND.flavor);
+        // The other six PESU base quotes are intentionally unchanged.
+        assertEquals("Forged in the GJB canteen rush.", RelicType.STORMCALLER_AXE.flavor);
+        assertEquals("Marked present. Nowhere to be seen.", RelicType.PHANTOM_BLADE.flavor);
+        assertEquals("There is no relative grading. Only impact.", RelicType.BLOODFANG_MACE.flavor);
+        assertEquals("No ID card. No entry.", RelicType.DAWNBREAKER.flavor);
+        assertEquals("No grace marks below 25%.", RelicType.BLIGHT_SCYTHE.flavor);
+        assertEquals("Holidays are a myth. Back to the grind.", RelicType.FORGEHEART.flavor);
+    }
+
+    @Test
     void allAbilityKillMessagesFormatExactly() {
         assertEquals("Bobby forgot walls work about as well as PESU Wi-Fi against Alice",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.SOUL_PIERCER_WALLBANG, "Bobby", "Alice"));
-        assertEquals("Bobby was told 'Goodbye.' by Alice's Soulreaper Bow",
+        assertEquals("Bobby got sniped faster than PESU Wi-Fi blocking GitHub (Alice)",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.SOUL_PIERCER, "Bobby", "Alice"));
-        assertEquals("Bobby was shifted down a grade bucket by Alice's Blackhand",
+        assertEquals("Bobby got hit with JUDGEMENT by Alice's Blackhand",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.BLACKHAND_SLAM, "Bobby", "Alice"));
-        assertEquals("Bobby got marked absent permanently by Alice",
+        assertEquals("Bobby forgot to check behind them against Alice",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.PHANTOM_BACKSTAB, "Bobby", "Alice"));
-        assertEquals("Bobby fell short of the 75% cutoff against Alice",
+        assertEquals("Bobby thought they escaped Alice's Blight Scythe",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.BLIGHT_EXECUTE, "Bobby", "Alice"));
         assertEquals("Bobby forgot their lanyard in Alice's Sanctuary",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.DAWNBREAKER_SANCTUARY, "Bobby", "Alice"));
-        assertEquals("Bobby was collateral damage in Alice's GJB rush",
+        assertEquals("Bobby got stuck in the BE Block lift queue with Alice",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.ARCANITE_BOUNCE, "Bobby", "Alice"));
-        assertEquals("Bobby got swept in Alice's GJB canteen rush",
+        assertEquals("Bobby ate the third-hit wave from Alice's Arcanite Reaper",
                 RelicPersonality.formatAbilityKillMessage(
                         AbilityKillKind.ARCANITE_CLEAVE, "Bobby", "Alice"));
         assertEquals("Bobby hesitated against Alice's Whisperwind",

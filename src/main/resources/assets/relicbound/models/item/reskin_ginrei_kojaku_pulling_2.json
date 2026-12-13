@@ -7,15 +7,17 @@
 		{
 			"name": "reishi_web_back",
 			"from": [
-				-2.0,
-				-2.0,
+				-1.0,
+				-1.0,
 				7.84
 			],
 			"to": [
-				18.0,
-				18.0,
+				17.0,
+				17.0,
 				7.88
 			],
+			"shade": false,
+			"light_emission": 15,
 			"faces": {
 				"north": {
 					"uv": [
@@ -42,15 +44,17 @@
 		{
 			"name": "reishi_web_mid",
 			"from": [
-				-2.0,
-				-2.0,
+				-1.0,
+				-1.0,
 				7.98
 			],
 			"to": [
-				18.0,
-				18.0,
+				17.0,
+				17.0,
 				8.02
 			],
+			"shade": false,
+			"light_emission": 15,
 			"faces": {
 				"north": {
 					"uv": [
@@ -77,15 +81,17 @@
 		{
 			"name": "reishi_web_front",
 			"from": [
-				-2.0,
-				-2.0,
+				-1.0,
+				-1.0,
 				8.12
 			],
 			"to": [
-				18.0,
-				18.0,
+				17.0,
+				17.0,
 				8.16
 			],
+			"shade": false,
+			"light_emission": 15,
 			"faces": {
 				"north": {
 					"uv": [
@@ -182,7 +188,9 @@
 					"shade": false
 				}
 			},
-			"name": "hub_cross_vertical"
+			"name": "hub_cross_vertical",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -257,7 +265,9 @@
 					"shade": false
 				}
 			},
-			"name": "hub_cross_horizontal"
+			"name": "hub_cross_horizontal",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -332,7 +342,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_shaft"
+			"name": "heilig_pfeil_shaft",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -407,7 +419,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_tip"
+			"name": "heilig_pfeil_tip",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -482,7 +496,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_tip"
+			"name": "heilig_pfeil_tip",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -557,7 +573,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_tip"
+			"name": "heilig_pfeil_tip",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -632,7 +650,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_tip"
+			"name": "heilig_pfeil_tip",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -707,7 +727,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_tip"
+			"name": "heilig_pfeil_tip",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -782,7 +804,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_tip"
+			"name": "heilig_pfeil_tip",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -857,7 +881,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_fletching"
+			"name": "heilig_pfeil_fletching",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -932,7 +958,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_fletching"
+			"name": "heilig_pfeil_fletching",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -1007,7 +1035,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_fletching"
+			"name": "heilig_pfeil_fletching",
+			"shade": false,
+			"light_emission": 15
 		},
 		{
 			"from": [
@@ -1082,7 +1112,9 @@
 					"shade": false
 				}
 			},
-			"name": "heilig_pfeil_fletching"
+			"name": "heilig_pfeil_fletching",
+			"shade": false,
+			"light_emission": 15
 		}
 	],
 	"display": {

@@ -51,31 +51,31 @@ public final class RelicPersonality {
 
         ReskinMatch sister = switch (type) {
             case PHANTOM_BLADE -> name.equals("yamato")
-                    ? new ReskinMatch("yamato", "Foolishness.") : null;
+                    ? new ReskinMatch("yamato", "now im a little motivated.") : null;
             case STORMCALLER_AXE -> name.equals("gorehowl")
-                    ? new ReskinMatch("gorehowl", "Blood and thunder.") : null;
+                    ? new ReskinMatch("gorehowl", "Let's dance, boys!") : null;
             case BLOODFANG_MACE -> name.equals("sulfuras")
-                    ? new ReskinMatch("sulfuras", "BY FIRE BE PURGED.") : null;
+                    ? new ReskinMatch("sulfuras", "I'm not gonna sugarcoat it.") : null;
             case SOULREAPER_BOW -> name.equals("ginrei kojaku") || name.equals("ginreikojaku")
                     ? new ReskinMatch("ginrei_kojaku", "Heilig Pfeil.") : null;
             case WHISPERWIND -> name.equals("gae bolg") || name.equals("gaebolg")
-                    ? new ReskinMatch("gae_bolg", "Always pierces the heart.") : null;
+                    ? new ReskinMatch("gae_bolg", "No refund on missed throws.") : null;
             case ARCHITECT_SCEPTER -> name.equals("//wand") || name.equals("wand")
                     ? new ReskinMatch("worldedit_wand", "First position set.") : null;
             case FORGEHEART -> name.equals("deep silk") || name.equals("deepsilk")
-                    ? new ReskinMatch("deep_silk", "Echoes of the Deep Dark.") : null;
+                    ? new ReskinMatch("deep_silk", "Mine faster, think later.") : null;
             case ZEPHYR_BOOTS -> name.equals("terraspark") || name.equals("terraspark boots")
                     ? new ReskinMatch("terraspark", "Walk on water. Sprint on air.") : null;
             case BLIGHT_SCYTHE -> name.equals("crescent rose") || name.equals("crescentrose")
                     ? new ReskinMatch("crescent_rose", "It's also a gun.") : null;
             case DAWNBREAKER -> name.equals("radiance") || name.equals("absolute radiance")
-                    ? new ReskinMatch("radiance", "The light\u2026 unforgotten.") : null;
+                    ? new ReskinMatch("radiance", "Praise the sun.") : null;
         };
         if (sister != null) return sister;
 
         // Global PESU memes: subtitle only, never a model swap.
         if (name.equals("rowlet") || name.equals("rowlet-owl")) {
-            return new ReskinMatch(null, "I'm not gonna sugarcoat it.");
+            return new ReskinMatch(null, "Check the FAQ's.");
         }
         if (name.equals("74.9%") || name.equals("74.9")) {
             return new ReskinMatch(null, "Not eligible for ESA.");
@@ -122,15 +122,15 @@ public final class RelicPersonality {
         String k = killer == null ? "" : killer;
         return switch (kind) {
             case SOUL_PIERCER_WALLBANG -> v + " forgot walls work about as well as PESU Wi-Fi against " + k;
-            case SOUL_PIERCER -> v + " was told 'Goodbye.' by " + k + "'s Soulreaper Bow";
-            case BLACKHAND_SLAM -> v + " was shifted down a grade bucket by " + k + "'s Blackhand";
-            case PHANTOM_BACKSTAB -> v + " got marked absent permanently by " + k;
-            case BLIGHT_EXECUTE -> v + " fell short of the 75% cutoff against " + k;
+            case SOUL_PIERCER -> v + " got sniped faster than PESU Wi-Fi blocking GitHub (" + k + ")";
+            case BLACKHAND_SLAM -> v + " got hit with JUDGEMENT by " + k + "'s Blackhand";
+            case PHANTOM_BACKSTAB -> v + " forgot to check behind them against " + k;
+            case BLIGHT_EXECUTE -> v + " thought they escaped " + k + "'s Blight Scythe";
             case DAWNBREAKER_SANCTUARY -> Math.floorMod(variantSeed, 2) == 1
                     ? v + " tried to show their PESU app to " + k
                     : v + " forgot their lanyard in " + k + "'s Sanctuary";
-            case ARCANITE_BOUNCE -> v + " was collateral damage in " + k + "'s GJB rush";
-            case ARCANITE_CLEAVE -> v + " got swept in " + k + "'s GJB canteen rush";
+            case ARCANITE_BOUNCE -> v + " got stuck in the BE Block lift queue with " + k;
+            case ARCANITE_CLEAVE -> v + " ate the third-hit wave from " + k + "'s Arcanite Reaper";
             case WHISPERWIND_STRIKE -> v + " hesitated against " + k + "'s Whisperwind";
         };
     }
