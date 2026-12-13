@@ -3,6 +3,7 @@ import com.relicbound.util.RelicboundSounds;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.RelicTuning;
+import com.relicbound.util.RelicPersonality.AbilityKillKind;
 
 import com.mojang.math.Transformation;
 import net.minecraft.ChatFormatting;
@@ -433,6 +434,7 @@ public final class RelicWeaponEngine {
         if (!wasInvisible && !behind && !primedActive) return false;
         if (primedActive) primedBackstab.remove(sp.getUUID());
 
+        relics.recordAbilityHit(sp, victim, AbilityKillKind.PHANTOM_BACKSTAB);
         boolean landed = victim.hurtServer(sl, sl.damageSources().playerAttack(sp), (float) PHANTOM.d("backstab_damage", mythic));
         if (!landed) return false;
         sl.sendParticles(ParticleTypes.SMOKE, victim.getX(), victim.getY() + 1.0, victim.getZ(),
@@ -573,6 +575,7 @@ public final class RelicWeaponEngine {
         for (LivingEntity e : j.level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e.isAlive() && !relics.isFriendly(sp, e) && !j.hit.contains(e.getUUID()))) {
             j.hit.add(e.getUUID());
+            relics.recordAbilityHit(sp, e, AbilityKillKind.WHISPERWIND_STRIKE);
             e.hurtServer(j.level, j.level.damageSources().indirectMagic(null, sp), (float) WHISPER.d("javelin.damage"));
             j.level.sendParticles(ParticleTypes.GUST, e.getX(), e.getY() + 1.0, e.getZ(),
                     8, 0.25, 0.35, 0.25, 0.08);
@@ -618,6 +621,7 @@ public final class RelicWeaponEngine {
                     e -> e.isAlive() && !relics.isFriendly(sp, e) && !hit.contains(e.getUUID())
                             && hasLineOfSight(sl, p.add(0, 1.0, 0), e.getEyePosition()))) {
                 hit.add(e.getUUID());
+                relics.recordAbilityHit(sp, e, AbilityKillKind.WHISPERWIND_STRIKE);
                 e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) WHISPER.d("zip.damage"));
                 sl.sendParticles(ParticleTypes.GUST, e.getX(), e.getY() + 1.0, e.getZ(),
                         10, 0.3, 0.4, 0.3, 0.08);
@@ -648,6 +652,7 @@ public final class RelicWeaponEngine {
                 + (float) Math.max(0.0, spd - WHISPER.d("slipstream.min_speed")) * (float) WHISPER.d("slipstream.speed_damage_multiplier")
                 + (sp.isSprinting() ? (float) WHISPER.d("slipstream.sprint_bonus") : 0.0f);
         dmg = Math.min((float) WHISPER.d("slipstream.max_damage"), dmg);
+        relics.recordAbilityHit(sp, victim, AbilityKillKind.WHISPERWIND_STRIKE);
         boolean landed = victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), dmg);
         if (!landed) return false;
         sl.sendParticles(ParticleTypes.GUST, victim.getX(), victim.getY() + 1.0, victim.getZ(),
@@ -770,6 +775,7 @@ public final class RelicWeaponEngine {
                 e -> e.isAlive() && !relics.isFriendly(sp, e) && !hitSet.contains(e.getUUID())
                         && hasLineOfSight(b.level, b.pos.add(0, 0.5, 0), e.getEyePosition()))) {
             hitSet.add(e.getUUID());
+            relics.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
             e.hurtServer(b.level, b.level.damageSources().indirectMagic(null, sp), dmg);
             if (applyWither) {
                 e.addEffect(new MobEffectInstance(MobEffects.WITHER, BLIGHT.i("boomerang.wither_ticks"), 0, false, false, true));
@@ -800,6 +806,7 @@ public final class RelicWeaponEngine {
                 e -> e.isAlive() && !relics.isFriendly(sp, e) && !b.hitApex.contains(e.getUUID())
                         && hasLineOfSight(b.level, b.pos.add(0, 0.5, 0), e.getEyePosition()))) {
             b.hitApex.add(e.getUUID());
+            relics.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
             e.hurtServer(b.level, b.level.damageSources().indirectMagic(null, sp), (float) BLIGHT.d("apex.damage"));
             b.level.sendParticles(ParticleTypes.SWEEP_ATTACK, e.getX(), e.getY() + 0.9, e.getZ(),
                     1, 0.0, 0.0, 0.0, 0.0);
@@ -825,6 +832,7 @@ public final class RelicWeaponEngine {
     private boolean blightExecute(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
         float ratio = victim.getMaxHealth() <= 0 ? 1.0f : victim.getHealth() / victim.getMaxHealth();
         if (ratio > (float) BLIGHT.d("execute.threshold")) return false;
+        relics.recordAbilityHit(sp, victim, AbilityKillKind.BLIGHT_EXECUTE);
         boolean landed = victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) BLIGHT.d("execute.damage"));
         if (!landed) return false;
         sl.sendParticles(ParticleTypes.ITEM_SLIME, victim.getX(), victim.getY() + 0.9, victim.getZ(),
@@ -899,6 +907,7 @@ public final class RelicWeaponEngine {
                 // Clear the target's i-frames so the wave always lands even if
                 // a melee hit or another source just touched it this tick.
                 e.invulnerableTime = 0;
+                relics.recordAbilityHit(owner, e, AbilityKillKind.ARCANITE_CLEAVE);
                 e.hurtServer(w.level, w.level.damageSources().indirectMagic(null, owner), (float) STORM.d("crescent.damage", w.mythic));
                 w.level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, e.getX(), e.getY() + 1.0, e.getZ(),
                         6, 0.25, 0.35, 0.25, 0.02);
@@ -925,6 +934,8 @@ public final class RelicWeaponEngine {
         for (int i = 0; i < maxTargets && current != null; i++) {
             if (!hasLineOfSight(sl, previous, current.getEyePosition())) break;
             hit.add(current.getUUID());
+            relics.recordAbilityHit(sp, current,
+                    i > 0 ? AbilityKillKind.ARCANITE_BOUNCE : AbilityKillKind.ARCANITE_CLEAVE);
             current.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) STORM.d("tempest.damage", mythic));
             current.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, STORM.i("tempest.slowness_ticks"), 0, false, false, true));
             beam(sl, previous, current.getBoundingBox().getCenter(), ParticleTypes.ELECTRIC_SPARK, ParticleTypes.SOUL);
@@ -963,6 +974,7 @@ public final class RelicWeaponEngine {
         sp.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, BLOODFANG.i("vault.fire_resistance_ticks"), 0, true, false, true));
         long tick = serverTick(sl);
         vaults.put(sp.getUUID(), new VaultState(sl, tick + BLOODFANG.i("vault.armed_ticks")));
+        relics.watchCeilingBonk(sp, tick);
         // Landing protection survives even if the slam triggers mid-air on a hit.
         // It lives in its own map so a later Whisperwind zip (or its cleanup)
         // can never revoke the vault immunity, and vice versa.
@@ -1037,6 +1049,7 @@ public final class RelicWeaponEngine {
             Vec3 push = (diff.lengthSqr() > 0.01 ? diff.normalize() : new Vec3(0, 0, 1)).scale(BLOODFANG.d("slam.push_strength"));
             e.setDeltaMovement(push.x, BLOODFANG.d("slam.push_lift"), push.z);
             e.hurtMarked = true;
+            relics.recordAbilityHit(sp, e, AbilityKillKind.BLACKHAND_SLAM);
             anyLanded |= e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) BLOODFANG.d("slam.damage", mythic));
             e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), BLOODFANG.i("slam.fire_ticks")));
             sl.sendParticles(ParticleTypes.LAVA, e.getX(), e.getY() + 0.6, e.getZ(),
@@ -1167,6 +1180,13 @@ public final class RelicWeaponEngine {
                 float total = (float) SOULREAPER.d("piercer.damage", mythic)
                         + (hadMark ? (float) SOULREAPER.d("piercer.mark_bonus", mythic) : 0.0f);
                 e.invulnerableTime = 0;
+                if (e instanceof ServerPlayer vp) {
+                    boolean wallbang = sl.clip(new ClipContext(start, vp.getEyePosition(),
+                            ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, sp))
+                            .getType() == HitResult.Type.BLOCK;
+                    relics.recordAbilityHit(sp, vp, wallbang
+                            ? AbilityKillKind.SOUL_PIERCER_WALLBANG : AbilityKillKind.SOUL_PIERCER);
+                }
                 boolean landed = e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), total);
                 sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, e.getX(), e.getY() + 1.0, e.getZ(),
                         10, 0.3, 0.4, 0.3, 0.02);
@@ -1183,6 +1203,7 @@ public final class RelicWeaponEngine {
                         for (LivingEntity s : sl.getEntitiesOfClass(LivingEntity.class, splash,
                                 s -> s.isAlive() && s != e && !relics.isFriendly(sp, s))) {
                             s.invulnerableTime = 0;
+                            relics.recordAbilityHit(sp, s, AbilityKillKind.SOUL_PIERCER);
                             s.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) SOULREAPER.d("piercer.splash_damage"));
                         }
                         sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
@@ -1381,6 +1402,7 @@ public final class RelicWeaponEngine {
                         && hasLineOfSight(sl, sp.getEyePosition(), e.getEyePosition()))) {
             Vec3 to = e.position().subtract(sp.position());
             if (to.lengthSqr() > 0.01 && dir.dot(to.normalize()) < DAWN.d("wave.alignment")) continue;
+            relics.recordAbilityHit(sp, e, AbilityKillKind.DAWNBREAKER_SANCTUARY);
             anyLanded |= e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) DAWN.d("wave.damage"));
             sl.sendParticles(ParticleTypes.END_ROD, e.getX(), e.getY() + 1.0, e.getZ(),
                     10, 0.3, 0.4, 0.3, 0.02);
@@ -1393,7 +1415,8 @@ public final class RelicWeaponEngine {
 
     private void consecratedSanctuary(ServerPlayer sp, ServerLevel sl) {
         boolean mythic = isMythic(sp);
-        if (!relics.tryAbility(sp, RelicType.DAWNBREAKER.ability2CooldownKey, DAWN.i("ability2_cooldown_seconds", mythic))) return;
+        int cooldown = dawnInt(mythic ? "mythic_ability2_cooldown_seconds" : "ability2_cooldown_seconds", 14);
+        if (!relics.tryAbility(sp, RelicType.DAWNBREAKER.ability2CooldownKey, cooldown)) return;
         Sanctuary old = sanctuaries.remove(sp.getUUID());
         if (old != null) discard(old.display);
 
@@ -1404,9 +1427,43 @@ public final class RelicWeaponEngine {
         long gt = sl.getGameTime();
         sanctuaries.put(sp.getUUID(), new Sanctuary(sp.getUUID(), sl, display, center,
                 gt + DAWN.i("sanctuary.duration_ticks"), gt + DAWN.i("sanctuary.pulse_interval_ticks")));
+
+        // PvP buff: the cast itself is a 2s snare pulse for every hostile
+        // target already inside the tether zone.
+        int snareTicks = dawnInt("sanctuary.snare_ticks", 40);
+        int snareAmplifier = dawnInt("sanctuary.snare_amplifier", 1);
+        double radius = DAWN.d("sanctuary.radius");
+        AABB snareBox = new AABB(center.x - radius, center.y - DAWN.d("sanctuary.box_down"), center.z - radius,
+                center.x + radius, center.y + DAWN.d("sanctuary.box_up"), center.z + radius);
+        for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, snareBox,
+                e -> e.isAlive() && e != sp && !relics.isFriendly(sp, e)
+                        && (e instanceof Player || e instanceof Enemy))) {
+            e.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, snareTicks, snareAmplifier, false, true));
+            relics.recordAbilityHit(sp, e, AbilityKillKind.DAWNBREAKER_SANCTUARY);
+        }
+        // Clean golden perimeter so the tether zone is readable at a glance.
+        for (int deg = 0; deg < 360; deg += 10) {
+            double rad = Math.toRadians(deg);
+            sl.sendParticles(ParticleTypes.END_ROD,
+                    center.x + Math.cos(rad) * radius, center.y + 0.15,
+                    center.z + Math.sin(rad) * radius, 1, 0.01, 0.02, 0.01, 0.0);
+        }
+
         sl.playSound(null, sp.blockPosition(), RelicboundSounds.DAWNBREAKER_SANCTUARY,
                 SoundSource.PLAYERS, 1.1f, 1.0f);
         sp.sendSystemMessage(Component.literal("[Dawnbreaker] Consecrated Sanctuary (6s)!").withStyle(ChatFormatting.GOLD), true);
+    }
+
+    /**
+     * Reads a Dawnbreaker tuning int with an explicit shipped default, so an
+     * older/partial server override can never crash the ability.
+     */
+    private static int dawnInt(String key, int fallback) {
+        try {
+            return DAWN.i(key);
+        } catch (RuntimeException e) {
+            return fallback;
+        }
     }
 
     private void tickSanctuaries(MinecraftServer server) {
@@ -1454,6 +1511,7 @@ public final class RelicWeaponEngine {
                         p.addEffect(new MobEffectInstance(MobEffects.GLOWING, DAWN.i("sanctuary.buff_ticks"), 0, true, false, true));
                     }
                 } else if (e instanceof Enemy) {
+                    relics.recordAbilityHit(owner, e, AbilityKillKind.DAWNBREAKER_SANCTUARY);
                     e.hurtServer(sz.level, sz.level.damageSources().indirectMagic(null, owner), (float) DAWN.d("sanctuary.enemy_damage"));
                     e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), DAWN.i("sanctuary.enemy_fire_ticks")));
                     e.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, DAWN.i("sanctuary.enemy_blindness_ticks"), 0, false, false, true));

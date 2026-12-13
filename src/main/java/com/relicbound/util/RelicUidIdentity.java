@@ -38,6 +38,13 @@ public final class RelicUidIdentity {
         if (tag == null) return null;
         CompoundTag copy = tag.copy();
         copy.remove(UID_KEY);
+        // Provenance is player history, not kit content. A /kit edit or layout
+        // comparison must never fail because a relic carries "Forged by",
+        // PvP-kill, theft or last-owner metadata.
+        copy.remove(RelicPersonality.FORGED_BY_KEY);
+        copy.remove(RelicPersonality.PVP_KILLS_KEY);
+        copy.remove(RelicPersonality.STOLEN_COUNT_KEY);
+        copy.remove(RelicPersonality.LAST_TAKEN_FROM_KEY);
         return copy;
     }
 

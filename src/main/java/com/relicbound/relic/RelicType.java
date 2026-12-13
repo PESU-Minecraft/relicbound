@@ -14,7 +14,7 @@ public enum RelicType {
     STORMCALLER_AXE(
             "stormcaller_axe",
             "Arcanite Reaper",
-            "A fallen star hammered into an edge that drinks the souls of the unworthy.",
+            "Forged in the GJB canteen rush.",
             "Every 3rd hit: 5.5 Arcane Crescent Wave (10b) | Press R: Chain Tempest (4 targets, 6.5)",
             () -> RelicboundItems.STORMCALLER_AXE,
             ChatFormatting.DARK_AQUA,
@@ -27,7 +27,7 @@ public enum RelicType {
     PHANTOM_BLADE(
             "phantom_blade",
             "Phantom Blade",
-            "A cursed edge that drinks shadows and leaves no witnesses.",
+            "Marked present. Nowhere to be seen.",
             "Kill: 3s Invis + 50% Blink reset | Press R: Blink behind enemy (primed +5 Backstab)",
             () -> RelicboundItems.PHANTOM_BLADE,
             ChatFormatting.DARK_PURPLE,
@@ -40,7 +40,7 @@ public enum RelicType {
     BLOODFANG_MACE(
             "bloodfang_mace",
             "Blackhand",
-            "The last thing a traitor feels is the heat of the forge.",
+            "There is no relative grading. Only impact.",
             "3-hit Cinder explosion (5.0) | Press R: Launch skyward -> Seismic Crater Slam (5.5, 4.5b fall cap) + Fissure",
             () -> RelicboundItems.BLOODFANG_MACE,
             ChatFormatting.GOLD,
@@ -53,7 +53,7 @@ public enum RelicType {
     SOULREAPER_BOW(
             "soulreaper_bow",
             "Soulreaper Bow",
-            "Strung with soulfire — once marked, your prey can't hide.",
+            "Goodbye.",
             "Arrows Soul Mark & ricochet | Press R: Thick Soul Piercer beam pierces walls & enemies (detonates Marks)",
             () -> RelicboundItems.SOULREAPER_BOW,
             ChatFormatting.LIGHT_PURPLE,
@@ -66,8 +66,8 @@ public enum RelicType {
     DAWNBREAKER(
             "dawnbreaker",
             "Dawnbreaker",
-            "A paladin's sunblade forged to hold the line against the dark.",
-            "+5 vs Undead/Bosses, 4th hit wave | Press R: Plant Sanctuary Sword (18s CD, 6s Regen I + Strength)",
+            "No ID card. No entry.",
+            "+5 vs Undead/Bosses, 4th hit wave | Press R: Plant Sanctuary Sword (14s CD, 6s Regen I + Strength + 2s snare)",
             () -> RelicboundItems.DAWNBREAKER,
             ChatFormatting.GOLD,
             true,
@@ -79,7 +79,7 @@ public enum RelicType {
     WHISPERWIND(
             "whisperwind",
             "Whisperwind",
-            "A duellist's spear. The wind tells it where the gap in the guard is.",
+            "Hesitation is defeat.",
             "Momentum wind dmg | Press R: Throw 3D Javelin (18b) -> Press R again to zip to it",
             () -> RelicboundItems.WHISPERWIND,
             ChatFormatting.AQUA,
@@ -92,7 +92,7 @@ public enum RelicType {
     BLIGHT_SCYTHE(
             "blight_scythe",
             "Blight Scythe",
-            "It does not cut the harvest. It cuts everything around the harvest.",
+            "No grace marks below 25%.",
             "Execute <25% HP | Press R: Throw spinning 3D Boomerang Scythe (slices both ways + heals)",
             () -> RelicboundItems.BLIGHT_SCYTHE,
             ChatFormatting.DARK_GREEN,
@@ -105,7 +105,7 @@ public enum RelicType {
     FORGEHEART(
             "forgeheart",
             "Forgeheart",
-            "A pick and an axe bound around one stubborn, still-warm core.",
+            "Holidays are a myth. Back to the grind.",
             "Axe: fells up to 32 logs | Pickaxe: auto-smelts iron/copper/gold | Sneak: mine normally",
             () -> RelicboundItems.FORGEHEART,
             ChatFormatting.YELLOW,
@@ -118,7 +118,7 @@ public enum RelicType {
     ARCHITECT_SCEPTER(
             "architect_scepter",
             "Architect's Scepter",
-            "A relic of the old builders. Shape the world one click at a time.",
+            "CTRL+Z. (Doesn't work on ISA-1.)",
             "Right-Click: Build | Press R: Radial Menu | Middle-Click: Pick Block",
             () -> RelicboundItems.ARCHITECTS_SCEPTER,
             ChatFormatting.AQUA,
@@ -131,7 +131,7 @@ public enum RelicType {
     ZEPHYR_BOOTS(
             "zephyr_boots",
             "Zephyr Boots",
-            "Lighter than air, faster than a pearl. Gravity is optional.",
+            "Faster than waiting for the BE Block lift.",
             "Speed I + No Fall Damage | Double-Jump: Wind Dash | Shift+R (or R): Updraft",
             () -> RelicboundItems.ZEPHYR_BOOTS,
             ChatFormatting.GREEN,

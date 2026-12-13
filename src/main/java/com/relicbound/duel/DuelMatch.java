@@ -319,6 +319,9 @@ public final class DuelMatch {
             if (killerFighter != null && killerFighter.team != fighter.team) {
                 killerFighter.hits++;
                 killerFighter.damageDealt += Math.max(0, victim.getMaxHealth());
+                // Genuine enemy round kill: attribute ability-kill copy and the
+                // clutch callout. Kill counters stay SMP-only.
+                RelicboundMod.RELICS.onPlayerPvpKill(server, killer, victim, true);
             }
         }
         eliminate(victim, "died");
@@ -961,6 +964,10 @@ public final class DuelMatch {
         }
         level.sendParticles(ParticleTypes.FIREWORK, center.x, center.y + 3, center.z,
                 60, 3.0, 3.0, 3.0, 0.1);
+    }
+
+    public void broadcast(Component message) {
+        broadcastToMatch(message);
     }
 
     private void broadcastToMatch(Component message) {

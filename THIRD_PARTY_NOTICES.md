@@ -68,7 +68,22 @@ Relicbound bundles or adapts the following third-party assets.
 
 Weapon geometries/textures are imported and recolored from **Zerotekz's Blades
 of War 2** for private-server use. See `docs/REFERENCES.md` for the source and
-the importer script at `tools/import_weapon_models.py`.
+the importer script at `tools/import_weapon_models.py`. This includes the
+secret Anvil cosmetic reskins (`reskin_*`) added for the private server:
+
+- **Yamato** (`swords/yamato` + animated `yamato3`/`yamato5` sheets)
+- **Gorehowl** (`swords/greataxe`; the dark double-crescent Orcish axe)
+- **Sulfuras** (local `bloodfang_mace` geometry, obsidian/lava recolor)
+- **Ginrei Kojaku** (`bows/angelic_bow` + all three pulling states)
+- **Gae Bolg** (`swords/scarlet_piercer`)
+- **Deep Silk** (`tools/deep_silk_pickaxe`, sculk/amethyst recolor)
+- **Crescent Rose** (`swords/crimson_scythe`, original red geometry)
+- **Terraspark Boots** (local `zephyr_boots` silhouette, hand-painted 16×16 palette)
+- **Radiance** (local `dawnbreaker` geometry, ivory/gold recolor)
+
+All recolors are deterministic transforms in `tools/import_weapon_models.py`
+and are reproducible with `--reskins-only`. No files from the pack are
+redistributed outside this private-server resource set.
 
 ---
 

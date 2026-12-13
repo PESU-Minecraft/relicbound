@@ -28,7 +28,7 @@ class RelicTuningDefaultsTest {
         assertEquals(10, RelicTuning.abilityCooldown("bloodfang_mace", 2, true));
         assertEquals(11, RelicTuning.abilityCooldown("soulreaper_bow", 2, false));
         assertEquals(9, RelicTuning.abilityCooldown("soulreaper_bow", 2, true));
-        assertEquals(18, RelicTuning.abilityCooldown("dawnbreaker", 2, false));
+        assertEquals(14, RelicTuning.abilityCooldown("dawnbreaker", 2, false));
         assertEquals(10, RelicTuning.abilityCooldown("whisperwind", 2, false));
         assertEquals(10, RelicTuning.abilityCooldown("blight_scythe", 2, false));
         assertEquals(15, RelicTuning.abilityCooldown("zephyr_boots", 1, false));
@@ -58,8 +58,10 @@ class RelicTuningDefaultsTest {
         assertEquals(34.0, RelicTuning.w("soulreaper_bow").d("piercer.range", true));
         assertEquals(6.0, RelicTuning.w("soulreaper_bow").d("piercer.mark_bonus", true));
 
-        assertEquals(18, RelicTuning.abilityCooldown("dawnbreaker", 2, true));
+        assertEquals(14, RelicTuning.abilityCooldown("dawnbreaker", 2, true));
         assertEquals(4, RelicTuning.w("dawnbreaker").i("melee.wave_every_hits"));
         assertEquals(5.5, RelicTuning.w("dawnbreaker").d("sanctuary.radius"));
+        assertEquals(40, RelicTuning.w("dawnbreaker").i("sanctuary.snare_ticks"));
+        assertEquals(1, RelicTuning.w("dawnbreaker").i("sanctuary.snare_amplifier"));
     }
 }

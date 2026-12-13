@@ -6,6 +6,8 @@ import com.relicbound.util.GrimExemption;
 import com.relicbound.util.LoadoutRules;
 import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.RelicTuning;
+import com.relicbound.util.RelicPersonality;
+import com.relicbound.util.RelicPersonality.AbilityKillKind;
 import com.relicbound.util.UidDedupe;
 import com.relicbound.event.EventManager;
 import com.relicbound.net.ArchitectSyncPayload;
@@ -51,6 +53,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.component.BundleContents;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.ItemLore;
@@ -74,6 +77,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class RelicManager {
     private static final String TAG_RELIC_ID = "relicbound_relic_id";
@@ -124,6 +128,14 @@ public class RelicManager {
     private final Map<UUID, Long> lastPassiveProcTick = new HashMap<>();
     /** Throttles the "kit does not allow relics" action-bar hint. */
     private final Map<UUID, Long> lastContextMessage = new ConcurrentHashMap<>();
+
+    /** Ability hits kept for 2.5s so a lethal blow can be attributed. */
+    private static final long ABILITY_HIT_TTL_MS = 2500L;
+    private final Map<UUID, AbilityHit> recentAbilityHits = new ConcurrentHashMap<>();
+
+    /** Ceiling-bonk watch: launch tick + expiry, in game ticks. */
+    private static final long CEILING_BONK_WINDOW_TICKS = 14L;
+    private final Map<UUID, BonkWatch> ceilingBonks = new ConcurrentHashMap<>();
 
     /**
      * Death events are synchronous and can fire from inside the fissure damage
@@ -193,6 +205,14 @@ public class RelicManager {
     private record CinderState(int stacks, long expiry) {
     }
 
+    /** Last damaging ability that touched a player, used for kill flavour text. */
+    public record AbilityHit(UUID killerUuid, String killerName, AbilityKillKind kind, long epochMs) {
+    }
+
+    /** A player launched upward whose head might meet a ceiling this window. */
+    private record BonkWatch(long startTick, long expiryTick) {
+    }
+
     /**
      * A lingering fissure. {@code ownerTeamName} is captured at cast time (and
      * never the temporary BLACKOUT team) so the fissure still spares teammates
@@ -207,10 +227,22 @@ public class RelicManager {
     // ------------------------------------------------------------------
 
     public ItemStack createRelicStack(RelicType type) {
+        return createRelicStack(type, null);
+    }
+
+    /**
+     * Creates a relic and optionally stamps its first owner immediately, so a
+     * /give or quest reward already shows "Forged by" before the next 20-tick
+     * inventory sweep. Temporary duel/tourney kit items are never created here.
+     */
+    public ItemStack createRelicStack(RelicType type, String forgedBy) {
         ItemStack stack = new ItemStack(type.getItem());
         CompoundTag tag = new CompoundTag();
         tag.putString(TAG_RELIC_ID, type.id);
         tag.putString(TAG_INSTANCE_UID, UUID.randomUUID().toString());
+        if (forgedBy != null && !forgedBy.isBlank()) {
+            tag.putString(RelicPersonality.FORGED_BY_KEY, forgedBy);
+        }
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
         stack.set(DataComponents.CUSTOM_NAME, Component.literal(type.displayName)
                 .withStyle(type.color, ChatFormatting.BOLD));
@@ -348,6 +380,162 @@ public class RelicManager {
         return cd.copyTag().getStringOr(TAG_MYTHIC_UID, "");
     }
 
+    /**
+     * Keeps one held relic's secret anvil reskin, provenance and kill counters
+     * in sync with the live tuning/lore rules.
+     *
+     * <p>Nothing is written unless the component actually changes, so a
+     * 50-player sweep every 20 ticks never dirties inventory slots.</p>
+     *
+     * @param inMatchOrTourney true while the item is a temporary duel/tourney
+     *                         kit copy: it must never be stamped as forged
+     */
+    public void syncRelicCosmeticsAndLore(ItemStack stack, RelicType rt, boolean mythic,
+                                          ServerPlayer owner, boolean inMatchOrTourney) {
+        if (stack == null || stack.isEmpty() || rt == null || owner == null) return;
+
+        // 1. Secret anvil reskin -> CustomModelData.
+        Component customName = stack.get(DataComponents.CUSTOM_NAME);
+        String plainName = customName != null ? customName.getString() : null;
+        RelicPersonality.ReskinMatch match =
+                RelicPersonality.resolveAnvilEasterEgg(rt.id, plainName);
+        CustomModelData currentModel = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+        if (match != null && match.modelKey() != null) {
+            List<String> wanted = List.of(match.modelKey());
+            if (currentModel == null || !wanted.equals(currentModel.strings())) {
+                stack.set(DataComponents.CUSTOM_MODEL_DATA,
+                        new CustomModelData(List.of(), List.of(), wanted, List.of()));
+            }
+        } else if (currentModel != null) {
+            stack.remove(DataComponents.CUSTOM_MODEL_DATA);
+        }
+
+        // 2. Provenance + living counters.
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        CompoundTag tag = data != null ? data.copyTag() : new CompoundTag();
+        boolean tagDirty = false;
+        String forgedBy = tag.getStringOr(RelicPersonality.FORGED_BY_KEY, "");
+        if (!inMatchOrTourney && forgedBy.isBlank()) {
+            forgedBy = owner.getName().getString();
+            tag.putString(RelicPersonality.FORGED_BY_KEY, forgedBy);
+            tagDirty = true;
+        }
+        int pvpKills = Math.max(0, tag.getIntOr(RelicPersonality.PVP_KILLS_KEY, 0));
+        int stolenCount = Math.max(0, tag.getIntOr(RelicPersonality.STOLEN_COUNT_KEY, 0));
+        String lastTakenFrom = tag.getStringOr(RelicPersonality.LAST_TAKEN_FROM_KEY, "");
+
+        // 3. Rebuild lore from the single source of truth, inserting the secret
+        //    subtitle + provenance directly below flavor/description and above
+        //    the tradeoff/footer so the tooltip stays tidy.
+        List<Component> base = (mythic ? rt.mythicLore() : rt.defaultLore()).lines();
+        int insertAt = base.size();
+        for (int i = 0; i < base.size(); i++) {
+            if (base.get(i).getString().equals(rt.description)) {
+                insertAt = i + 1;
+                break;
+            }
+        }
+        List<Component> lore = new ArrayList<>(base.subList(0, insertAt));
+        if (match != null && match.subtitle() != null) {
+            lore.add(Component.literal(match.subtitle())
+                    .withStyle(ChatFormatting.ITALIC, mythic ? ChatFormatting.GOLD : ChatFormatting.AQUA));
+        }
+        if (!forgedBy.isBlank()) {
+            lore.add(Component.literal("Forged by " + forgedBy).withStyle(ChatFormatting.DARK_GRAY));
+        }
+        if (pvpKills > 0) {
+            lore.add(Component.literal("Player Kills: " + pvpKills).withStyle(ChatFormatting.GRAY));
+        }
+        if (RelicPersonality.isPrideOfPesu(pvpKills)) {
+            lore.add(Component.literal("\u2605 Pride of PESU")
+                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+        }
+        if (mythic && stolenCount > 0 && !lastTakenFrom.isBlank()) {
+            lore.add(Component.literal("Stolen " + stolenCount + "x \u2022 Last taken from " + lastTakenFrom)
+                    .withStyle(ChatFormatting.LIGHT_PURPLE));
+        }
+        lore.addAll(base.subList(insertAt, base.size()));
+        ItemLore rebuilt = new ItemLore(lore);
+        if (!Objects.equals(stack.get(DataComponents.LORE), rebuilt)) {
+            stack.set(DataComponents.LORE, rebuilt);
+        }
+        if (tagDirty) {
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        }
+    }
+
+    /**
+     * Records the last damaging ability hit on a player. A lethal blow within
+     * {@link #ABILITY_HIT_TTL_MS} consumes this to print the rare kill message.
+     */
+    public void recordAbilityHit(ServerPlayer killer, LivingEntity victim, AbilityKillKind kind) {
+        if (killer == null || kind == null) return;
+        if (!(victim instanceof ServerPlayer vp)) return;
+        if (killer.getUUID().equals(vp.getUUID())) return;
+        recentAbilityHits.put(vp.getUUID(), new AbilityHit(
+                killer.getUUID(), killer.getName().getString(), kind, System.currentTimeMillis()));
+    }
+
+    private AbilityHit consumeAbilityHit(ServerPlayer victim, ServerPlayer killer) {
+        if (victim == null || killer == null) return null;
+        AbilityHit hit = recentAbilityHits.get(victim.getUUID());
+        if (hit == null) return null;
+        if (System.currentTimeMillis() - hit.epochMs() > ABILITY_HIT_TTL_MS) {
+            recentAbilityHits.remove(victim.getUUID(), hit);
+            return null;
+        }
+        if (!hit.killerUuid().equals(killer.getUUID())) return null;
+        recentAbilityHits.remove(victim.getUUID(), hit);
+        return hit;
+    }
+
+    /** Bumps an item's living PvP counter and returns the new value. */
+    private static int bumpPvpKills(ItemStack stack) {
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        CompoundTag tag = data != null ? data.copyTag() : new CompoundTag();
+        int next = Math.max(0, tag.getIntOr(RelicPersonality.PVP_KILLS_KEY, 0)) + 1;
+        tag.putInt(RelicPersonality.PVP_KILLS_KEY, next);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        return next;
+    }
+
+    /** Marks a Mythic handoff (theft/claim/pickup) on the stack itself. */
+    private static void markMythicStolen(ItemStack stack, String previousOwner) {
+        if (stack == null || stack.isEmpty()
+                || previousOwner == null || previousOwner.isBlank()) return;
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        CompoundTag tag = data != null ? data.copyTag() : new CompoundTag();
+        int count = Math.max(0, tag.getIntOr(RelicPersonality.STOLEN_COUNT_KEY, 0)) + 1;
+        tag.putInt(RelicPersonality.STOLEN_COUNT_KEY, count);
+        tag.putString(RelicPersonality.LAST_TAKEN_FROM_KEY, previousOwner);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }
+
+    /** First combat relic in hand/offhand, then anywhere in the inventory. */
+    private ItemStack activeCombatRelic(ServerPlayer player) {
+        RelicType main = getRelicType(player.getMainHandItem());
+        if (main != null && main.isCombat) return player.getMainHandItem();
+        RelicType off = getRelicType(player.getOffhandItem());
+        if (off != null && off.isCombat) return player.getOffhandItem();
+        var inv = player.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack stack = inv.getItem(i);
+            RelicType rt = getRelicType(stack);
+            if (rt != null && rt.isCombat) return stack;
+        }
+        return ItemStack.EMPTY;
+    }
+
+    /** Writes the first-owner provenance stamp once (never overwrites). */
+    private static void stampForgedBy(ItemStack stack, String name) {
+        if (stack == null || stack.isEmpty() || name == null || name.isBlank()) return;
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        CompoundTag tag = data != null ? data.copyTag() : new CompoundTag();
+        if (!tag.getStringOr(RelicPersonality.FORGED_BY_KEY, "").isBlank()) return;
+        tag.putString(RelicPersonality.FORGED_BY_KEY, name);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }
+
     public String getRelicUid(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return "";
         CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
@@ -394,6 +582,7 @@ public class RelicManager {
         state.mythicOwners.put(base.id, new RelicboundState.MythicRecord(winner.getUUID(), winner.getName().getString(), uid, now));
         state.save(server);
         ItemStack stack = createMythicStack(base, uid);
+        stampForgedBy(stack, winner.getName().getString());
         if (!winner.getInventory().add(stack)) {
             winner.drop(stack, false);
         }
@@ -417,7 +606,7 @@ public class RelicManager {
      */
     public ItemStack giveSpecificRelic(MinecraftServer server, ServerPlayer winner, RelicType chosen) {
         if (chosen == null) return ItemStack.EMPTY;
-        ItemStack stack = createRelicStack(chosen);
+        ItemStack stack = createRelicStack(chosen, winner.getName().getString());
         if (!RelicboundMod.CONFIG.personalRelics && chosen != RelicType.ARCHITECT_SCEPTER) {
             RelicboundMod.STATE.relicOwners.put(chosen.id, new RelicboundState.OwnerRecord(
                     winner.getUUID(), winner.getName().getString(), getRelicUid(stack),
@@ -827,7 +1016,7 @@ public class RelicManager {
         if (!RelicboundMod.CONFIG.personalRelics && !isScepter && state.relicOwners.containsKey(chosen.id)) {
             return ItemStack.EMPTY;
         }
-        ItemStack stack = createRelicStack(chosen);
+        ItemStack stack = createRelicStack(chosen, winner.getName().getString());
         // Personal mode is not server-unique: writing ownership records there
         // would leave stale entries that look reclaimed if the mode is toggled.
         if (!isScepter && !RelicboundMod.CONFIG.personalRelics) {
@@ -897,6 +1086,9 @@ public class RelicManager {
                     var source = fissureOwner != null
                             ? f.level().damageSources().indirectMagic(null, fissureOwner)
                             : f.level().damageSources().magic();
+                    if (fissureOwner != null) {
+                        recordAbilityHit(fissureOwner, e, AbilityKillKind.BLACKHAND_SLAM);
+                    }
                     e.hurtServer(f.level(), source, (float) BLOODFANG.d("fissure.damage"));
                     e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), BLOODFANG.i("fissure.fire_ticks")));
                 }
@@ -905,6 +1097,13 @@ public class RelicManager {
 
         // Reworked weapon visuals, waves, boomerang, javelin, sanctuary, vaults.
         weapons.tick(server);
+
+        // Easter egg: a launched player can bonk their head on a low ceiling.
+        tickCeilingBonks(server);
+
+        // Ability-hit attribution is only alive for 2.5s; prune outside that.
+        long nowMs = System.currentTimeMillis();
+        recentAbilityHits.entrySet().removeIf(e -> nowMs - e.getValue().epochMs() > ABILITY_HIT_TTL_MS);
 
         // Throttled Mythic Aura (every 10 ticks = 0.5s, only for max 4 Mythic holders -> zero lag)
         if (server.getTickCount() % 10 == 0) {
@@ -916,6 +1115,55 @@ public class RelicManager {
         soulMarks.entrySet().removeIf(e -> now > e.getValue());
         lastCinderHit.entrySet().removeIf(e -> now - e.getValue() > 5000);
         bossTotemCooldowns.entrySet().removeIf(e -> now > e.getValue());
+    }
+
+    /** Starts a 14-tick "might hit the ceiling" window after an upward launch. */
+    public void watchCeilingBonk(ServerPlayer sp, long serverTick) {
+        if (sp == null) return;
+        ceilingBonks.put(sp.getUUID(), new BonkWatch(serverTick, serverTick + CEILING_BONK_WINDOW_TICKS));
+    }
+
+    /**
+     * Fires the Ceiling Bonk easter egg once, when a tracked player is airborne,
+     * no longer rising, and has no headroom.
+     *
+     * <p>The {@code startTick + 1} grace prevents the launch frame (still
+     * standing on the floor, upward velocity not applied yet) from bonking.</p>
+     */
+    private void tickCeilingBonks(MinecraftServer server) {
+        if (ceilingBonks.isEmpty()) return;
+        long tick = server.getTickCount();
+        Iterator<Map.Entry<UUID, BonkWatch>> it = ceilingBonks.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, BonkWatch> entry = it.next();
+            BonkWatch watch = entry.getValue();
+            if (tick > watch.expiryTick()) {
+                it.remove();
+                continue;
+            }
+            ServerPlayer sp = server.getPlayerList().getPlayer(entry.getKey());
+            if (sp == null || sp.isDeadOrDying() || sp.isSpectator()) {
+                it.remove();
+                continue;
+            }
+            if (tick < watch.startTick() + 1) continue;
+            if (sp.onGround() || sp.getDeltaMovement().y > 0.08) continue;
+            AABB box = sp.getBoundingBox();
+            AABB head = new AABB(box.minX + 0.05, box.maxY + 0.02, box.minZ + 0.05,
+                    box.maxX - 0.05, box.maxY + 0.38, box.maxZ - 0.05);
+            if (sp.level().noCollision(sp, head)) continue;
+
+            it.remove();
+            ServerLevel sl = (ServerLevel) sp.level();
+            sl.playSound(null, sp.getX(), sp.getY(), sp.getZ(),
+                    SoundEvents.WOODEN_TRAPDOOR_CLOSE, SoundSource.PLAYERS, 0.75f, 0.72f);
+            sl.playSound(null, sp.getX(), sp.getY(), sp.getZ(),
+                    SoundEvents.ANVIL_PLACE, SoundSource.PLAYERS, 0.30f, 1.75f);
+            sl.sendParticles(ParticleTypes.CRIT, sp.getX(), box.maxY + 0.1, sp.getZ(),
+                    6, 0.18, 0.04, 0.18, 0.05);
+            sp.sendSystemMessage(Component.literal("*bonk*")
+                    .withStyle(ChatFormatting.GRAY), true);
+        }
     }
 
     private void emitMythicAuras(MinecraftServer server) {
@@ -966,6 +1214,7 @@ public class RelicManager {
             if (RelicboundMod.DUELS != null && RelicboundMod.DUELS.isInKitEdit(player)) {
                 continue;
             }
+            boolean inMatchOrTourney = isInDuelOrTourney(player);
 
             // 1. Enforce No Ender Chest storage for Relics — including relics
             // nested inside shulker boxes/bundles. Tournament participants are NOT
@@ -1017,6 +1266,15 @@ public class RelicManager {
                             visitedStacks);
             BackpackSupport.scanWorn(player, wornVisitor);
             BackpackSupport.scanPlacedNear(player, scannedBackpacks, scannedBackpackChunks, placedVisitor);
+
+            // 2c. Secret anvil reskins + provenance/kill lore. Runs after the
+            // anti-dupe pass so a stolen Mythic already carries its new history.
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                ItemStack held = player.getInventory().getItem(i);
+                RelicType heldType = getRelicType(held);
+                if (heldType == null) continue;
+                syncRelicCosmeticsAndLore(held, heldType, isMythicStack(held), player, inMatchOrTourney);
+            }
 
             // 3. Passives + tradeoffs (loadout-aware)
             boolean allowed = isLoadoutValid(player);
@@ -1251,6 +1509,7 @@ public class RelicManager {
         if (mythic) {
             String uid = getMythicUid(invStack);
             RelicboundState.MythicRecord mrec = RelicboundMod.STATE.mythicOwners.get(rt.id);
+            boolean stolenMarked = false;
             if (mrec == null || uid.isEmpty() || !uid.equals(mrec.instanceUid)) {
                 RelicboundMod.LOGGER.warn("[AntiDupe] Confiscated invalid/reclaimed Mythic {} from {}",
                         rt.displayName, player.getName().getString());
@@ -1269,10 +1528,17 @@ public class RelicManager {
                 return 0;
             }
             if (mrec.uuid == null || !mrec.uuid.equals(player.getUUID().toString())) {
+                String previousOwner = mrec.uuid == null || mrec.uuid.isBlank()
+                        ? "" : (mrec.name == null ? "" : mrec.name);
                 mrec.uuid = player.getUUID().toString();
                 mrec.name = player.getName().getString();
                 mrec.lastSeenEpochMs = now;
                 dirty[0] = true;
+                if (!previousOwner.isBlank()) {
+                    markMythicStolen(invStack, previousOwner);
+                    syncRelicCosmeticsAndLore(invStack, rt, true, player, isInDuelOrTourney(player));
+                    stolenMarked = true;
+                }
                 player.level().getServer().getPlayerList().broadcastSystemMessage(
                         Component.literal("[MYTHIC] ").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD)
                                 .append(Component.literal(player.getName().getString()).withStyle(ChatFormatting.WHITE))
@@ -1286,7 +1552,7 @@ public class RelicManager {
                 mrec.lastSeenEpochMs = now;
                 mrec.name = player.getName().getString();
             }
-            return 0;
+            return stolenMarked ? BackpackSupport.CHANGED : 0;
         }
 
         // Personal relics are not server-unique: unlimited copies are legal,
@@ -1611,6 +1877,7 @@ public class RelicManager {
                         && hasLineOfSight(sl, center.getEyePosition(), e.getEyePosition()))) {
             // indirectMagic(null, sp) has no weapon item, so Breach IV cannot
             // multiply the AoE burst while kill credit stays on the player.
+            recordAbilityHit(sp, e, AbilityKillKind.BLACKHAND_SLAM);
             anyLanded |= e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) BLOODFANG.d("cinder.damage", mythic));
             e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), BLOODFANG.i("cinder.fire_ticks", mythic)));
             sl.sendParticles(ParticleTypes.LAVA, e.getX(), e.getY() + 0.6, e.getZ(),
@@ -1680,9 +1947,70 @@ public class RelicManager {
                 && !isFriendly(killer, killed)) {
             weapons.onPhantomKill(killer);
         }
+        // SMP PvP kills (duels/tournaments that cancel the real death call this
+        // directly from their round resolution instead).
+        if (killed instanceof ServerPlayer victim && !killer.getUUID().equals(victim.getUUID())) {
+            boolean inMatch = isInDuelOrTourney(killer) || isInDuelOrTourney(victim);
+            onPlayerPvpKill(killer.level().getServer(), killer, victim, inMatch);
+        }
         cinder.remove(killed.getUUID());
         lastCinderHit.remove(killed.getUUID());
         soulMarks.remove(killed.getUUID());
+    }
+
+    /** True while either player is in a live duel or tournament run. */
+    public static boolean isInDuelOrTourney(ServerPlayer player) {
+        if (player == null) return false;
+        if (RelicboundMod.DUELS != null && RelicboundMod.DUELS.isInMatch(player.getUUID())) return true;
+        return RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID());
+    }
+
+    /**
+     * Turns one genuine player-vs-player kill into attitude: rare ability-kill
+     * copy, the clutch callout, and (SMP only) the living PvP kill counter.
+     *
+     * @param inDuelOrTourney never award permanent kill counts in a duel/tourney
+     */
+    public void onPlayerPvpKill(MinecraftServer server, ServerPlayer killer,
+                                ServerPlayer victim, boolean inDuelOrTourney) {
+        if (server == null || killer == null || victim == null) return;
+        if (killer.getUUID().equals(victim.getUUID())) return;
+
+        AbilityHit hit = consumeAbilityHit(victim, killer);
+        if (hit != null) {
+            int variantSeed = ThreadLocalRandom.current().nextInt();
+            Component message = Component.literal(RelicPersonality.formatAbilityKillMessage(
+                            hit.kind(), victim.getName().getString(), killer.getName().getString(),
+                            variantSeed))
+                    .withStyle(ChatFormatting.GRAY);
+            boolean sent = inDuelOrTourney && RelicboundMod.DUELS != null
+                    && RelicboundMod.DUELS.broadcastMatchMessage(killer.getUUID(), message);
+            if (!sent) {
+                server.getPlayerList().broadcastSystemMessage(message, false);
+            }
+        }
+
+        if (RelicPersonality.isClutchKill(killer.getHealth())) {
+            if (killer.level() instanceof ServerLevel level) {
+                level.playSound(null, killer.getX(), killer.getY(), killer.getZ(),
+                        SoundEvents.NOTE_BLOCK_BELL, SoundSource.PLAYERS, 0.65f, 1.2f);
+            }
+            killer.sendSystemMessage(Component.literal("Not even close.")
+                    .withStyle(ChatFormatting.GOLD), true);
+        }
+
+        if (inDuelOrTourney) return;
+        ItemStack relic = activeCombatRelic(killer);
+        RelicType weapon = getRelicType(relic);
+        if (weapon == null) return;
+        int kills = bumpPvpKills(relic);
+        syncRelicCosmeticsAndLore(relic, weapon, isMythicStack(relic), killer, false);
+        if (kills == RelicPersonality.PRIDE_OF_PESU_THRESHOLD) {
+            killer.sendSystemMessage(Component.literal("[Relicbound] Your " + weapon.displayName
+                            + " has earned the title: \u2605 Pride of PESU!")
+                    .withStyle(ChatFormatting.GOLD), false);
+        }
     }
 
     public void onPlayerDeath(ServerPlayer sp) {
@@ -1690,6 +2018,9 @@ public class RelicManager {
         lastCinderHit.remove(sp.getUUID());
         soulMarks.remove(sp.getUUID());
         lastPassiveProcTick.remove(sp.getUUID());
+        ceilingBonks.remove(sp.getUUID());
+        // NOTE: recentAbilityHits must survive ALLOW_DEATH long enough for the
+        // AFTER_DEATH kill-credit pass to consume the lethal ability tag.
         // Fissures are ticked in this class too, so defer the list mutation.
         pendingDeathCleanup.add(sp.getUUID());
         weapons.onPlayerDeath(sp);
@@ -1764,6 +2095,8 @@ public class RelicManager {
         lastCinderHit.remove(uuid);
         soulMarks.remove(uuid);
         lastPassiveProcTick.remove(uuid);
+        ceilingBonks.remove(uuid);
+        recentAbilityHits.remove(uuid);
         fissures.removeIf(f -> f.owner().equals(uuid));
         weapons.clearPlayer(uuid);
         long now = System.currentTimeMillis();
@@ -1789,6 +2122,8 @@ public class RelicManager {
         lastCinderHit.clear();
         soulMarks.clear();
         lastPassiveProcTick.clear();
+        ceilingBonks.clear();
+        recentAbilityHits.clear();
         pendingDeathCleanup.clear();
         pendingExitCleanup.clear();
     }
@@ -2676,6 +3011,7 @@ public class RelicManager {
         sl.sendParticles(ParticleTypes.CLOUD, sp.getX(), sp.getY() + 0.2, sp.getZ(), 12, 0.3, 0.1, 0.3, 0.06);
         sl.playSound(null, sp.blockPosition(), SoundEvents.BREEZE_WIND_CHARGE_BURST.value(),
                 SoundSource.PLAYERS, 1.0f, 0.9f);
+        watchCeilingBonk(sp, sl.getGameTime());
         return true;
     }
 

@@ -210,8 +210,8 @@
     }
   },
   "dawnbreaker": {
-    "ability2_cooldown_seconds": 18,
-    "mythic_ability2_cooldown_seconds": 18,
+    "ability2_cooldown_seconds": 14,
+    "mythic_ability2_cooldown_seconds": 14,
     "melee": {
       "wave_every_hits": 4
     },
@@ -239,7 +239,9 @@
       "buff_ticks": 35,
       "enemy_damage": 2.0,
       "enemy_fire_ticks": 60,
-      "enemy_blindness_ticks": 40
+      "enemy_blindness_ticks": 40,
+      "snare_ticks": 40,
+      "snare_amplifier": 1
     }
   },
   "zephyr_boots": {

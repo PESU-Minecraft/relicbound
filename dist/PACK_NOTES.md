@@ -91,15 +91,15 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** 70/70 files downloaded from `downloads[0]`, all sha1, sha512 and byte sizes match `modrinth.index.json`. 0 dead URLs, 0 mismatches (see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` → **No errors detected** (repacked `26.2-s4-1.8.0` archive).
-- **Pack archive:** sha256 `9960339eb56e78f6b296832d0305c4dd8daad6aea9872bca90191d3e69385be0`, sha512 `333619761967ba73b126821be19c504e2f18e50edbb9288844a004702c1421b96a94f7dec418d02e9457d9663ed33cb67441da036e0d9471595fd60dad7b7e11`, size 1,417,953 bytes.
+- **Pack archive:** sha256 `cfea7238159e59e0c487492b7107a3c5bf151e1874dd4706dced8de231820e73`, sha512 `f0fc333affe9901afb8f2be73c96bffd71ac37b5c1df430f72fa810c4daddbbc0761d2005ae49caa12a31b795f56b8ed6cd648e048486e86889844b3edb59fc6`, size 1,566,309 bytes.
 - **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` at pack time (all five shipped copies share the same SHA-256):
-  - sha1 `6e4698dc69c4d29ad04f9d6862548d15fc6036b0`
-  - sha256 `2007c12667a0c666742799304f789371665fcfe3c31b6f56e3cb61963f3e81a6`
-  - sha512 `47140fbf6526aeebe969926d2fad431745392359ca03347f565eaa157f2406ca01f8e01feb8ca504e4f80822875f5b0130fea5991bb25e8e5e632cdc4258fd02`
-  - size `1502356` bytes
+  - sha1 `8b1e0b6a06d4f81c55de8efc33efeceb2c69b215`
+  - sha256 `f4238710e1ade0419af91ae6c132ea055c7bccc15ed0732f11e8e073e90d279f`
+  - sha512 `f21c7f4bb8e1c62650aaf92744dcdbb3ebe2b7bc75b606740834e5fbd9d92f26d3d40928abcf4dcf6d771f023a94be5ece056f27a6438cc2b9141b96830b9c1b`
+  - size `1657012` bytes
 - **Installer test:** **unavailable** — `mrpack-install`, `prism`/`prism-launcher`, `packwiz`, and `multimc` are not installed in this environment.
 - Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.
-- **Final build:** repacked with the Workstream 2B hardened jar (mixin plugin, strict-whitelist subset tests, `JsonSaveQueue` resume) plus the `/spec` + `/duel spectate` command fix and atomic party queueing. `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.
+- **Final build:** repacked with the Workstream 2B hardened jar (mixin plugin, strict-whitelist subset tests, `JsonSaveQueue` resume) plus the `/spec` + `/duel spectate` command fix and atomic party queueing. This revision completes the 10 sister-weapon reskins (Crescent Rose on Blight Scythe, Radiance on Dawnbreaker) and alternates the Dawnbreaker Sanctuary kill line. `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.
 
 ## Remaining manual steps
 

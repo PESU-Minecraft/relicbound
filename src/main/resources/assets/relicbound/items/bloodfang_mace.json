@@ -1,6 +1,20 @@
 {
   "model": {
-    "type": "minecraft:model",
-    "model": "relicbound:item/bloodfang_mace"
+    "type": "minecraft:select",
+    "property": "minecraft:custom_model_data",
+    "index": 0,
+    "cases": [
+      {
+        "when": "sulfuras",
+        "model": {
+          "type": "minecraft:model",
+          "model": "relicbound:item/reskin_sulfuras"
+        }
+      }
+    ],
+    "fallback": {
+      "type": "minecraft:model",
+      "model": "relicbound:item/bloodfang_mace"
+    }
   }
 }

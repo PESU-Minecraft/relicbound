@@ -644,6 +644,19 @@ public final class DuelManager {
         return fighterMatch.get(playerId);
     }
 
+    /**
+     * Sends a message to the participants + spectators of the duel this player
+     * is fighting in. Returns false when the player is not in a match, so the
+     * caller can fall back to a global broadcast (tournament arena, SMP).
+     */
+    public boolean broadcastMatchMessage(UUID playerId, Component message) {
+        if (playerId == null || message == null) return false;
+        DuelMatch match = fighterMatch.get(playerId);
+        if (match == null) return false;
+        match.broadcast(message);
+        return true;
+    }
+
     public List<DuelMatch> activeMatches() {
         return new ArrayList<>(matches);
     }
