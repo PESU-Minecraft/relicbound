@@ -72,14 +72,20 @@ the importer script at `tools/import_weapon_models.py`. This includes the
 secret Anvil cosmetic reskins (`reskin_*`) added for the private server:
 
 - **Yamato** (`swords/yamato` + animated `yamato3`/`yamato5` sheets)
-- **Gorehowl** (`swords/greataxe`; the dark double-crescent Orcish axe)
-- **Sulfuras** (local `bloodfang_mace` geometry, obsidian/lava recolor)
-- **Ginrei Kojaku** (`bows/angelic_bow` + all three pulling states)
-- **Gae Bolg** (`swords/scarlet_piercer`)
-- **Deep Silk** (`tools/deep_silk_pickaxe`, sculk/amethyst recolor)
+- **Gorehowl** (`swords/greataxe`, pruned to the single-sided notched crescent
+  with three punched howling holes and a jagged iron back-spike)
+- **Sulfuras** (local `bloodfang_mace` geometry, obsidian/lava recolor, five
+  tapered 3D molten spikes)
+- **Ginrei Kojaku** (`bows/angelic_bow` + all three pulling states, plus a
+  procedurally drawn Quincy-cross / reishi-web emblem plane)
+- **Gae Bolg** (`swords/scarlet_piercer`, blood-crimson woven haft)
+- **Deep Silk** (`tools/deep_silk_pickaxe`, sculk/amethyst recolor with lifted
+  cyan edge veins)
 - **Crescent Rose** (`swords/crimson_scythe`, original red geometry)
-- **Terraspark Boots** (local `zephyr_boots` silhouette, hand-painted 16×16 palette)
-- **Radiance** (local `dawnbreaker` geometry, ivory/gold recolor)
+- **Terraspark Boots** (local `zephyr_boots` silhouette, hand-painted 16×16
+  palette with white-gold wing tips)
+- **Radiance** (`swords/excalibur`, remapped to a luminous ivory blade with a
+  blazing pale-gold crossguard and five 3D sun-crown rays)
 
 All recolors are deterministic transforms in `tools/import_weapon_models.py`
 and are reproducible with `--reskins-only`. No files from the pack are

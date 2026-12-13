@@ -15,8 +15,17 @@ only the secret Anvil cosmetic reskins (``reskin_*``), which is what the 26.2
 * Yamato, Gorehowl, Sulfuras, Ginrei Kojaku, Gae Bolg, Deep Silk,
   Terraspark Boots, Crescent Rose, and Radiance.
 
-Every reskin color transform lives in ``RECOLORS`` below, so the whole set is
-reproducible from the upstream pack and the local relicbound base textures.
+Every reskin color transform lives in ``RECOLORS`` below and every extra
+geometry pass in ``REFINEMENTS``, so the whole set is reproducible from the
+upstream pack and the local relicbound base textures:
+
+* Ginrei Kojaku gets a generated Quincy-cross / reishi-web emblem plane.
+* Radiance is imported from ``swords/excalibur`` with five sun-crown rays.
+* Sulfuras gets five tapered 3D molten spikes.
+* Gorehowl is pruned to a single-sided crescent with howling holes and an
+  iron back-spike.
+
+Asset sanity is checked with ``python3 tools/validate_assets.py``.
 """
 import colorsys
 import json
@@ -25,7 +34,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "src/main/resources/assets/relicbound"
@@ -235,6 +244,19 @@ def terraspark_recolor(path: Path):
     for (x, y), (r, g, b) in palette.items():
         if px[x, y][3]:
             px[x, y] = (r, g, b, px[x, y][3])
+
+    # Crisp white-gold wing-tip highlights on the outer ankle edges. Alpha is
+    # untouched, so the Zephyr silhouette is byte-identical.
+    white_gold = (255, 249, 220)
+    warm_gold = (255, 232, 138)
+    tips = {
+        (3, 6): white_gold, (2, 9): white_gold, (1, 10): white_gold,
+        (1, 11): warm_gold,
+    }
+    for (x, y), c in tips.items():
+        for sx in (x, 15 - x):
+            if px[sx, y][3]:
+                px[sx, y] = (*c, px[sx, y][3])
     img.save(path)
 
 
@@ -275,7 +297,13 @@ def yamato_recolor(path: Path):
 
 
 def gae_bolg_recolor(path: Path):
-    """Cu Chulainn's Gae Bolg: blood-crimson barbs, charcoal collars, silver edges."""
+    """Cu Chulainn's Gae Bolg: blood-crimson haft, charcoal collars, silver trim.
+
+    The spear head keeps its jagged crimson barbs and silver fittings. The long
+    shaft strip of the atlas (the only 3-px-wide column mapped by the haft
+    element) is repainted from near-black to a woven deep blood-crimson ramp,
+    while the iron collar rows above/below it stay charcoal/silver.
+    """
     def fn(x, y, r, g, b, h, s, v):
         # Gold fittings become dark iron with bright silver edges.
         if 28.0 <= h <= 70.0 and s > 0.28:
@@ -287,12 +315,30 @@ def gae_bolg_recolor(path: Path):
         # Crimson/red -> deep vivid blood red, removing orange highlights.
         if (h < 32.0 or h > 328.0) and s > 0.25:
             return 350.0, min(1.0, max(0.82, s)), min(1.0, v * 1.02 + 0.01)
-        # Dark blue-grey shaft / collars -> near-black charcoal.
+        # Dark blue-grey shaft / collars -> charcoal iron.
         if v < 0.42:
             return 225.0, 0.12, v * 0.72
         return 225.0, 0.10, 0.42 + (v - 0.42) * 0.55
 
     _recolor_xy(path, fn)
+
+    # Repaint the haft strip (atlas column x 62..64, rows 60..105) as woven
+    # deep blood-crimson (#a81428 -> #c81e34), keeping the source's banding.
+    img = Image.open(path).convert("RGBA")
+    px = img.load()
+    shadow, base, lit = (138, 15, 33), (168, 20, 40), (200, 30, 52)
+    for y in range(60, 106):
+        for x in range(62, 65):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            t = max(0.0, min(1.0, (r + g + b) / 270.0))
+            if t < 0.5:
+                c = _mix(shadow, base, t * 2.0)
+            else:
+                c = _mix(base, lit, (t - 0.5) * 2.0)
+            px[x, y] = (*c, a)
+    img.save(path)
 
 
 def crescent_rose_recolor(path: Path):
@@ -311,28 +357,33 @@ def crescent_rose_recolor(path: Path):
 
 
 def radiance_recolor(path: Path):
-    """Absolute Radiance: luminous ivory blade with a pale-gold / amber sun core.
+    """Absolute Radiance: luminous ivory blade, blazing pale-gold sun core.
 
-    Every texel is remapped onto a warm ivory->gold ramp, so the source's grey
-    steel and muddy brown handle cannot survive; the result is much brighter
-    than the regular Dawnbreaker.
+    The slender ``excalibur`` blade is neutral blue-grey steel in the source; it
+    becomes pure luminous ivory (``#fffdf4`` / ``#fff6d6``). The gold crossguard
+    and hilt fittings keep their hue but are pushed to blazing pale gold /
+    warm amber (``#ffd859`` / ``#ffaa22``). The leather grip and dark recesses
+    become warm amber-bronze: no muddy brown or dark grey steel survives.
     """
     def fn(x, y, r, g, b, h, s, v):
         lum = _luma(r, g, b)
-        nh = 43.0
-        if lum >= 0.48:
-            return nh, 0.05, 0.99            # luminous ivory-white
-        if lum >= 0.36:
-            return nh, 0.38, 0.96            # pale sunlight gold
-        if lum >= 0.24:
-            return nh, 0.50, 0.88            # warm amber
-        return nh, 0.55, 0.78                # deep amber recesses
+        is_gold = 28.0 <= h <= 68.0 and s > 0.22
+        if is_gold:
+            if v >= 0.72:
+                return 46.0, 0.30, 1.0       # pale-gold highlight
+            return 44.0, min(1.0, 0.62 + s * 0.55), min(1.0, 0.78 + v * 0.30)
+        if s < 0.22 or 175.0 <= h <= 255.0:
+            # Blade steel -> warm ivory white, brighter along the edge.
+            return 50.0, 0.03 + s * 0.12, min(1.0, 0.90 + lum * 0.12)
+        if v < 0.32:
+            return 38.0, 0.80, 0.80          # dark leather -> warm amber
+        return 39.0, min(1.0, 0.72 + s * 0.25), min(1.0, 0.72 + v * 0.42)
 
     _recolor_xy(path, fn)
 
 
 def deep_silk_recolor(path: Path):
-    """Deep Dark sculk: dark teal obsidian body with a glowing amethyst core."""
+    """Deep Dark sculk: obsidian body, glowing amethyst core, cyan edge veins."""
     def fn(x, y, r, g, b, h, s, v):
         # Amethyst / violet crystal -> vivid glowing purple.
         if 245.0 <= h <= 305.0 and s > 0.15:
@@ -347,6 +398,36 @@ def deep_silk_recolor(path: Path):
         return 186.0, 0.34, 0.035 + v * 0.38
 
     _recolor_xy(path, fn)
+
+    # Lift the sculk veins to a crisp #14d6c8 and add a thin glowing rim on the
+    # silhouette so the obsidian body reads against dark backgrounds. The
+    # violet amethyst core keeps its saturation and stays dominant.
+    img = Image.open(path).convert("RGBA")
+    px = img.load()
+    vein = (20, 214, 200)
+    src = img.copy()
+    sp = src.load()
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            deg = h * 360.0
+            if 150.0 <= deg <= 205.0 and s > 0.35 and v > 0.40:
+                px[x, y] = (*_mix((r, g, b), vein, 0.55), a)
+                continue
+            if v < 0.16 and 245.0 <= deg <= 305.0:
+                continue  # never dull the amethyst core
+            if v < 0.16:
+                edge = any(
+                    0 <= x + dx < img.width and 0 <= y + dy < img.height
+                    and sp[x + dx, y + dy][3] == 0
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                )
+                if edge:
+                    px[x, y] = (*_mix((r, g, b), vein, 0.30), a)
+    img.save(path)
 
 
 RECOLORS = {
@@ -456,6 +537,272 @@ def clone_model(src_model: str, dest_model: str, recolor):
 
 
 # ---------------------------------------------------------------------------
+# Model refinements: emblem planes and extra 3D geometry
+# ---------------------------------------------------------------------------
+
+def _load_model(dest_model: str) -> dict:
+    return json.loads((MODELS / (dest_model + ".json")).read_text())
+
+
+def _save_model(dest_model: str, data: dict):
+    (MODELS / (dest_model + ".json")).write_text(json.dumps(data, indent="\t") + "\n")
+
+
+def _uv_px(x, y, w=1, h=1, size=128):
+    """Pixel rect -> 0-16 model UV rect."""
+    k = 16.0 / size
+    return [round(x * k, 4), round(y * k, 4), round((x + w) * k, 4), round((y + h) * k, 4)]
+
+
+def _box(frm, to, uv, texture="#0", shade=None, name=None):
+    element = {
+        "from": [min(a, b) for a, b in zip(frm, to)],
+        "to": [max(a, b) for a, b in zip(frm, to)],
+        "faces": {
+            face: {"uv": list(uv), "texture": texture}
+            for face in ("north", "east", "south", "west", "up", "down")
+        },
+    }
+    if shade is not None:
+        for face in element["faces"].values():
+            face["shade"] = shade
+    if name:
+        element["name"] = name
+    return element
+
+
+def _find_texel(img: Image.Image, predicate):
+    """First opaque pixel matching ``predicate``, as a 1x1 UV rect."""
+    for y in range(img.height):
+        for x in range(img.width):
+            r, g, b, a = img.getpixel((x, y))
+            if a == 255 and predicate(r, g, b):
+                return _uv_px(x, y, 1, 1, img.width)
+    return _uv_px(img.width // 2, img.height // 2, 1, 1, img.width)
+
+
+# --- Ginrei Kojaku: Quincy cross + reishi spiderweb emblem -----------------
+
+def ginrei_emblem_texture(path: Path):
+    """Crisp 128x128 transparent Quincy-cross / reishi-web emblem."""
+    s = 512
+    cx = cy = s // 2
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+
+    deep = (56, 214, 255, 235)
+    mid = (126, 240, 255, 245)
+    white = (255, 255, 255, 255)
+
+    glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+
+    def spoke(draw, ang, r0, r1, width, fill):
+        a = math.radians(ang)
+        ca, sa = math.cos(a), math.sin(a)
+        p0 = (cx + ca * r0, cy + sa * r0)
+        p1 = (cx + ca * r1, cy + sa * r1)
+        ox, oy = -sa * width / 2.0, ca * width / 2.0
+        draw.polygon([
+            (p0[0] - ox, p0[1] - oy), (p0[0] + ox, p0[1] + oy),
+            (p1[0] + ox * 0.30, p1[1] + oy * 0.30),
+            (p1[0] - ox * 0.30, p1[1] - oy * 0.30),
+        ], fill=fill)
+
+    # Soft blue glow behind the whole web.
+    for radius, width in ((52, 8), (38, 7), (24, 7)):
+        r = radius * 4
+        gd.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(56, 214, 255, 130), width=width * 4)
+    for ang in range(0, 360, 30):
+        spoke(gd, ang, 40, 236, 14, (56, 214, 255, 120))
+    glow = glow.filter(ImageFilter.GaussianBlur(9))
+    img.alpha_composite(glow)
+
+    web = ImageDraw.Draw(img)
+    # Radial reishi spokes.
+    for ang in range(0, 360, 30):
+        spoke(web, ang, 44, 228, 5, deep)
+        spoke(web, ang, 60, 224, 2, mid)
+    # Geometric spiderweb rings, broken at every spoke so they read as arcs.
+    for radius, width in ((96, 4), (152, 4), (208, 4)):
+        r = radius
+        for k in range(12):
+            start = k * 30 + 7
+            web.arc([cx - r, cy - r, cx + r, cy + r], start=start, end=start + 16,
+                    fill=deep if radius != 152 else mid, width=width)
+
+    # --- Quincy cross (5-point star-cross), white core with cyan halo -------
+    arm, bar, tip, core = 158, 38, 30, 54
+
+    cross_glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(cross_glow)
+
+    def cross(draw, grow, fill):
+        w = bar + grow
+        a = arm + grow
+        draw.rectangle([cx - w // 2, cy - a, cx + w // 2, cy + a], fill=fill)
+        draw.rectangle([cx - a, cy - w // 2, cx + a, cy + w // 2], fill=fill)
+        # Pointed tips.
+        draw.polygon([(cx - w // 2, cy - a), (cx + w // 2, cy - a), (cx, cy - a - tip)], fill=fill)
+        draw.polygon([(cx - w // 2, cy + a), (cx + w // 2, cy + a), (cx, cy + a + tip)], fill=fill)
+        draw.polygon([(cx - a, cy - w // 2), (cx - a, cy + w // 2), (cx - a - tip, cy)], fill=fill)
+        draw.polygon([(cx + a, cy - w // 2), (cx + a, cy + w // 2), (cx + a + tip, cy)], fill=fill)
+        # Fifth point: bright centre diamond.
+        draw.polygon([(cx, cy - core), (cx + core, cy), (cx, cy + core), (cx - core, cy)], fill=fill)
+
+    cross(cd, 30, (56, 214, 255, 210))
+    cross_glow = cross_glow.filter(ImageFilter.GaussianBlur(10))
+    img.alpha_composite(cross_glow)
+
+    cross(web, 0, white)
+    # Ice-blue inner edging so the white core reads as glowing.
+    cross(web, -10, (126, 240, 255, 255))
+    cross(web, -22, white)
+
+    img = img.resize((128, 128), Image.LANCZOS)
+    img.save(path)
+
+
+EMBLEM_PLANE = (6.35, 6.6, 9.45, 9.7)  # x0, y0, x1, y1: over the bow grip / arch
+
+
+def add_ginrei_emblem(dest_model: str):
+    name = "reskin_ginrei_kojaku_emblem"
+    ginrei_emblem_texture(TEXTURES / (name + ".png"))
+    x0, y0, x1, y1 = EMBLEM_PLANE
+    uv = [0, 0, 16, 16]
+    for suffix in ("", "_pulling_0", "_pulling_1", "_pulling_2"):
+        data = _load_model(dest_model + suffix)
+        data.setdefault("textures", {})["1"] = "relicbound:item/" + name
+        planes = [
+            _box([x0, y0, 7.75], [x1, y1, 7.775], uv, texture="#1", shade=False,
+                 name="reishi_emblem_back"),
+            _box([x0, y0, 8.225], [x1, y1, 8.25], uv, texture="#1", shade=False,
+                 name="reishi_emblem_front"),
+        ]
+        data["elements"].extend(planes)
+        _save_model(dest_model + suffix, data)
+
+
+# --- Radiance: five golden sun-crown rays behind the crossguard ------------
+
+def add_radiance_sun_rays(dest_model: str):
+    png = TEXTURES / (dest_model + ".png")
+    img = Image.open(png).convert("RGBA")
+    gold = _find_texel(img, lambda r, g, b: r >= 205 and 140 <= g <= 225 and b <= 120)
+    bright = _find_texel(img, lambda r, g, b: r >= 235 and g >= 195 and b <= 150)
+
+    data = _load_model(dest_model)
+    origin = [8.0, 0.05, 7.72]
+    for angle in (-74, -38, 0, 38, 74):
+        shaft = _box([7.90, 0.02, 7.64], [8.10, 1.52, 7.80], gold, shade=False,
+                     name="sun_crown_ray")
+        shaft["rotation"] = {"angle": angle, "axis": "z", "origin": origin}
+        tip = _box([7.935, 1.52, 7.66], [8.065, 2.28, 7.78], bright, shade=False,
+                   name="sun_crown_tip")
+        tip["rotation"] = {"angle": angle, "axis": "z", "origin": origin}
+        data["elements"].extend([shaft, tip])
+    _save_model(dest_model, data)
+
+
+# --- Sulfuras: five tapered molten spikes ---------------------------------
+
+def add_sulfuras_spikes(dest_model: str):
+    png = TEXTURES / (dest_model + ".png")
+    img = Image.open(png).convert("RGBA")
+    hot = _find_texel(img, lambda r, g, b: r >= 245 and g >= 200 and b >= 110)
+    orange = _find_texel(img, lambda r, g, b: r >= 225 and 90 <= g <= 185 and b <= 95)
+    red = _find_texel(img, lambda r, g, b: r >= 170 and g <= 95 and b <= 80)
+
+    data = _load_model(dest_model)
+
+    def spike(boxes):
+        """Three tapered cubes: red base, orange middle, white-hot tip."""
+        for (frm, to), uv, shade in zip(boxes, (red, orange, hot), (None, False, False)):
+            data["elements"].append(_box(frm, to, uv, shade=shade, name="molten_spike"))
+
+    # Head bounds are x 4.5..11.5, y 13.1..22.1, z 1..15 (centre 8 / 17.6 / 8).
+    spike((((7.25, 16.85, 14.95), (8.75, 18.35, 16.15)),
+           ((7.55, 17.15, 16.15), (8.45, 18.05, 16.75)),
+           ((7.82, 17.42, 16.75), (8.18, 17.78, 17.25))))          # front (+z)
+    spike((((7.25, 16.85, 0.05), (8.75, 18.35, 1.05)),
+           ((7.55, 17.15, -0.55), (8.45, 18.05, 0.05)),
+           ((7.82, 17.42, -1.05), (8.18, 17.78, -0.55))))          # back (-z)
+    spike((((11.45, 16.85, 7.25), (12.75, 18.35, 8.75)),
+           ((12.75, 17.15, 7.55), (13.35, 18.05, 8.45)),
+           ((13.35, 17.42, 7.82), (13.85, 17.78, 8.18))))          # right (+x)
+    spike((((3.25, 16.85, 7.25), (4.55, 18.35, 8.75)),
+           ((2.65, 17.15, 7.55), (3.25, 18.05, 8.45)),
+           ((2.15, 17.42, 7.82), (2.65, 17.78, 8.18))))            # left (-x)
+    spike((((7.25, 22.05, 7.25), (8.75, 23.25, 8.75)),
+           ((7.55, 23.25, 7.55), (8.45, 23.85, 8.45)),
+           ((7.82, 23.85, 7.82), (8.18, 24.35, 8.18))))            # top crown (+y)
+    _save_model(dest_model, data)
+
+
+# --- Gorehowl: single-sided crescent, back-spike, howling holes -----------
+
+def _punch_hole(px, w, h, cx, cy, radius, rim):
+    """Transparent through-hole + charred rim on the crescent atlas."""
+    for y in range(int(cy - rim), int(cy + rim) + 1):
+        for x in range(int(cx - rim), int(cx + rim) + 1):
+            if not (0 <= x < w and 0 <= y < h):
+                continue
+            d = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            if d <= radius:
+                px[x, y] = (0, 0, 0, 0)
+            elif d <= rim:
+                px[x, y] = (max(0, int(r * 0.28)), max(0, int(g * 0.28)),
+                            max(0, int(b * 0.30)), a)
+
+
+def refine_gorehowl(dest_model: str):
+    data = _load_model(dest_model)
+    kept = []
+    index_map = {}
+    for old_index, element in enumerate(data["elements"]):
+        cx = (element["from"][0] + element["to"][0]) / 2.0
+        cy = (element["from"][1] + element["to"][1]) / 2.0
+        if cx < 7.3 and cy > 9.5:
+            continue  # prune the mirrored left crescent
+        index_map[old_index] = len(kept)
+        kept.append(element)
+    data["elements"] = kept
+    # Keep Blockbench groups consistent with the pruned element indices.
+    groups = []
+    for group in data.get("groups", []):
+        if not isinstance(group, dict):
+            continue
+        children = [index_map[c] for c in group.get("children", []) if c in index_map]
+        if children:
+            groups.append({**group, "children": children})
+    data["groups"] = groups
+
+    png = TEXTURES / (dest_model + ".png")
+    img = Image.open(png).convert("RGBA")
+    px = img.load()
+    # Three acoustic "howling" holes through the solid mid-band of the blade,
+    # stepping along the spine (model x -> atlas x, 16 - y -> atlas y).
+    for mx, my, radius in ((9.55, 11.50, 3.0), (9.80, 11.10, 3.0), (9.55, 10.70, 3.0)):
+        _punch_hole(px, img.width, img.height, mx * 8.0, (16.0 - my) * 8.0, radius, radius + 2.2)
+    img.save(png)
+
+    steel = _find_texel(img, lambda r, g, b: 45 <= r <= 95 and abs(r - g) < 8 and abs(g - b) < 10)
+    # Compact jagged iron back-spike counterbalance on the haft side.
+    for frm, to in (
+        ((7.20, 10.95, 7.90), (6.82, 11.90, 8.14)),
+        ((6.82, 11.10, 7.92), (6.42, 11.75, 8.12)),
+        ((6.42, 11.25, 7.94), (6.02, 11.55, 8.10)),
+        ((6.78, 11.75, 7.92), (6.98, 12.55, 8.12)),
+        ((6.78, 10.35, 7.92), (6.98, 11.10, 8.12)),
+    ):
+        data["elements"].append(_box(frm, to, steel, name="back_spike"))
+    _save_model(dest_model, data)
+
+
+# ---------------------------------------------------------------------------
 # Item definitions (26.2 minecraft:select on custom_model_data index 0)
 # ---------------------------------------------------------------------------
 
@@ -540,14 +887,23 @@ RESKIN_JOBS = [
     ("swords/crimson_scythe", "reskin_crescent_rose", "crescent_rose", ()),
     # Deep Silk: original pickaxe look, pushed to Deep Dark sculk/amethyst.
     ("tools/deep_silk_pickaxe", "reskin_deep_silk", "deep_silk", ()),
+    # Radiance: a real slender 3D sword (excalibur), not the Dawnbreaker hammer.
+    ("swords/excalibur", "reskin_radiance", "radiance", ()),
 ]
 
 # Local clones that keep the existing relicbound geometry/UVs.
 CLONE_JOBS = [
     ("bloodfang_mace", "reskin_sulfuras", "sulfuras"),
     ("zephyr_boots", "reskin_terraspark", "terraspark"),
-    ("dawnbreaker", "reskin_radiance", "radiance"),
 ]
+
+# Extra geometry/emblem passes applied after the fresh import/clone above.
+REFINEMENTS = {
+    "reskin_ginrei_kojaku": add_ginrei_emblem,
+    "reskin_radiance": add_radiance_sun_rays,
+    "reskin_sulfuras": add_sulfuras_spikes,
+    "reskin_gorehowl": refine_gorehowl,
+}
 
 # item definition -> (custom_model_data string, existing model, reskin model)
 SIMPLE_WIRING = [
@@ -585,6 +941,10 @@ def import_reskins():
     for job in CLONE_JOBS:
         clone_model(*job)
         print("cloned", job[1])
+
+    for dest, refine in REFINEMENTS.items():
+        refine(dest)
+        print("refined", dest)
 
     for item, when, existing, reskin in SIMPLE_WIRING:
         wire_simple_reskin(item, when, existing, reskin)

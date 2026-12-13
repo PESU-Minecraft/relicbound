@@ -1,7 +1,8 @@
 {
 	"textures": {
 		"0": "relicbound:item/reskin_ginrei_kojaku",
-		"particle": "relicbound:item/reskin_ginrei_kojaku"
+		"particle": "relicbound:item/reskin_ginrei_kojaku",
+		"1": "relicbound:item/reskin_ginrei_kojaku_emblem"
 	},
 	"elements": [
 		{
@@ -19341,6 +19342,156 @@
 					"texture": "#0"
 				}
 			}
+		},
+		{
+			"from": [
+				6.35,
+				6.6,
+				7.725
+			],
+			"to": [
+				9.45,
+				9.7,
+				7.75
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"east": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"west": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				}
+			},
+			"name": "reishi_emblem_back"
+		},
+		{
+			"from": [
+				6.35,
+				6.6,
+				8.25
+			],
+			"to": [
+				9.45,
+				9.7,
+				8.275
+			],
+			"faces": {
+				"north": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"east": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"south": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"west": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"up": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				},
+				"down": {
+					"uv": [
+						0,
+						0,
+						16,
+						16
+					],
+					"texture": "#1",
+					"shade": false
+				}
+			},
+			"name": "reishi_emblem_front"
 		}
 	],
 	"display": {

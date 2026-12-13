@@ -91,15 +91,15 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** 70/70 files downloaded from `downloads[0]`, all sha1, sha512 and byte sizes match `modrinth.index.json`. 0 dead URLs, 0 mismatches (see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` → **No errors detected** (repacked `26.2-s4-1.8.0` archive).
-- **Pack archive:** sha256 `cfea7238159e59e0c487492b7107a3c5bf151e1874dd4706dced8de231820e73`, sha512 `f0fc333affe9901afb8f2be73c96bffd71ac37b5c1df430f72fa810c4daddbbc0761d2005ae49caa12a31b795f56b8ed6cd648e048486e86889844b3edb59fc6`, size 1,566,309 bytes.
+- **Pack archive:** sha256 `1a0b016faaf278c1d9da42b2b92d2edf033dab7d5d308914f07d56236bde1ef2`, sha512 `84e011b6898a1f7fdaf629a1db42d5cf875903b827e6b1aecc304a18723f0d297a17b56989184b85e760a9672095867302c6bc3ec5e0eea10c4ca3fd9213e8e2`, size 1,599,032 bytes.
 - **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` at pack time (all five shipped copies share the same SHA-256):
-  - sha1 `8b1e0b6a06d4f81c55de8efc33efeceb2c69b215`
-  - sha256 `f4238710e1ade0419af91ae6c132ea055c7bccc15ed0732f11e8e073e90d279f`
-  - sha512 `f21c7f4bb8e1c62650aaf92744dcdbb3ebe2b7bc75b606740834e5fbd9d92f26d3d40928abcf4dcf6d771f023a94be5ece056f27a6438cc2b9141b96830b9c1b`
-  - size `1657012` bytes
+  - sha1 `7d3e6d91e03067f8d5cca3b881053e599d7061a8`
+  - sha256 `2b9deff0f3de12c2a22a9d1fa2b29a7a51eb28933749457f97002d507e2e8b0a`
+  - sha512 `e4ec30f74d20934d57961c6ef3eba55a39bbb3df33cd09b74cf2bbf1face92a2610e5f423cef57b28530ad101d5b13c62aa218b7a17d2b70c068a21dafb12871`
+  - size `1689898` bytes
 - **Installer test:** **unavailable** — `mrpack-install`, `prism`/`prism-launcher`, `packwiz`, and `multimc` are not installed in this environment.
 - Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.
-- **Final build:** repacked with the Workstream 2B hardened jar (mixin plugin, strict-whitelist subset tests, `JsonSaveQueue` resume) plus the `/spec` + `/duel spectate` command fix and atomic party queueing. This revision completes the 10 sister-weapon reskins (Crescent Rose on Blight Scythe, Radiance on Dawnbreaker) and alternates the Dawnbreaker Sanctuary kill line. `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.
+- **Final build:** repacked with the Workstream 2B hardened jar (mixin plugin, strict-whitelist subset tests, `JsonSaveQueue` resume) plus the `/spec` + `/duel spectate` command fix and atomic party queueing. This revision refreshes the anvil reskins: Radiance is now a slender ivory/gold sword with five 3D sun-crown rays, Ginrei Kojaku carries a glowing Quincy-cross/reishi emblem, Gorehowl is a single-sided notched crescent with three howling holes and an iron back-spike, and Sulfuras gains five tapered molten spikes. Soul Piercer's cero takes a Quincy ice-cyan tint when the Ginrei reskin is held (cosmetic only). `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.
 
 ## Remaining manual steps
 

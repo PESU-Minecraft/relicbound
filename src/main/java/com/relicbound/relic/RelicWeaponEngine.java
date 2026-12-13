@@ -35,6 +35,7 @@ import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
@@ -219,10 +220,12 @@ public final class RelicWeaponEngine {
         final float coreW;
         final float sheathW;
         final boolean mythic;
+        final boolean ginrei;
         int age;
 
         CeroBeam(UUID owner, ServerLevel level, Display.ItemDisplay core, Display.ItemDisplay sheath,
-                 Vec3 start, Vec3 dir, float length, float coreW, float sheathW, boolean mythic) {
+                 Vec3 start, Vec3 dir, float length, float coreW, float sheathW, boolean mythic,
+                 boolean ginrei) {
             this.owner = owner;
             this.level = level;
             this.core = core;
@@ -233,6 +236,7 @@ public final class RelicWeaponEngine {
             this.coreW = coreW;
             this.sheathW = sheathW;
             this.mythic = mythic;
+            this.ginrei = ginrei;
         }
     }
 
@@ -1152,11 +1156,12 @@ public final class RelicWeaponEngine {
         Vec3 end = start.add(dir.scale(dist));
         Vec3 beamStart = start.add(dir.scale(1.2));
 
-        spawnCeroBeam(sp, sl, start, dir, dist, mythic);
+        boolean ginrei = hasGinreiKojakuReskin(sp.getMainHandItem());
+        spawnCeroBeam(sp, sl, start, dir, dist, mythic, ginrei);
         sl.sendParticles(ParticleTypes.SONIC_BOOM,
                 beamStart.x + dir.x * 1.5, beamStart.y + dir.y * 1.5, beamStart.z + dir.z * 1.5,
                 1, 0.0, 0.0, 0.0, 0.0);
-        ceroShockwaveRings(sl, beamStart, dir, (float) end.distanceTo(beamStart), mythic);
+        ceroShockwaveRings(sl, beamStart, dir, (float) end.distanceTo(beamStart), mythic, ginrei);
         sl.playSound(null, sp.blockPosition(), RelicboundSounds.SOUL_PIERCER,
                 SoundSource.PLAYERS, 1.2f, 0.75f);
 
@@ -1222,7 +1227,7 @@ public final class RelicWeaponEngine {
      * discarded on expiry, death, disconnect and server stop.
      */
     private void spawnCeroBeam(ServerPlayer sp, ServerLevel sl, Vec3 start, Vec3 dir,
-                               double dist, boolean mythic) {
+                               double dist, boolean mythic, boolean ginrei) {
         Vec3 beamStart = start.add(dir.scale(1.2));
         Vec3 end = start.add(dir.scale(dist));
         float beamLen = (float) end.distanceTo(beamStart);
@@ -1232,12 +1237,18 @@ public final class RelicWeaponEngine {
         float coreW = mythic ? 0.86f : 0.68f;
         float sheathW = mythic ? 1.90f : 1.55f;
 
+        ItemStack coreItem = ginrei
+                ? new ItemStack(Items.CONCRETE.lightBlue())
+                : new ItemStack(Items.SEA_LANTERN);
+        ItemStack sheathItem = ginrei
+                ? new ItemStack(Items.STAINED_GLASS.cyan())
+                : new ItemStack(mythic ? Items.STAINED_GLASS.magenta() : Items.STAINED_GLASS.cyan());
         Display.ItemDisplay core = spawnDisplay(sl, sp.getUUID(),
-                new ItemStack(Items.SEA_LANTERN), center, 1.0f,
+                coreItem, center, 1.0f,
                 new Quaternionf().rotationTo(new Vector3f(0.0f, 0.0f, 1.0f), vec(axis)),
                 ItemDisplayContext.NONE);
         Display.ItemDisplay sheath = spawnDisplay(sl, sp.getUUID(),
-                new ItemStack(mythic ? Items.STAINED_GLASS.magenta() : Items.STAINED_GLASS.cyan()), center, 1.0f,
+                sheathItem, center, 1.0f,
                 new Quaternionf().rotationTo(new Vector3f(0.0f, 0.0f, 1.0f), vec(axis)),
                 ItemDisplayContext.NONE);
 
@@ -1246,7 +1257,7 @@ public final class RelicWeaponEngine {
         applyCeroTransform(core, axis, center, coreW * 1.2f, beamLen, 0.0f);
         applyCeroTransform(sheath, axis, center, sheathW * 1.2f, beamLen, 0.0f);
         ceroBeams.add(new CeroBeam(sp.getUUID(), sl, core, sheath, beamStart, axis,
-                beamLen, coreW, sheathW, mythic));
+                beamLen, coreW, sheathW, mythic, ginrei));
     }
 
     private void configureCeroDisplay(Display.ItemDisplay display, float viewRange) {
@@ -1312,7 +1323,7 @@ public final class RelicWeaponEngine {
         float radius = b.sheathW * 0.5f + 0.2f;
         int samples = Math.min(28, Math.max(6, (int) (b.length / 1.1)));
         double phase = b.age * 0.55;
-        ParticleOptions secondary = b.mythic
+        ParticleOptions secondary = b.mythic && !b.ginrei
                 ? PowerParticleOption.create(ParticleTypes.DRAGON_BREATH, 1.0f)
                 : ParticleTypes.END_ROD;
         for (int i = 0; i <= samples; i++) {
@@ -1328,11 +1339,13 @@ public final class RelicWeaponEngine {
     }
 
     /** Circular dust shockwave rings orthogonal to the beam, every ~3.5 blocks. */
-    private void ceroShockwaveRings(ServerLevel sl, Vec3 beamStart, Vec3 dir, float length, boolean mythic) {
+    private void ceroShockwaveRings(ServerLevel sl, Vec3 beamStart, Vec3 dir, float length,
+                                    boolean mythic, boolean ginrei) {
         Vec3 u = perpendicular(dir);
         Vec3 v = dir.cross(u);
         if (v.lengthSqr() > 1.0E-6) v = v.normalize();
-        DustParticleOptions dust = new DustParticleOptions(mythic ? 0xFF3BE6 : 0x49E7FF, 1.15f);
+        int colour = ginrei ? 0x7EF0FF : (mythic ? 0xFF3BE6 : 0x49E7FF);
+        DustParticleOptions dust = new DustParticleOptions(colour, 1.15f);
         for (double d = 3.5; d < length; d += 3.5) {
             Vec3 c = beamStart.add(dir.scale(d));
             for (int deg = 0; deg < 360; deg += 18) {
@@ -1799,6 +1812,18 @@ public final class RelicWeaponEngine {
     private boolean isMythicBow(ServerPlayer sp) {
         ItemStack bow = activeBow(sp);
         return relics.isMythicStack(bow);
+    }
+
+    /**
+     * True when the held bow carries the secret-anvil Ginrei Kojaku reskin
+     * ({@code custom_model_data} string 0). Purely cosmetic: it only recolours
+     * the Soul Piercer cero visuals and never touches damage or cooldowns.
+     */
+    private static boolean hasGinreiKojakuReskin(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        CustomModelData model = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+        return model != null && !model.strings().isEmpty()
+                && "ginrei_kojaku".equals(model.strings().get(0));
     }
 
     private ItemStack activeBow(ServerPlayer sp) {
