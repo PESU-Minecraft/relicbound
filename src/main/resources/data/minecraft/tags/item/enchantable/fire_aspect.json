@@ -1,0 +1,14 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:enchantable/melee_weapon",
+    "minecraft:mace",
+    "relicbound:phantom_blade",
+    "relicbound:mythic_phantom_blade",
+    "relicbound:dawnbreaker",
+    "relicbound:whisperwind",
+    "relicbound:blight_scythe",
+    "relicbound:bloodfang_mace",
+    "relicbound:mythic_blackhand"
+  ]
+}

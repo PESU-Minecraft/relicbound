@@ -1,0 +1,62 @@
+{
+  "weapon.phantom_blink": {
+    "subtitle": "Phantom Blade blinks",
+    "sounds": [
+      "relicbound:weapon/phantom_blink"
+    ]
+  },
+  "weapon.whisperwind_throw": {
+    "subtitle": "Whisperwind spear thrown",
+    "sounds": [
+      "relicbound:weapon/whisperwind_throw"
+    ]
+  },
+  "weapon.whisperwind_zip": {
+    "subtitle": "Whisperwind zips",
+    "sounds": [
+      "relicbound:weapon/whisperwind_zip"
+    ]
+  },
+  "weapon.scythe_boomerang": {
+    "subtitle": "Blight Scythe whirls",
+    "sounds": [
+      "relicbound:weapon/scythe_boomerang"
+    ]
+  },
+  "weapon.reaper_wave": {
+    "subtitle": "Arcanite Reaper unleashes a crescent wave",
+    "sounds": [
+      "relicbound:weapon/reaper_wave"
+    ]
+  },
+  "weapon.reaper_chain": {
+    "subtitle": "Reaper chain cracks with lightning",
+    "sounds": [
+      "relicbound:weapon/reaper_chain"
+    ]
+  },
+  "weapon.blackhand_vault": {
+    "subtitle": "Blackhand launches",
+    "sounds": [
+      "relicbound:weapon/blackhand_vault"
+    ]
+  },
+  "weapon.blackhand_slam": {
+    "subtitle": "Blackhand slams the earth",
+    "sounds": [
+      "relicbound:weapon/blackhand_slam"
+    ]
+  },
+  "weapon.soul_piercer": {
+    "subtitle": "Soul Piercer fires",
+    "sounds": [
+      "relicbound:weapon/soul_piercer"
+    ]
+  },
+  "weapon.dawnbreaker_sanctuary": {
+    "subtitle": "Dawnbreaker sanctifies the ground",
+    "sounds": [
+      "relicbound:weapon/dawnbreaker_sanctuary"
+    ]
+  }
+}

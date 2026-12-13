@@ -1,0 +1,681 @@
+# Relicbound
+
+A Fabric mod for **Minecraft 26.2** that adds tiered world events, boss raids,
+relic hunting, a multi-block builder tool, and an in-game quest book to a
+survival SMP.
+
+Built for the **PESU MC S4** season, but usable on any Fabric 26.2 server.
+
+## Repository Structure
+
+A rough map of the top-level layout:
+
+```text
+relicbound-26.2/
+├── src/
+│   ├── main/java/com/relicbound/   mod source (packages below)
+│   ├── main/resources/                assets, data, shipped defaults
+│   ├── test/                          JUnit 5 unit tests
+│   └── gametest/                      Fabric in-world GameTests
+├── server/                            live server config + ops scripts
+├── pack/                              unpacked pack source + .mrpack
+├── dist/                              built release artifacts
+├── ready-mods/                        legacy staged mod JARs
+├── tools/                             authoring / packaging / playtest scripts
+├── docs/                              operator and player documentation
+├── .github/                           CI workflow
+└── build.gradle, settings.gradle, gradle.properties, gradlew, gradle/
+```
+
+### `src/main/java/com/relicbound/`
+
+Mod entrypoints (`RelicboundMod`, `RelicboundClientMod`,
+`RelicboundCommands`) plus feature packages:
+
+- `relic/` — relic roster, items, player state, weapon ability engine.
+- `duel/` — 1v1 duels, queues, parties, arenas, kits, wagers, stats.
+- `event/` — hourly world event scheduler and event logic.
+- `tournament/` — tournament manager, brackets, parkour courses, crash-safe
+  vault.
+- `quest/` — quest book screen, quest manager and progress.
+- `client/` — client-side state and screens (e.g. Architect GUI).
+- `net/` — custom payloads for mod check, HUD, quests, Architect sync, Zephyr.
+- `mixin/` + `compat/` — mixins and compatibility guards (Waystones, GrimAC,
+  PacketEvents, damage/explosion hooks).
+- `config/` — config model backing `config/relicbound.json`.
+- `util/` — tuning, mod whitelist, loot injection, sounds, save queue,
+  loadout/backpack rules and other shared helpers.
+
+### `src/main/resources/`
+
+- `assets/relicbound/` — item models, textures, `lang`, `sounds.json` and
+  synthesized `sounds/weapon/` cues.
+- `data/relicbound/weapon_attributes/` — Better Combat reach/preset files.
+- `data/relicbound/structure/` — bundled `.nbt` structures for
+  `parkour/`, `pvp_arena/` and `build_plot/`.
+- `data/minecraft/tags/item/` — enchantability tags for the relic roster.
+- `relicbound/relics.json` — shipped default weapon tuning (overlaid by the
+  server copy when present).
+- `fabric.mod.json` and `relicbound.mixins.json` — mod metadata and mixin
+  config.
+
+### `src/test/` and `src/gametest/`
+
+- `src/test/java` — JUnit 5 unit tests, run by `./gradlew test` and `build`.
+- `src/gametest/java` — Fabric in-world GameTests, run by
+  `./gradlew runGameTest` and wired into `build`.
+
+### `server/`
+
+Deployment-ready server files:
+
+- `mods-manifest.tsv` — pinned mod list used by `sync-mods.sh`.
+- `sync-mods.sh` / `backup.sh` — mod sync and backup helpers.
+- `server.properties`, `ops.json`, `whitelist.json`,
+  `client-allowlist-sha256.tsv`.
+- `pesu-mc-s4.service` — systemd unit for the live server.
+- `config/` — per-mod config for Relicbound, EasyAuth, GrimAC, LuckPerms,
+  ServerCore, VMP, SimpleDiscordLink, InvRestore, SkinRestorer, Neruina,
+  SparseStructures and related plugins.
+- `server/mods/` and `server/backups/` are **git-ignored** (regenerated
+  locally).
+
+### `pack/`, `dist/` and `ready-mods/`
+
+- `pack/extracted/` — unpacked pack source (`modrinth.index.json` +
+  `overrides/`); git-ignored and regenerated.
+- `pack/PESU-MC-S4-26.2.mrpack` — the packed Modrinth modpack; `verify_pack.py`
+  and `verification.json` check it.
+- `dist/` — release outputs: `relicbound-1.0.0.jar`, the `.mrpack`, notes
+  and pack verification.
+- `ready-mods/` — legacy staging folder of downloaded mod JARs.
+
+### `tools/`
+
+Authoring and packaging helpers:
+
+- `set-pack-server.py` — point the pack at a server address.
+- `build_parkour_courses.py` — parkour structure generation.
+- `import_weapon_models.py` — weapon model/texture importer.
+- `playtest-staging/` and `playtest-client-bridge/` — **dev-only** headless
+  playtest harnesses (build output and logs are git-ignored).
+
+### `docs/`
+
+- `LAUNCH_CHECKLIST.md` — go-live steps.
+- `PLAYER_GUIDE.md` — player-facing controls and features.
+- `SERVER_OPS.md` — server operations runbook.
+- `C1_REAL_CLIENT.md` — real-client test notes.
+- `REFERENCES.md` — design references and adopted features.
+
+### `.github/` and Gradle files
+
+- `.github/workflows/build.yml` — CI that runs `./gradlew build` (JUnit 5 +
+  Fabric GameTests) and uploads reports.
+- `build.gradle`, `settings.gradle`, `gradle.properties`, `gradlew`,
+  `gradlew.bat`, `gradle/` — the Gradle build and wrapper.
+
+### Git-ignored local folders
+
+Generated at build/run time and not committed: `.gradle/`, `build/`, `run/`,
+`logs/`, `server/mods/`, `server/backups/`, `pack/extracted/` and `pack/cache/`.
+
+## Features
+
+### Relicbound events
+- Hourly world events with Common, High-Stakes, and Mythic tiers, plus
+  week-scaled rewards as the season progresses.
+- Blood Moon, Blackout, Supply Drop, Scavenger Rush, Structure Hunt, King of
+  the Hill, Bounty Hunt, Meteor Shower, Boss Raids, and opt-in PvP / Parkour /
+  Building tournaments.
+- **Structure Hunt** targets a real installed modded structure or biome
+  (Moog's End Structures, Dungeons &amp; Taverns, Repurposed Structures, Better
+  End, Better Nether, Biomes O' Plenty). Reach it and run `/relic submit` while
+  standing inside to win 1 Relic Token + 2 Shards + 8 Diamonds. Missing mods
+  are skipped at selection time; no hard dependency.
+- Mythic variants with warnings, enrage phases, and better rewards.
+- Server-wide boss bar, titles, countdowns, and atmospheric Blood Moon /
+  Blackout screen vignettes.
+
+### Boss raids & assists
+- **Boss Summon Totem:** craft with `/relics craft totem` (Shard cost in
+  config) and right-click in the Overworld to start a Boss Raid on demand.
+- Boss damage is tracked on a leaderboard; the top damage dealers and assisting
+  players receive bonus Shards, Diamonds, and event rewards.
+- Boss raids can drop uncollected **End Remastered** eyes: 5% per Normal Boss
+  Raid and 50% per Mythic Boss Raid. **Eye hints are locked by default**;
+  unlock one for **1 Relic Shard** with the **Hint** button in the Quest Book
+  or `/quests unlockhint <eye_id>`. `/quests eyes` lists every missing eye,
+  showing `[FOUND]`, `[HINT]`, or `[LOCKED]` status.
+- **Boss roster:** The Graveyard (`lich`, `nightmare`, `corrupted_vindicator`,
+  `revenant`, `reaper`) plus **Mutant Monsters** (`mutant_zombie`,
+  `mutant_skeleton`, `mutant_creeper`, `mutant_enderman`). The Lich and the
+  Mutant Enderman headline the Mythic pool; the other mutants join normal boss
+  raids. All modded bosses are **immune to sunlight**, scaled by Relicbound,
+  and get the single purple Mythic boss bar.
+
+### Relics
+Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
+
+| Relic | Role | Signature |
+| --- | --- | --- |
+| Arcanite Reaper | Weapon | 3rd-hit Arcane Crescent (5.5), Chain Tempest (6.5, 4 targets) |
+| Phantom Blade | Weapon | Backstab (+5, Mythic +6.5), Shadow Blink, Shadowstep on kill |
+| Blackhand | Weapon | 3-hit Cinder burst (5.0), Molten Vault slam (5.5, 4.5b fall cap) |
+| Soulreaper Bow | Weapon | Soul Mark + ricochet, Soul Piercer beam pierces walls & enemies |
+| Dawnbreaker | Weapon | Solar Smite (+5 vs Undead/Bosses), 4th-hit wave, Sanctuary (18s) |
+| Whisperwind | Weapon | Slipstream momentum damage, Skyward Javelin throw + zip |
+| Blight Scythe | Weapon | Harvest Execute (<25% HP), Reaping Boomerang |
+| Forgeheart | Utility | Fells up to 32 logs, auto-smelts iron/copper/gold (Silk/Fortune aware) |
+| Architect's Scepter | Tool | Free in Competitor quest; rebuyable; no loadout slot |
+| Zephyr Boots | Utility | Speed, no fall damage, double-jump, Updraft (Shift+R) |
+
+- **Weapon Rework v2:** every weapon above was rebuilt around a clean
+  full-charge swing. Melee passives only fire at **≥85% attack charge** with an
+  internal **8-tick per-attacker gate**, so spam-clicking can no longer stack
+  passive hits. Bonus damage lands first, then the vanilla swing is allowed to
+  resolve; a proc only clears invulnerability when it actually dealt damage.
+- **Custom weapon sounds:** ten synthesized cues ship in
+  `assets/relicbound/sounds/weapon/` (`phantom_blink`,
+  `whisperwind_throw`, `whisperwind_zip`, `scythe_boomerang`, `reaper_wave`,
+  `reaper_chain`, `blackhand_vault`, `blackhand_slam`, `soul_piercer`,
+  `dawnbreaker_sanctuary`). The Soul Piercer beam and Phantom Shadow Blink cues
+  are styled after Bleach's **Cero** and **Sonido** respectively. Server and
+  client both resolve them from the mod; no external sound pack is required.
+- **Full vanilla enchantability:** every weapon (including Mythic variants,
+  Blackhand, and Forgeheart) is `enchantable(15)` and joins the standard
+  `minecraft:enchantable/*` item tags, so Sharpness, Smite, Fire Aspect,
+  Looting, Sweeping Edge, Power, Punch, Infinity, Fortune, Silk Touch, Mending,
+  Unbreaking and Vanishing all work normally.
+- **No curse tradeoffs:** the old negative max-health / armor / movement-speed
+  curses were removed from the entire roster. Defensive stats are now clean and
+  PvP balance comes from tuned attack speed and ability numbers instead.
+- **Tuned values (verified vs full Prot IV Netherite):** Arcanite Reaper 1.30
+  atk/s (Mythic 1.40), Whisperwind 1.45 atk/s (7.0 base damage, +0.75 reach),
+  Mythic Phantom Blade 1.85 atk/s with +6.5 Backstab, Dawnbreaker Sanctuary 18s
+  cooldown with Regen I, and Blackhand's fall bonus hard-capped at 4.5 blocks
+  (2.0 on a weak swing).
+- **1 Combat + 1 Utility** relic loadout; the Scepter is exempt.
+- Relic AoE abilities are **ally-safe** and **line-of-sight checked**: they
+  never damage party members, trusted players, or the wielder, and never reach
+  through solid walls. The Soul Piercer beam is the deliberate exception: it
+  punches through terrain and pierces every enemy in its path.
+- **Forgeheart** is the axe/pickaxe multitool: break a natural log to fell the
+  connected tree (up to 32 logs, requires nearby leaves, 1 durability per extra
+  log), or mine an iron/copper/gold ore to get the smelted drop. **Silk Touch**
+  is always respected (the ore block drops intact instead of being smelted),
+  and **Fortune** scales the smelted ingot count with vanilla ore bonus rolls.
+  Hold sneak to mine normally. It counts as your Utility slot and mines 22%
+  slower than dedicated netherite tools.
+- **Whisperwind** is a 1.45 atk/s duellist spear (7.0 base damage, +0.75 reach).
+  Hitting while sprinting or moving adds **Slipstream** bonus magic damage
+  (capped at 3.5). Press `R` to throw a 3D javelin up to 18 blocks, then press
+  `R` again while it is pinned to zip to it; the flight and zip are
+  **substepped/clipped** so they cannot tunnel through walls, and a javelin left
+  in another dimension is discarded instead of zipping you across worlds.
+- **Zephyr Boots** trigger **Updraft on `Shift + R`** as well as `R`, even while
+  a Combat Relic is in your main hand.
+- Base relics are **personal** (`personalRelics = true`), so every player can
+  earn their own. Set it to `false` to restore server-unique relics.
+- Boss/event drops give **Relic Tokens**; players choose a relic with
+  `/relics choose <relic>`.
+- Relic Shards can be spent with `/relics craft <relic>`; tokens with
+  `/relics choose <relic>`. Both cost/choose any forgeable relic.
+- The **Architect's Scepter** is the **Competitor** quest reward (free). If it is
+  lost or traded it can be rebought with Shards or a Token like any other relic;
+  `/relics` and the craft menu label it "free in Competitor quest". Existing
+  claims are migrated once on login.
+- The Scepter is **soulbound** whether quest-granted or bought: death removes it
+  before the inventory drops and returns it after respawn, so lava/void deaths
+  cannot lock you out. It is not re-granted if you deliberately drop or trade
+  it — use the rebuy instead.
+- Relics cannot be stored in Ender Chests, including inside nested shulker boxes
+  or bundles. Duplicate relic instance UIDs are confiscated across all online
+  inventories, worn/placed Traveler's Backpack contents, and the loadout
+  counter includes worn backpacks so they cannot hold a second combat/utility
+  relic.
+
+### Architect's Scepter
+- Shapes: Plane, Wall, Line, Pillar, Cube, and Fill.
+- Sizes: 1, 3, 5, 7.
+- Modes: Place, Replace, Erase.
+- **Plane on a side face** latches onto that edge and extends a horizontal
+  floating surface outward, so floors and bridges can be built off existing
+  edges. Clicking a top/bottom face still places a centered horizontal square.
+- Real client GUI (press `R` with the Scepter) with a radial shape wheel.
+- Ghost/wireframe preview while holding the Scepter.
+- Undo/redo with block-entity NBT restoration and material refunds.
+- Pulls building blocks from the offhand or inventory.
+- Middle-click to pick the targeted block as the material.
+- Server-side reach, block caps, blacklist, loaded-chunk, and plot-ownership checks.
+
+### Quest book
+- Press `J` or run `/quests`.
+- Seven tabs: **Guide**, **Ch 1**, **Ch 2**, **Eyes**, **Boss**, **End**, and
+  **Daily**.
+- Guide tab explains controls, personal vs 1-of-1 Mythic relics, the Boss
+  Summon Totem and assists, and tournaments/KOTH/Bounty/Meteor events.
+- Rotating **21-quest daily pool** (6 combat, 6 mining/gathering, 9
+  survival/adventure/exploration). Each day deterministically picks 3 fresh
+  dailies, one from each category; pack-content dailies are filtered out when
+  their mod is not installed.
+- **Pack-content objectives:** Dungeon Delver (enter a Dungeons &amp; Taverns,
+  Repurposed Structures or Moog's End structure), End Wanderer (Better End
+  biome), All-Seeing (all 16 End Remastered eyes), plus the daily Ruin Delver,
+  Off the Map (Better End / Better Nether / Biomes O' Plenty biome) and Lootr
+  Run (3 unique Lootr containers).
+- **Daily streaks:** claim a daily on consecutive days to earn the 3-Day
+  (4 Diamonds + 2 Shards) and 7-Day (10 Diamonds + 5 Shards + 1 Golden Apple)
+  milestones. A broken streak resets the milestone cycle.
+- **Eyes tab:** the 4 Eye milestones followed by all 16 End Remastered eyes with
+  live FOUND / HINT / LOCKED status. Locked hints show a **Hint (1S)** button
+  that spends 1 Relic Shard to reveal the location.
+- Scrollable list: mouse wheel or Up/Down buttons when a tab has more than four
+  rows.
+- Auto-tracked objectives and click-to-claim rewards.
+- Per-player progress stored in `world/relicbound_quests.json`; existing quest IDs
+  and saves remain compatible.
+
+### Client anti-cheat
+- On join, clients send their loaded Fabric mod IDs and SHA-256 JAR hashes.
+- Blocks Freecam, X-Ray, CameraTweaks, Meteor, Baritone, Wurst, and similar.
+- The client retries the handshake every 2s until the server acknowledges it,
+  then stops; this survives EasyAuth dropping custom payloads before `/login`.
+  Unacknowledged clients are kicked after 90 seconds on dedicated servers
+  (leaves headroom for EasyAuth's 60s manual registration window and slow JAR
+  hashing).
+- Optional strict whitelist mode for exact mod IDs and JAR hashes. In strict
+  mode a client that omits its JAR hashes is rejected; keep both
+  `allowedModIds` and `allowedJarHashes` populated. This is a deterrent, not a
+  cryptographic attestation: a modified client controls the list and hashes it
+  reports, so the server cannot prove a client's mods. Use a server-side
+  anti-cheat (GrimAC is included in the pack) for enforcement.
+
+## Installation
+
+1. Install **Fabric Loader 0.20.1** for **Minecraft 26.2**.
+2. Install **Fabric API**.
+3. Drop `relicbound-1.0.0.jar` into your `mods/` folder.
+4. Start the client or server.
+
+The mod works on both the client and the dedicated server. The client entrypoint
+provides the HUD, Architect GUI, ghost preview, double-jump input, and quest book.
+
+## Launching & Configuring the Server
+
+The production bundle lives in `server/`. Boot it from a **dedicated runtime
+folder outside the git checkout** so the world, logs and secrets never enter
+version control (this guide uses `/srv/minecraft/pesu-mc-s4`).
+
+```bash
+# 1. Populate server/mods (80 jars, SHA-512-verified against the manifest)
+sh server/sync-mods.sh
+
+# 2. Copy the bundle to the runtime folder, outside the repo
+rsync -av --delete server/ minecraft@play.example.org:/srv/minecraft/pesu-mc-s4/
+
+# 3. On the host: accept the EULA, install the preloaded parkour dimension
+#    (adds world/dimensions/relicbound/parkour/region; world/region is never
+#    touched), confirm Java 25, then start
+cd /srv/minecraft/pesu-mc-s4
+echo "eula=true" > eula.txt          # read the EULA first
+sh install-parkour-dimension.sh world
+java -version                        # must report 25.x
+java -Xms6G -Xmx10G -jar fabric-server-launch.jar nogui
+```
+
+For a long-running server, install the bundled unit instead of launching by
+hand:
+
+```bash
+sudo install -m 0644 server/pesu-mc-s4.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now pesu-mc-s4
+journalctl -u pesu-mc-s4 -f          # logs
+```
+
+### Configure before public launch
+
+| Area | File | What to set |
+| --- | --- | --- |
+| Admission | `server/server.properties` | Mode B offline (`online-mode=false`, `enforce-secure-profile=false`) **and** `white-list=true` + `enforce-whitelist=true`; `max-world-size=5000` (radius) and `spawn-protection=16`; keep `enable-rcon=false` / `enable-query=false`. |
+| Auth | `server/config/EasyAuth/{main,extended}.conf` | Keep `relicbound:mod_check` in `allowed-custom-packets`, `min-password-length=6`, username-spoof protection, and only enable `hide-player-coords` after the world spawn is verified safe. |
+| Permissions | `server/config/luckperms/setup-groups.txt` | Paste the `default` / `mod` / `admin` groups into the console; minecraft command levels still come from `ops.json` (OP 2 for event staff). |
+| Anticheat | `server/config/GrimAC/punishments.yml` | Keep the Day-1 campus Wi-Fi rules alert-heavy (`[alert]`/`[log]`) with **no auto-ban**; review flags manually. |
+| Mod config | `server/config/relicbound.json` | `strictWhitelistMode=true`, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). |
+| Discord | `server/config/simple-discord-link/simple-discord-link.toml` | **MUST stay disabled/blank in git** (`enabled=false`, empty token/webhooks/IDs); add the bot token and channel IDs **only on the live host**, never in a commit. |
+| Pre-generation | console | `chunky world minecraft:overworld`, then `chunky center <x> <z>`, `chunky radius <blocks>`, `chunky start`. Chunky is server-only and must not enter the client allowlist or pack. |
+| Public address | `pack/extracted/overrides/servers.dat` + `.mrpack` | Stamp the real host/domain with `python3 tools/set-pack-server.py "<Name>" "<host[:port]>"`, then ship the regenerated pack. Commit only the `play.example.invalid` placeholder. |
+
+Also populate `server/whitelist.json` and `server/ops.json` (both ship empty)
+before opening the server, and take a world backup once the first boot
+succeeds.
+
+### Go-live references
+
+- [`docs/LAUNCH_CHECKLIST.md`](docs/LAUNCH_CHECKLIST.md) — Day-0/Day-1 runbook,
+  host prep, firewall, whitelist, auth and pre-gen checklist.
+- [`docs/SERVER_OPS.md`](docs/SERVER_OPS.md) — architecture, mod list, config
+  schema notes, backups and systemd operation.
+- [`docs/PLAYER_GUIDE.md`](docs/PLAYER_GUIDE.md) — student install, EasyAuth
+  login, controls and gameplay guide.
+
+## Weapon models
+
+All relic weapons use 3D Blockbench item models (not flat sprites), including
+dedicated pull models for the Mythic Soulreaper Bow. The weapon geometries and
+textures are imported and recolored from
+**Zerotekz's Blades of War 2** (private-server use). The importer is kept at
+`tools/import_weapon_models.py`; it rewrites texture namespaces to
+`relicbound` so the pack is self-contained and does not need to be installed
+alongside the mod. See `docs/REFERENCES.md` for attribution.
+
+### Better Combat attributes
+
+When **Better Combat** is installed, the pack's combat feel comes from
+`data/relicbound/weapon_attributes/<item>.json`. Every weapon relic and its
+Mythic variant has a parent preset and a tuned reach bonus:
+
+| Item | Better Combat parent | Range bonus |
+| --- | --- | --- |
+| `stormcaller_axe` | `double_axe` | +0.15 |
+| `mythic_arcanite_reaper` | `double_axe` | +0.20 |
+| `phantom_blade` | `katana` | +0.05 |
+| `mythic_phantom_blade` | `katana` | +0.10 |
+| `bloodfang_mace` | `hammer` | +0.10 |
+| `mythic_blackhand` | `hammer` | +0.15 |
+| `dawnbreaker` | `claymore` | +0.30 |
+| `whisperwind` | `spear` | +0.75 |
+| `blight_scythe` | `scythe` | +0.65 |
+| `soulreaper_bow` | `bow_two_handed_heavy` | inherited |
+| `mythic_soulreaper_bow` | `bow_two_handed_heavy` | inherited |
+
+These files are inert without Better Combat, so the mod has no hard dependency.
+The item attack-speed modifiers themselves stay in `RelicboundItems` (the parent file
+only controls reach, hitbox shape and swing animation).
+
+### Arena maps
+
+The PvP tournament places one of four themed `.nbt` arena maps at `arenaX,
+arenaY, arenaZ`: **Fire**, **Ice**, **Plains**, and **Water**. They are imported
+from the MIT-licensed [PVP Arena](https://modrinth.com/mod/pvp-arena) datapack
+and bundled under `data/relicbound/structure/pvp_arena/`. The map is pasted
+during the signup phase (so the paste does not stall the live match) and cleared
+after the match, restoring any pre-existing blocks. Set `useStructureArenas` to
+`false` to use the procedural octagonal colosseum instead. See
+`THIRD_PARTY_NOTICES.md` for the MIT attribution.
+
+The **Parkour** event runs in the preloaded **`relicbound:parkour`** void
+dimension (Option 1) with two short ~60–90 s races: **`line`** (*Parkour Line*,
+CurseForge `1384111`) and **`spiral`** (*Tryzz's Parkour Spiral*, CurseForge
+`1262775`). The dimension region files ship in
+`server/parkour-world/parkour-regions.tar.gz`; install them during server setup
+with `sh server/install-parkour-dimension.sh <world_dir>` so
+`<world>/dimensions/relicbound/parkour/region/*.mca` exist alongside a normal
+`sh server/sync-mods.sh` run. The script never writes to the Overworld
+`<world>/region/`. A random course is picked each event by default; list ids in
+`parkourCourses` to limit the rotation, or preview one explicitly with
+`/relic parkour line` / `/relic parkour spiral`. `data/relicbound/parkour/courses.json`
+retains an emergency `.nbt` fallback if the dimension regions are missing; set
+`useStructureParkour = false` for the procedural **Sky Gauntlet** fallback
+(four themed stages, three checkpoint pads, finish gate, finish timer). The
+optional `parkour/jump_orion.nbt` TF2-style wind-charge/mace course remains
+available by pointing `parkourStructure` at
+`relicbound:parkour/jump_orion`.
+
+The **Build Challenge** uses one 26×27×26 plot cropped from the **Build Battle
+Arena** datapack, placed once per player. Explosions cannot destroy blocks
+during a Build match, and players cannot edit another player's plot.
+
+### Tournament crash-safe vault
+
+Before a match clears any inventory, the full player state (items, armor,
+offhand, XP, health, food, effects, selected slot, dimension, position) is
+written to `world/data/relicbound_tournament_snapshots.json`. If the server crashes,
+the file survives and is restored on the next server start (online players) or
+when each pending player joins. Normal match end/cancel also restores and
+deletes the entry. This is the primary crash-recovery path; no physical vault
+room is needed.
+
+### Flat item sprites
+
+`relic_shard` and `zephyr_boots` use 16× sprites derived from **Pixel
+Perfection Legacy** (CC-BY-4.0) and recolored to the relic palette. See
+`THIRD_PARTY_NOTICES.md`.
+
+## Commands
+
+### Players
+```
+/quests                      Open the quest book
+/quests eyes                 Eye checklist: collected vs missing + hints
+/quests unlockhint <eye_id>  Unlock one Eye hint for 1 Relic Shard
+/relic status                Show the active event and timer
+/relic submit                Turn in items during Scavenger Rush, or claim a
+                             Structure Hunt while inside the target
+/relics                      View relic codex plus your Shards + Tokens
+/relics choose <relic>       Spend a Relic Token on a relic
+/relics craft <relic>        Spend Relic Shards to forge a relic
+/relics craft totem          Forge a Boss Summon Totem
+/tourney join                Join an active opt-in tournament
+/tourney leave               Leave the tournament you are in
+/tourney vote <player> <1-5> Vote for a Building Challenge competitor
+/kit list                    List editable kit ids
+/kit edit <kit>              Start editing a kit layout
+/kit save                    Save the edited layout
+/kit cancel | /kit exit      Exit the editor without saving (inventory restored)
+/kit reset [kit]             Reset a kit layout (and exit the editor)
+```
+
+`/kit edit` teleports you into an isolated void chamber in `relicbound:parkour`.
+While you are there, item drops, consumable/item use, relic abilities and
+advancement/recipe/stat progress stay locked until `/kit save`, `/kit cancel`,
+or `/kit reset`.
+
+### Admins (OP level 2)
+```
+/relic start <event>         Start an event (blood_moon, blackout, supply_drop,
+                             scavenger, structure_hunt, boss_raid, mythic_boss,
+                             mythic_blood_moon, mythic_supply_drop, koth,
+                             bounty, meteor, tourney_pvp, tourney_bracket,
+                             tourney_ffa, tourney_parkour, tourney_build,
+                             grand_pvp)
+/relic skip                  Skip a Mythic warning / tournament countdown
+/relic tp                    Teleport to the active event / arena
+/relic arena <id>            Preview a structure arena (fire, ice, plains, water)
+/relic parkour [course]      Preview a parkour course (line, spiral;
+                             omit for a random course)
+/relic reload                Reload config/relicbound/relics.json (no restart)
+/relic selftest              Run the live vault/structure/relic self-test
+/relic stop                  End the active event and clear arena previews
+/relic unlockrelics          Skip the relic grace period
+/relic testkit               Spawn a test chest and dummies
+/relics give <player> <id>   Give a relic (id: arcanite_reaper, phantom_blade,
+                             blackhand, soulreaper_bow, dawnbreaker,
+                             whisperwind, blight_scythe, forgeheart,
+                             architects_scepter, zephyr_boots)
+/relics token                Give yourself 1 Relic Token
+/tourney winner <player>     Crown a Building Challenge winner
+```
+
+## Configuration
+
+`config/relicbound.json` is generated on first launch. Useful settings:
+
+```json
+{
+  "minEventIntervalMinutes": 60,
+  "maxEventIntervalMinutes": 90,
+  "minPlayersForAutoEvent": 3,
+  "enableStructureHunt": true,
+  "structureHuntDurationMinutes": 20,
+  "structureHuntStructureIds": [
+    "mes:enderkeep_courtyard",
+    "nova_structures:lone_citadel",
+    "repurposed_structures:city_nether"
+  ],
+  "structureHuntBiomeIds": [
+    "betterend:shadow_forest",
+    "betternether:nether_jungle",
+    "biomesoplenty:mystic_grove"
+  ],
+  "personalRelics": true,
+  "relicShardCraftCost": 16,
+  "bossTotemShardCost": 12,
+  "bossTotemCooldownMinutes": 10,
+  "normalBossEyeDropChance": 0.05,
+  "mythicBossEyeDropChance": 0.50,
+  "bossEntityIds": [
+    "graveyard:nightmare",
+    "graveyard:corrupted_vindicator",
+    "graveyard:revenant",
+    "graveyard:reaper",
+    "mutantmonsters:mutant_zombie",
+    "mutantmonsters:mutant_skeleton",
+    "mutantmonsters:mutant_creeper"
+  ],
+  "mythicBossEntityIds": [
+    "graveyard:lich",
+    "mutantmonsters:mutant_enderman"
+  ],
+  "builderMaxBlocks": 64,
+  "builderMaxFillBlocks": 512,
+  "builderReach": 8.0,
+  "kothCaptureSeconds": 90,
+  "kothRadius": 4,
+  "bountyDurationMinutes": 10,
+  "bountyPingIntervalSeconds": 90,
+  "useStructureArenas": true,
+  "arenaStructures": [
+    "relicbound:pvp_arena/fire",
+    "relicbound:pvp_arena/ice",
+    "relicbound:pvp_arena/plains",
+    "relicbound:pvp_arena/water"
+  ],
+  "arenaX": 1600,
+  "arenaZ": -1600,
+  "arenaY": 230,
+  "useStructureParkour": true,
+  "parkourCourses": [],
+  "parkourStructure": "",
+  "parkourX": -1600,
+  "parkourZ": -1600,
+  "parkourY": 230,
+  "parkourSpawn": "",
+  "parkourCheckpoints": [],
+  "parkourFinish": "",
+  "useStructureBuildPlots": false,
+  "buildPlotStructure": "relicbound:build_plot/single_plot",
+  "buildPlotSpacing": 28,
+  "buildPlotSlots": 20,
+  "enableClientModCheck": true,
+  "strictWhitelistMode": false,
+  "allowedModIds": [],
+  "allowedJarHashes": []
+}
+```
+
+To enforce an exact client modpack, set `strictWhitelistMode` to `true` and
+populate `allowedModIds` / `allowedJarHashes` with the official pack values.
+Leave the lists empty to keep only the built-in blacklist active. The check
+only runs on dedicated servers; local integrated/LAN worlds are skipped.
+
+### Weapon tuning (`relics.json`)
+
+Every damage, cooldown, range, radius, hit count and multiplier for the combat
+relics lives in `config/relicbound/relics.json`. The mod ships the same file
+as a resource default, so deleting the server copy restores the shipped values.
+
+- Server overrides go in `config/relicbound/relics.json` (optional; the
+  shipped default is used when the file is absent). The developer run directory
+  ships a working copy at `run/config/relicbound/relics.json`.
+- A server copy is not auto-written, so a mod update can improve defaults
+  without an old full copy masking every new value. Add only the keys you want
+  to change.
+- The runtime file is overlaid on top of the shipped default; any omitted key
+  keeps the shipped value.
+- Apply edits live with `/relic reload`. No restart, world reload or rejoin is
+  needed.
+- Malformed JSON or a non-numeric value is rejected, logged, and the previously
+  active values stay in memory. The file is never partially applied.
+- Non-weapon settings (event timers, boss HP, builder limits, mod checks) stay
+  in `config/relicbound.json` and are not part of this file.
+
+Example override that only changes the Phantom Blade blink range:
+
+```json
+{
+  "phantom_blade": {
+    "blink": {
+      "target_range": 11.0,
+      "mythic_target_range": 13.0
+    }
+  }
+}
+```
+
+### Modded loot injection (`loot.json`)
+
+`config/relicbound/loot.json` adds **Relic Shards** to real modded structure
+chest tables on the server. The file is generated on first launch and lists one
+entry per table:
+
+```json
+{
+  "loot_tables": [
+    { "loot_table": "mes:end_rare", "chance": 0.12, "min": 1, "max": 2 },
+    { "loot_table": "nova_structures:chests/lone_citadel/c_vault_boss", "chance": 0.18, "min": 1, "max": 2 }
+  ]
+}
+```
+
+- `chance` is the per-chest-open probability (`0..1`); `min`/`max` are the
+  stack size.
+- Only IDs listed in the file are touched. An unknown table (mod not installed)
+  is a no-op, and duplicate table IDs keep the first entry.
+- Defaults cover Moog's End Structures (`mes`), Dungeons &amp; Taverns
+  (`nova_structures`) and Repurposed Structures. Better End / Better Nether do
+  not ship chest loot tables; their content is used by quests and Structure Hunt
+  instead.
+- The injection uses Fabric `LootTableEvents.MODIFY` on the server. Restart the
+  server after editing the file; the config is read once at mod init, then the
+  loot tables are rebuilt during server startup.
+
+`useStructureParkour` defaults to `true`, so the Parkour event rotates across
+the preloaded `relicbound:parkour` courses `line` (Parkour Line) and `spiral`
+(Tryzz's Parkour Spiral). Set it to `false` to use the gap-free procedural
+**Sky Gauntlet** fallback instead.
+
+`useStructureBuildPlots` defaults to `false`: tournaments use the open,
+lighted procedural glass plots so competitors can see each other while voting.
+Set it to `true` to paste the bundled `build_plot/single_plot` structure
+instead.
+
+## Build
+
+```bash
+./gradlew build
+```
+
+`build` compiles the mod, runs the JUnit 5 suite and Fabric GameTests, and
+assembles the jar. The jar is written to
+`build/libs/relicbound-1.0.0.jar`.
+
+Focused GameTest run (uses the same `build/gametest` server cache):
+
+```bash
+./gradlew runGameTest
+```
+
+The GameTest source set lives in `src/gametest/java`; JUnit tests live in
+`src/test/java`. A failing test fails `./gradlew build` and CI.
+
+## Reference notes
+
+Design references and the features adopted from public builder/relic mods are
+documented in [`docs/REFERENCES.md`](docs/REFERENCES.md).
+
+## License
+
+MIT. See [`LICENSE`](LICENSE). Third-party asset attributions are in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

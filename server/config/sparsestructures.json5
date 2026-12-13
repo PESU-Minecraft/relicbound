@@ -1,0 +1,11 @@
+// Sparse Structures — config/sparsestructures.json5
+// Requires a restart to apply. spreadFactor 2 = all structure sets are half as
+// common as vanilla; 1 = vanilla density; 0 = disable all structures.
+{
+  spreadFactor: 2,
+  idBasedSalt: true,
+  customSpreadFactors: [
+    // Example: keep the mansion at its modded default density.
+    { structure: "minecraft:mansion", factor: 2 }
+  ]
+}

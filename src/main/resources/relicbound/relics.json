@@ -1,0 +1,263 @@
+{
+  "_readme": [
+    "Relicbound weapon tuning. All gameplay values for the combat relics live here.",
+    "The mod ships this file as the default. A server copy is read from",
+    "config/relicbound/relics.json and overlaid on top of these defaults.",
+    "Apply changes at runtime with /relic reload (no restart required).",
+    "Bad JSON is rejected: the previous in-memory values stay active.",
+    "Every key is optional; missing keys fall back to the shipped defaults."
+  ],
+  "global": {
+    "melee_attack_strength_gate": 0.85,
+    "melee_passive_gate_ticks": 8
+  },
+  "phantom_blade": {
+    "ability2_cooldown_seconds": 9,
+    "mythic_ability2_cooldown_seconds": 7,
+    "blink": {
+      "target_range": 10.0,
+      "mythic_target_range": 12.0,
+      "target_cone": 1.5,
+      "behind_offset": 1.4,
+      "forward_range": 7.0,
+      "mythic_forward_range": 9.0,
+      "primed_backstab_millis": 2500
+    },
+    "backstab_damage": 5.0,
+    "mythic_backstab_damage": 6.5,
+    "kill_effect_ticks": 60,
+    "mythic_kill_effect_ticks": 90,
+    "kill_refund_fraction": 0.5,
+    "mythic_kill_refund_fraction": 1.0
+  },
+  "whisperwind": {
+    "ability2_cooldown_seconds": 10,
+    "mythic_ability2_cooldown_seconds": 10,
+    "javelin": {
+      "speed_per_tick": 1.8,
+      "substep": 0.45,
+      "max_travel_ticks": 10,
+      "pin_ticks": 80,
+      "hitbox_horizontal": 1.3,
+      "hitbox_down": 1.2,
+      "hitbox_up": 1.4,
+      "damage": 3.5
+    },
+    "zip": {
+      "fall_immunity_ticks": 60,
+      "speed_effect_ticks": 50,
+      "hitbox_horizontal": 1.2,
+      "hitbox_down": 1.2,
+      "hitbox_up": 1.5,
+      "damage": 4.0,
+      "step": 0.75,
+      "max_speed": 2.2,
+      "speed_base": 0.9,
+      "speed_per_block": 0.12,
+      "min_up": 0.15,
+      "up_bonus": 0.18
+    },
+    "slipstream": {
+      "cooldown_millis": 2000,
+      "min_speed": 0.12,
+      "base_damage": 1.5,
+      "speed_damage_multiplier": 4.0,
+      "sprint_bonus": 0.75,
+      "max_damage": 3.5
+    }
+  },
+  "blight_scythe": {
+    "ability2_cooldown_seconds": 10,
+    "mythic_ability2_cooldown_seconds": 10,
+    "boomerang": {
+      "spin_radians_per_tick": 0.7853981633974483,
+      "outbound_speed": 1.3,
+      "outbound_ticks": 10,
+      "apex_ticks": 5,
+      "return_speed": 1.5,
+      "return_max_ticks": 16,
+      "catch_distance": 1.5,
+      "outbound_damage": 4.0,
+      "return_damage": 4.5,
+      "hitbox_horizontal": 1.7,
+      "hitbox_down": 1.5,
+      "hitbox_up": 1.7,
+      "wither_ticks": 60,
+      "pull_strength": 0.45,
+      "pull_lift": 0.12
+    },
+    "apex": {
+      "radius_horizontal": 2.5,
+      "radius_down": 2.0,
+      "radius_up": 2.5,
+      "damage": 1.5
+    },
+    "harvest": {
+      "first_heal": 2.0,
+      "subsequent_heal": 1.0,
+      "max_heal": 6.0
+    },
+    "execute": {
+      "threshold": 0.25,
+      "damage": 4.0
+    }
+  },
+  "stormcaller_axe": {
+    "ability2_cooldown_seconds": 11,
+    "mythic_ability2_cooldown_seconds": 9,
+    "crescent": {
+      "base_hits": 3,
+      "mythic_base_hits": 2,
+      "wave_speed": 1.25,
+      "wave_ticks": 8,
+      "half_width_segments": 8,
+      "segment_spacing": 0.16,
+      "hitbox_horizontal": 1.4,
+      "hitbox_down": 1.3,
+      "hitbox_up": 1.5,
+      "along_alignment": 1.6,
+      "damage": 5.5,
+      "mythic_damage": 7.0
+    },
+    "tempest": {
+      "aim_range": 12.0,
+      "aim_cone": 1.8,
+      "fallback_radius": 7.0,
+      "max_targets": 4,
+      "mythic_max_targets": 6,
+      "damage": 6.5,
+      "mythic_damage": 8.0,
+      "slowness_ticks": 40,
+      "chain_radius": 6.5
+    }
+  },
+  "bloodfang_mace": {
+    "ability2_cooldown_seconds": 12,
+    "mythic_ability2_cooldown_seconds": 10,
+    "fall_cap": 4.5,
+    "spam_fall_cap": 2.0,
+    "vault": {
+      "jump_forward": 0.35,
+      "jump_up": 1.0,
+      "mythic_jump_up": 1.15,
+      "fire_resistance_ticks": 100,
+      "armed_ticks": 70,
+      "fall_immunity_ticks": 70,
+      "min_air_ticks": 4
+    },
+    "slam": {
+      "hit_on_hit_min_air_ticks": 1,
+      "radius": 5.5,
+      "mythic_radius": 6.5,
+      "damage": 5.5,
+      "mythic_damage": 7.0,
+      "vertical_inflate": 3.5,
+      "push_strength": 1.6,
+      "push_lift": 0.65,
+      "fire_ticks": 80,
+      "fissure_length": 8
+    },
+    "cinder": {
+      "hit_gate_millis": 250,
+      "base_hits": 3,
+      "mythic_base_hits": 2,
+      "expiry_millis": 8000,
+      "radius": 3.0,
+      "mythic_radius": 4.0,
+      "damage": 5.0,
+      "mythic_damage": 6.5,
+      "fire_ticks": 80,
+      "mythic_fire_ticks": 100
+    },
+    "fissure": {
+      "length": 8,
+      "duration_ticks": 100,
+      "damage": 2.0,
+      "fire_ticks": 50,
+      "pulse_interval_ticks": 10
+    }
+  },
+  "soulreaper_bow": {
+    "ability2_cooldown_seconds": 11,
+    "mythic_ability2_cooldown_seconds": 9,
+    "mark": {
+      "duration_millis": 8000,
+      "glowing_ticks": 160,
+      "wither_ticks": 60,
+      "burst_damage": 3.0,
+      "mythic_burst_damage": 4.5,
+      "push_strength": 0.85,
+      "push_lift": 0.28,
+      "bounce_radius": 6.5,
+      "bounce_damage": 3.0,
+      "mythic_bounce_damage": 4.0
+    },
+    "piercer": {
+      "range": 26.0,
+      "mythic_range": 34.0,
+      "wall_margin": 0.25,
+      "step": 0.5,
+      "hitbox_horizontal": 1.0,
+      "hitbox_down": 1.2,
+      "hitbox_up": 1.4,
+      "damage": 6.5,
+      "mythic_damage": 8.0,
+      "mark_bonus": 4.5,
+      "mythic_mark_bonus": 6.0,
+      "splash_radius": 3.5,
+      "splash_damage": 4.0,
+      "arrow_cost": 1
+    }
+  },
+  "dawnbreaker": {
+    "ability2_cooldown_seconds": 18,
+    "mythic_ability2_cooldown_seconds": 18,
+    "melee": {
+      "wave_every_hits": 4
+    },
+    "smite": {
+      "damage": 5.0,
+      "boss_health_threshold": 80.0,
+      "fire_ticks": 60,
+      "weakness_ticks": 60
+    },
+    "wave": {
+      "range": 5.5,
+      "start": 0.8,
+      "step": 0.45,
+      "hitbox_inflate_horizontal": 1.4,
+      "hitbox_inflate_vertical": 2.0,
+      "alignment": 0.25,
+      "damage": 3.5
+    },
+    "sanctuary": {
+      "duration_ticks": 120,
+      "pulse_interval_ticks": 10,
+      "radius": 5.5,
+      "box_down": 2.0,
+      "box_up": 4.0,
+      "buff_ticks": 35,
+      "enemy_damage": 2.0,
+      "enemy_fire_ticks": 60,
+      "enemy_blindness_ticks": 40
+    }
+  },
+  "zephyr_boots": {
+    "ability1_cooldown_seconds": 15,
+    "ability2_cooldown_seconds": 12,
+    "passive_speed_ticks": 40,
+    "dash": {
+      "speed": 1.35,
+      "min_up": 0.55,
+      "up_bonus": 0.35
+    },
+    "updraft": {
+      "velocity": 0.9,
+      "slow_falling_ticks": 100
+    }
+  },
+  "forgeheart": {
+    "max_fell_logs": 32,
+    "tree_scan_radius": 16
+  }
+}

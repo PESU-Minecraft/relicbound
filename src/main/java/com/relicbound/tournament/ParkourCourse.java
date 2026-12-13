@@ -1,0 +1,172 @@
+package com.relicbound.tournament;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+
+/**
+ * A parkour map bundled with the mod. The manifest lives at
+ * {@code /data/relicbound/parkour/courses.json} and describes where each
+ * course spawns players, where its sequential checkpoints are, and where the
+ * finish pad sits.
+ *
+ * <p>Two delivery modes are supported:
+ * <ul>
+ *   <li><b>Structure paste</b> ({@code preloaded == false}): coordinates are
+ *       relative to the structure's minimum corner, exactly like a structure
+ *       block's relative offsets. The manager adds the paste origin when it
+ *       converts them to world positions.</li>
+ *   <li><b>Preloaded dimension</b> ({@code preloaded == true}): the course
+ *       already exists in the configured {@link #dimension()}, so coordinates
+ *       are absolute world coordinates and the manager never pastes, clears
+ *       or overwrites a single block.</li>
+ * </ul>
+ *
+ * <p>This record deliberately does not touch {@code RelicboundMod} statics
+ * so it can be loaded by plain JUnit tests without bootstrapping Minecraft.
+ */
+public record ParkourCourse(
+        String id,
+        String name,
+        String structure,
+        Point spawn,
+        List<Checkpoint> checkpoints,
+        Finish finish,
+        int globalFallBelowY,
+        boolean resetOnLava,
+        boolean resetOnWater,
+        String dimension,
+        boolean preloaded,
+        String fallbackStructure) {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ParkourCourse.class);
+    private static final Gson GSON = new GsonBuilder().create();
+    private static final String MANIFEST_RESOURCE = "/data/relicbound/parkour/courses.json";
+
+    /** Dimension used by Option 1 preloaded courses. */
+    public static final String DEFAULT_DIMENSION = "relicbound:parkour";
+
+    /** Finish pads smaller than this (or missing a radius) get a 3-block radius. */
+    public static final double DEFAULT_FINISH_RADIUS = 3.0;
+
+    public ParkourCourse {
+        // Gson may hand us a null list for a hand-edited manifest.
+        checkpoints = checkpoints == null ? List.of() : List.copyOf(checkpoints);
+    }
+
+    public record Point(int x, int y, int z, float yaw, float pitch) {
+    }
+
+    public record Checkpoint(int x, int y, int z, float yaw, int fallBelowY) {
+    }
+
+    public record Finish(int x, int y, int z, double radius) {
+    }
+
+    public record Manifest(List<ParkourCourse> courses) {
+    }
+
+    /**
+     * Reads, sanitizes and returns every bundled course. Never throws: a missing
+     * or malformed manifest logs a warning and yields an empty list so the
+     * tournament falls back to the procedural Sky Gauntlet.
+     */
+    public static List<ParkourCourse> loadAll() {
+        try (InputStream in = ParkourCourse.class.getResourceAsStream(MANIFEST_RESOURCE)) {
+            if (in == null) {
+                LOGGER.warn("[Parkour] Course manifest {} is missing; using the procedural course.", MANIFEST_RESOURCE);
+                return List.of();
+            }
+            Manifest manifest = GSON.fromJson(
+                    new InputStreamReader(in, StandardCharsets.UTF_8), Manifest.class);
+            if (manifest == null || manifest.courses() == null) {
+                LOGGER.warn("[Parkour] Course manifest {} is empty or invalid.", MANIFEST_RESOURCE);
+                return List.of();
+            }
+            List<ParkourCourse> courses = new ArrayList<>();
+            for (ParkourCourse course : manifest.courses()) {
+                ParkourCourse clean = sanitize(course);
+                if (clean != null) courses.add(clean);
+            }
+            return List.copyOf(courses);
+        } catch (Exception e) {
+            LOGGER.warn("[Parkour] Failed to read course manifest {} — using the procedural course.",
+                    MANIFEST_RESOURCE, e);
+            return List.of();
+        }
+    }
+
+    private static ParkourCourse sanitize(ParkourCourse course) {
+        if (course == null || course.id() == null || course.id().isBlank()) {
+            LOGGER.warn("[Parkour] Skipping a course with a blank id.");
+            return null;
+        }
+        String id = course.id().trim();
+        String name = course.name() == null || course.name().isBlank() ? id : course.name().trim();
+        String dimension = course.dimension() == null || course.dimension().isBlank()
+                ? DEFAULT_DIMENSION : course.dimension().trim();
+        String fallback = course.fallbackStructure() == null || course.fallbackStructure().isBlank()
+                ? "" : course.fallbackStructure().trim();
+        String structure = course.structure() == null || course.structure().isBlank()
+                ? "" : course.structure().trim();
+        if (structure.isEmpty() && course.preloaded() && !fallback.isEmpty()) {
+            structure = fallback;
+        }
+        if (structure.isEmpty() && !course.preloaded()) {
+            LOGGER.warn("[Parkour] Skipping course '{}': no structure id.", id);
+            return null;
+        }
+        if (course.spawn() == null) {
+            LOGGER.warn("[Parkour] Skipping course '{}': no spawn point.", id);
+            return null;
+        }
+        if (course.finish() == null) {
+            LOGGER.warn("[Parkour] Skipping course '{}': no finish point.", id);
+            return null;
+        }
+        Finish finish = course.finish();
+        if (!(finish.radius() > 0.0) || Double.isNaN(finish.radius()) || Double.isInfinite(finish.radius())) {
+            finish = new Finish(finish.x(), finish.y(), finish.z(), DEFAULT_FINISH_RADIUS);
+        }
+        Point spawn = course.spawn();
+        if (Float.isNaN(spawn.pitch()) || Float.isInfinite(spawn.pitch())) {
+            spawn = new Point(spawn.x(), spawn.y(), spawn.z(), spawn.yaw(), 0.0f);
+        }
+        return new ParkourCourse(id, name, structure, spawn,
+                course.checkpoints(), finish, course.globalFallBelowY(),
+                course.resetOnLava(), course.resetOnWater(),
+                dimension, course.preloaded(), fallback);
+    }
+
+    /** Case-insensitive, trimmed lookup by manifest id. */
+    public static Optional<ParkourCourse> findById(String id) {
+        if (id == null) return Optional.empty();
+        String needle = id.trim().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) return Optional.empty();
+        for (ParkourCourse course : loadAll()) {
+            if (course.id().toLowerCase(Locale.ROOT).equals(needle)) {
+                return Optional.of(course);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Manifest ids in file order, for command suggestions. */
+    public static List<String> availableIds() {
+        List<ParkourCourse> courses = loadAll();
+        List<String> ids = new ArrayList<>(courses.size());
+        for (ParkourCourse course : courses) {
+            ids.add(course.id());
+        }
+        return List.copyOf(ids);
+    }
+}

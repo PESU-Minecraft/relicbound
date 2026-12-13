@@ -1,0 +1,119 @@
+{
+  "courses": [
+    {
+      "id": "line",
+      "name": "Parkour Line",
+      "structure": "relicbound:parkour/paradise",
+      "fallbackStructure": "relicbound:parkour/paradise",
+      "dimension": "relicbound:parkour",
+      "preloaded": true,
+      "spawn": {
+        "x": 1000,
+        "y": 101,
+        "z": 996,
+        "yaw": 0.0,
+        "pitch": 0.0
+      },
+      "checkpoints": [
+        {
+          "x": 1000,
+          "y": 101,
+          "z": 1066,
+          "yaw": 0.0,
+          "fallBelowY": 95
+        },
+        {
+          "x": 1000,
+          "y": 101,
+          "z": 1126,
+          "yaw": 0.0,
+          "fallBelowY": 95
+        },
+        {
+          "x": 1000,
+          "y": 101,
+          "z": 1180,
+          "yaw": 0.0,
+          "fallBelowY": 95
+        },
+        {
+          "x": 1000,
+          "y": 101,
+          "z": 1235,
+          "yaw": 0.0,
+          "fallBelowY": 95
+        }
+      ],
+      "finish": {
+        "x": 1000,
+        "y": 101,
+        "z": 1294,
+        "radius": 3.0
+      },
+      "globalFallBelowY": 95,
+      "resetOnLava": true,
+      "resetOnWater": false
+    },
+    {
+      "id": "spiral",
+      "name": "Parkour Spiral",
+      "structure": "relicbound:parkour/spiral",
+      "fallbackStructure": "relicbound:parkour/spiral",
+      "dimension": "relicbound:parkour",
+      "preloaded": true,
+      "spawn": {
+        "x": 62,
+        "y": 3,
+        "z": -44,
+        "yaw": 123.7,
+        "pitch": 0.0
+      },
+      "checkpoints": [
+        {
+          "x": 17,
+          "y": 15,
+          "z": -52,
+          "yaw": 56.3,
+          "fallBelowY": 3
+        },
+        {
+          "x": 0,
+          "y": 25,
+          "z": -26,
+          "yaw": 0.0,
+          "fallBelowY": 13
+        },
+        {
+          "x": 9,
+          "y": 34,
+          "z": 5,
+          "yaw": -56.3,
+          "fallBelowY": 22
+        },
+        {
+          "x": 48,
+          "y": 44,
+          "z": 11,
+          "yaw": -116.6,
+          "fallBelowY": 32
+        },
+        {
+          "x": 66,
+          "y": 51,
+          "z": 0,
+          "yaw": -146.3,
+          "fallBelowY": 39
+        }
+      ],
+      "finish": {
+        "x": 77,
+        "y": 64,
+        "z": -15,
+        "radius": 2.5
+      },
+      "globalFallBelowY": -10,
+      "resetOnLava": true,
+      "resetOnWater": false
+    }
+  ]
+}

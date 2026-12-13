@@ -1,0 +1,162 @@
+# EasyAuth on the Relicbound Fabric server
+
+**Status: installed, server-side only, required for Mode B.** EasyAuth provides
+`/register` and `/login` for cracked/offline accounts (SKLauncher, Prism offline mode,
+etc.) and auto-login for premium accounts. The shipped template targets Mode B
+(`online-mode=false`) for the public PESU MC S4 launch; EasyAuth becomes the password gate
+and the vanilla whitelist remains the admission gate. It is still optional in Mode A
+(`online-mode=true`): premium players auto-login and the jar can be removed.
+
+## Pinned artifact
+
+| Field | Value |
+| --- | --- |
+| Jar | `easyauth-mc26.2-3.5.2.jar` |
+| Modrinth project | [`easyauth`](https://modrinth.com/mod/easyauth) (`aZj58GfX`) |
+| Version | `3.5.2` |
+| Minecraft | `26.2` |
+| Loader | Fabric (requires Fabric API) |
+| Download | <https://cdn.modrinth.com/data/aZj58GfX/versions/fzv64U0w/easyauth-mc26.2-3.5.2.jar> |
+| SHA-512 | `2254881bdd056f72cd400511c07951db27077c35065869c2d339d125d3bc6e6610be27f68a49351f6bd9908af69d536eea76b613ac467c1819dbe9c73b1a7af7` |
+
+## Configuration
+
+EasyAuth writes its config on first start:
+
+* `config/EasyAuth/main.conf` — HOCON main settings (auth, sessions, storage).
+* `config/EasyAuth/extended.conf` — extended/client-companion settings.
+* `config/EasyAuth/` also holds the SQLite database by default.
+
+The S4 bundle ships `main.conf` and `extended.conf` as partial pre-boot overlays
+(`session-timeout=86400`, `max-login-tries=5`, `kick-timeout=60`,
+`reset-login-attempts-timeout=120`, `min-password-length=6`,
+`hide-player-coords=false`, `allowed-custom-packets=["relicbound:mod_check"]`, and a
+NAT-safe `ip-limit` block). EasyAuth fills any missing keys from its own defaults. Do not
+commit player databases; let the first boot create them, then edit the generated files.
+
+Every key in the shipped template was checked against EasyAuth `3.5.2` before writing:
+
+| Config file | Source class (jar) | Fields used |
+| --- | --- | --- |
+| `main.conf` | `xyz.nikitacartes.easyauth.config.MainConfigV1` | `premiumAutoLogin`, `offlineByDefault`, `floodgateAutoLogin`, `sessionTimeout`, `maxLoginTries`, `kickTimeout`, `resetLoginAttemptsTimeout`, `enableGlobalPassword`, `singleUseGlobalPassword`, `hidePlayerCoords`, `vanishUntilAuth`, `worldSpawn`, `debug`, `configVersion` |
+| `extended.conf` | `xyz.nikitacartes.easyauth.config.ExtendedConfigV1` | `allow*`, `allowedCustomPackets`, `teleportationTimeoutMs`, `minPasswordLength`, `maxPasswordLength`, `usernameRegexp`, `allowCaseInsensitiveUsername`, `preventOfflinePlayersWithOnlineUsernames`, `checkOfflinePlayersWithOnlineUsernames`, `ipLimit` |
+| `extended.conf` (`ip-limit`) | `ExtendedConfigV1$IpLimitSettings` | `enabled`, `maxAccountsPerIp`, `blockExcessRegistration`, `notifyAdmins`, `exemptIps`, `cacheExpirySeconds`, `maxConcurrentSessionsPerIp`, `exemptOnlinePlayers` |
+
+The class field names are serialised by EasyAuth's Configurate/HOCON layer as
+lower-case-dashed keys, so `teleportationTimeoutMs` → `teleportation-timeout-ms`,
+`minPasswordLength` → `min-password-length`, `ipLimit` → `ip-limit`, and so on. Do not
+invent keys: unknown keys are ignored by the loader and give a false sense of hardening.
+
+### Pre-auth spawn safety (required)
+
+EasyAuth's built-in `world-spawn` default is `(0, 64, 0)`, which is a lava lake on the S4
+world. Leave `hide-player-coords = false` unless `world-spawn` has been verified. The
+shipped S4 reference spawn is:
+
+```hocon
+hide-player-coords = false   # set true only after verifying world-spawn
+world-spawn {
+    dimension = "minecraft:overworld"
+    x = 80.5
+    y = 73.0
+    z = -111.5
+    yaw = 0.0
+    pitch = 0.0
+}
+```
+
+`(80, 72, -112)` is a `grass_block`; `y=73..74` are `short_grass` + air. The `x/z` values
+are block centres and `y=73` puts the player's feet on top of the grass. On a fresh world
+re-verify the column (or run `/easyauth setspawn` in-game before enabling the flag).
+
+Also keep `teleportation-timeout-ms = 500` (not the old 20 ms) so the first
+movement/teleport-confirm round-trip is not re-teleported on almost every packet, and
+`session-timeout = 86400` for a 24-hour login session.
+
+## Deployment modes (choose one deliberately)
+
+### Mode A — `online-mode=true` (premium accounts only; optional alternative)
+
+```properties
+online-mode=true
+enforce-secure-profile=true
+white-list=true
+enforce-whitelist=true
+```
+
+* Mojang authentication is enforced; only premium accounts can join.
+* EasyAuth is **optional**. Premium players are auto-logged in, so `/register` and `/login`
+  are not part of the normal flow. Removing the jar is safe.
+* The whitelist holds Mojang names/UUIDs and remains the admission gate.
+
+### Mode B — `online-mode=false` + EasyAuth (mixed / college clients)
+
+```properties
+online-mode=false
+enforce-secure-profile=false
+white-list=true
+enforce-whitelist=true
+```
+
+* Mojang auth is off, so **EasyAuth is the password gate**: first join requires
+  `/register <password> <password>`, then `/login <password>` each session.
+* Keep **both** `white-list=true` and `enforce-whitelist=true`; curate the whitelist by
+  username because there is no Mojang UUID check. The whitelist is the only admission
+  gate, so add every student before launch.
+* Harden `config/EasyAuth/main.conf` (password rules, session persistence, login timeout)
+  and back up the EasyAuth SQLite database together with the world.
+* EasyAuth cancels serverbound custom payloads from unauthenticated players. The Relicbound
+  client retries `relicbound:mod_check` every 2s until the server acks, so this is not
+  fatal; the shipped `config/EasyAuth/extended.conf` also exempts the very first packet:
+
+  ```hocon
+  allowed-custom-packets = ["relicbound:mod_check"]
+  allow-all-packets = false
+  ```
+
+  Only the mod-check channel is exempted; all other custom payloads still require auth.
+  Never replace this with `allow-all-packets=true`.
+* Never run Mode B without EasyAuth or another auth plugin — unauthenticated clients could
+  otherwise join under any username.
+
+### Mode B production checklist (cracked / SKLauncher + whitelist)
+
+Apply in this order; every item is verifiable from the shipped config or a console command.
+
+- [ ] `server.properties` has `online-mode=false`, `enforce-secure-profile=false`,
+      `white-list=true`, `enforce-whitelist=true`.
+- [ ] `whitelist.json` contains every admitted username; `whitelist reload` then
+      `whitelist list` shows them. Remove players with `whitelist remove <name>`.
+- [ ] `main.conf`: `premium-auto-login=false`, `offline-by-default=false`,
+      `session-timeout=86400`, `max-login-tries=5`, `kick-timeout=60`,
+      `reset-login-attempts-timeout=120`.
+- [ ] `extended.conf`: `min-password-length=6`, `max-password-length=-1`,
+      `allow-case-insensitive-username=false`,
+      `prevent-offline-players-with-online-usernames=true`,
+      `check-offline-players-with-online-usernames=true`.
+- [ ] `extended.conf`: `allow-custom-packets=false`, `allow-all-packets=false`,
+      `allowed-custom-packets=["relicbound:mod_check"]`.
+- [ ] `extended.conf`: `teleportation-timeout-ms=500`, `player-invulnerable=true`,
+      `player-ignored=true`, `hide-inventory=true`.
+- [ ] `ip-limit` reviewed for the venue's NAT. Shipped values (`enabled=true`,
+      `max-accounts-per-ip=100`, `block-excess-registration=true`,
+      `max-concurrent-sessions-per-ip=20`) are a flood guard for campus/hostel Wi-Fi
+      where many students share one egress IP. If launch-day registrations exceed the
+      cap, raise it or set `enabled=false`; do not lower it to 2-3 on a NAT network.
+- [ ] `hide-player-coords=false` until `world-spawn` is re-verified in this world (or
+      `/easyauth setspawn` was run). Then set it `true` to hide unauthenticated coords.
+- [ ] The EasyAuth SQLite DB (`config/EasyAuth/easyauth.db` by default) is included in
+      `server/backup.sh` and any off-host backup. Never commit it to git.
+- [ ] First-run test with a fresh cracked client: join → `/register pass pass` →
+      disconnect → rejoin → `/login pass`; then try a wrong password 6× and confirm the
+      60-second kick.
+- [ ] Do not run `/easyauth` admin commands (`markAsOnline`, `markAsOffline`, `clearUuid`)
+      to bypass the password gate in production; they are rescue tools only.
+
+See `docs/SERVER_OPS.md` §5 and `docs/LAUNCH_CHECKLIST.md` for the full launch sequence.
+
+## Removal
+
+EasyAuth is optional. Stop the server, remove
+`mods/easyauth-mc26.2-3.5.2.jar`, and restart. No client-side change is required (the
+client pack does not include EasyAuth).

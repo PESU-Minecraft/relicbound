@@ -1,0 +1,121 @@
+# ===========================================================================
+#  PESU MC S4 — production systemd unit template (Minecraft 26.2 / Fabric)
+#
+#  Install:
+#    sudo install -m 0644 server/pesu-mc-s4.service \
+#         /etc/systemd/system/pesu-mc-s4.service
+#    sudo systemctl daemon-reload
+#    sudo systemctl enable --now pesu-mc-s4
+#
+#  Layout assumed by this template:
+#    /srv/minecraft/pesu-mc-s4/fabric-server-launch.jar
+#    /srv/minecraft/pesu-mc-s4/world/ ...
+#
+#  Graceful stop: ExecStop sends SIGINT, which is exactly what Ctrl+C does in
+#  the vanilla console. Minecraft runs its shutdown hook, flushes chunks and
+#  closes the EasyAuth/Ledger SQLite databases before the JVM exits. This is
+#  the most portable option and does not require screen/tmux/rcon.
+#
+#  If you prefer an explicit vanilla `stop` command, run the server under
+#  tmux or screen and replace ExecStop with one of:
+#    ExecStop=/usr/bin/tmux -S /run/pesu-mc-s4.sock send-keys -t mc stop C-m
+#    ExecStop=/usr/bin/screen -S pesu-mc-s4 -p 0 -X stuff "stop\n"
+#  For a FIFO, start the server with `< server.in` (after `mkfifo server.in`)
+#  and use `ExecStop=/bin/sh -c 'printf "stop\n" > /srv/minecraft/pesu-mc-s4/server.in'`.
+#  RCON is deliberately disabled in server.properties; do not enable it just
+#  for systemd unless you firewall port 25575 and set a strong rcon.password.
+#
+#  Memory: -Xms6G -Xmx10G is sized for 20 players plus the world-gen mods.
+#  CHANGE BOTH NUMBERS together on a smaller/larger host (keep Xms == Xmx
+#  for predictable GC, and leave 2-4 GB for the OS/page cache). The JVM
+#  flags below are the Aikar G1GC set for Minecraft servers; they are safe
+#  on Java 25. For Generational ZGC instead, replace the G1 block with:
+#    -XX:+UseZGC -XX:+ZGenerational -XX:+AlwaysPreTouch
+#  (ZGC is available on Java 25; keep -Xms == -Xmx and expect slightly
+#  different pause behaviour under very large heaps).
+# ===========================================================================
+
+[Unit]
+Description=PESU MC S4 (Minecraft 26.2 Fabric / Relicbound)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=minecraft
+Group=minecraft
+WorkingDirectory=/srv/minecraft/pesu-mc-s4
+UMask=0027
+
+# Keep stdout/stderr in journald:
+#   journalctl -u pesu-mc-s4 -f
+#   journalctl -u pesu-mc-s4 --since "1 hour ago"
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pesu-mc-s4
+
+# No interactive console is attached; journald gets stdout/stderr. Use the
+# tmux/screen/FIFO variant above if you need to type commands into stdin.
+StandardInput=null
+
+Environment=JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
+ExecStart=/usr/bin/java \
+    -Xms6G -Xmx10G \
+    -XX:+UseG1GC \
+    -XX:+ParallelRefProcEnabled \
+    -XX:MaxGCPauseMillis=200 \
+    -XX:+UnlockExperimentalVMOptions \
+    -XX:+DisableExplicitGC \
+    -XX:+AlwaysPreTouch \
+    -XX:G1NewSizePercent=30 \
+    -XX:G1MaxNewSizePercent=40 \
+    -XX:G1HeapRegionSize=8M \
+    -XX:G1ReservePercent=20 \
+    -XX:G1HeapWastePercent=5 \
+    -XX:G1MixedGCCountTarget=4 \
+    -XX:InitiatingHeapOccupancyPercent=15 \
+    -XX:G1MixedGCLiveThresholdPercent=90 \
+    -XX:G1RSetUpdatingPauseTimePercent=5 \
+    -XX:SurvivorRatio=32 \
+    -XX:+PerfDisableSharedMem \
+    -XX:MaxTenuringThreshold=1 \
+    -Dusing.aikars.flags=https://mcflags.emc.gs \
+    -Daikars.new.flags=true \
+    -Djava.awt.headless=true \
+    -Dterminal.jline=false \
+    -jar fabric-server-launch.jar nogui
+
+# SIGINT is the vanilla Ctrl+C path: clean save + shutdown hook. TimeoutStopSec
+# gives the server time to flush chunks and close EasyAuth/Ledger SQLite DBs;
+# systemd escalates to SIGKILL only after that window.
+ExecStop=/bin/kill -INT $MAINPID
+TimeoutStopSec=180
+KillSignal=SIGINT
+FinalKillSignal=SIGKILL
+
+Restart=on-failure
+RestartSec=10
+SuccessExitStatus=0 130 143
+
+# Resource limits. 65535 open files is enough for modded chunk I/O and the
+# voice-chat UDP socket; do not remove this on busy event days.
+LimitNOFILE=65535
+LimitNPROC=4096
+
+# Modest hardening. ReadWritePaths must include the server directory because
+# the world, configs, logs, backups and the FIFO all live there.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/minecraft/pesu-mc-s4
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

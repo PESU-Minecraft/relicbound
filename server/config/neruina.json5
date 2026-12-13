@@ -1,0 +1,18 @@
+// Neruina — ticking-entity crash protection (Relicbound S4)
+// File location: config/neruina.json5
+// Neruina quarantines a repeatedly-throwing ticking object instead of letting
+// it crash the whole server. It does not kill players or auto-delete entities.
+{
+  auto_kill_ticking_entities: false,
+  kill_players_instead: false,
+  ticking_exception_threshold: 10,
+
+  handle_ticking_entities: true,
+  handle_ticking_block_entities: true,
+  handle_ticking_block_states: true,
+  handle_ticking_item_stacks: true,
+  handle_ticking_players: true,
+
+  min_permission_level_for_messages: 0,
+  min_permission_level_for_commands: 2
+}

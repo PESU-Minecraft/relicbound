@@ -1,0 +1,11 @@
+{
+  "query_results": {
+    "max_results": 10,
+    "default_timezone": "UTC",
+    "full_time_format": "yyyy-MM-dd HH:mm:ss (z)"
+  },
+  "store_limits": {
+    "max_per_player": 50,
+    "max_total": 10000
+  }
+}

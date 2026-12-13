@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:bow",
+    "relicbound:soulreaper_bow",
+    "relicbound:mythic_soulreaper_bow"
+  ]
+}

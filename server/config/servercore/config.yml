@@ -1,0 +1,29 @@
+# ServerCore — main config (Relicbound S4)
+# File location: config/servercore/config.yml
+# Most values reload with /servercore reload.
+
+features:
+  # Keep vanilla enderpearl behaviour; do not change chunk loading semantics.
+  prevent-enderpearl-chunkloading: false
+  chunk-tick-distance-affects-random-ticks: false
+  prevent-moving-into-unloaded-chunks: false
+
+  # Auto-save every 5 minutes while /save-on is active.
+  autosave-interval-seconds: 300
+
+  # XP merge: 40 = 2.5% chance per orb (vanilla-like), radius 0.5 blocks.
+  xp-merge-fraction: 40
+  xp-merge-radius: 0.5
+
+  # Item merge radius: 0.5 blocks (sensible default, lower entity churn).
+  item-merge-radius: 0.5
+
+  lobotomize-villagers:
+    enabled: false
+    tick-interval: 20
+
+dynamic:
+  # Let ServerCore trim dynamic settings when the server is overloaded.
+  enabled: true
+  # Aim for 35 ms average tick time; leave headroom under the 50 ms tick budget.
+  target-mspt: 35

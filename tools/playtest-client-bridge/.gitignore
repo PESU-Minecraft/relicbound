@@ -1,0 +1,6 @@
+# Build / run artifacts for the dev-only playtest bridge.
+build/
+run/
+logs/
+__pycache__/
+*.pyc

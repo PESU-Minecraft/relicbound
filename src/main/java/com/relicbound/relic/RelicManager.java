@@ -1,0 +1,2727 @@
+package com.relicbound.relic;
+import com.relicbound.RelicboundMod;
+import com.relicbound.util.BackpackSupport;
+import com.relicbound.util.CooldownMath;
+import com.relicbound.util.GrimExemption;
+import com.relicbound.util.LoadoutRules;
+import com.relicbound.util.ProgressionGuard;
+import com.relicbound.util.RelicTuning;
+import com.relicbound.util.UidDedupe;
+import com.relicbound.event.EventManager;
+import com.relicbound.net.ArchitectSyncPayload;
+
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.stats.Stats;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.EntityTypeTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityReference;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.BundleContents;
+import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SingleRecipeInput;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.item.enchantment.ItemEnchantments;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class RelicManager {
+    private static final String TAG_RELIC_ID = "relicbound_relic_id";
+    private static final String TAG_IS_SHARD = "relicbound_relic_shard";
+    private static final String TAG_IS_TOKEN = "relicbound_relic_token";
+    private static final String TAG_MYTHIC_UID = "relicbound_mythic_uid";
+    private static final String TAG_INSTANCE_UID = "relicbound_relic_uid";
+
+    public static final List<RelicType> MYTHIC_POOL = List.of(
+            RelicType.STORMCALLER_AXE,
+            RelicType.PHANTOM_BLADE,
+            RelicType.BLOODFANG_MACE,
+            RelicType.SOULREAPER_BOW
+    );
+
+    private static final int MAX_UNDO_STEPS = 16;
+    private static final int MAX_BUILD_COOLDOWN_MS = 100; // 2 ticks
+    /** Recursive container scans may nest deeply, but never unboundedly. */
+    private static final int MAX_SCAN_DEPTH = 16;
+    /** Malformed/recursive bundles must never turn one sweep into thousands of reads. */
+    private static final int MAX_SCAN_STACKS = 512;
+    /** Persist last-seen at most every two minutes per online player. */
+    private static final long LAST_SEEN_SAVE_INTERVAL_MS = 120_000L;
+    private static final RelicTuning.View GLOBAL = RelicTuning.w("global");
+    private static final RelicTuning.View BLOODFANG = RelicTuning.w("bloodfang_mace");
+    private static final RelicTuning.View DAWN = RelicTuning.w("dawnbreaker");
+    private static final RelicTuning.View ZEPHYR = RelicTuning.w("zephyr_boots");
+    private static final RelicTuning.View FORGE = RelicTuning.w("forgeheart");
+
+    // Cooldown map: "uuid:ability" -> expiryEpochMs
+    private final Map<String, Long> cooldowns = new HashMap<>();
+
+    /** The reworked 7-weapon combat engine (all VFX displays are tracked there). */
+    private final RelicWeaponEngine weapons = new RelicWeaponEngine(this);
+
+    // Builder state
+    private final Map<UUID, Deque<Placement>> undoHistory = new HashMap<>();
+    private final Map<UUID, Deque<Placement>> redoHistory = new HashMap<>();
+    private final Map<UUID, BuildConfig> buildConfigs = new HashMap<>();
+
+    // Relic resources / status
+    private final Map<UUID, CinderState> cinder = new HashMap<>();
+    private final Map<UUID, Long> lastCinderHit = new HashMap<>();
+    private final Map<UUID, Long> soulMarks = new HashMap<>();
+    private final Map<UUID, Long> bossTotemCooldowns = new HashMap<>();
+    private final List<Fissure> fissures = new ArrayList<>();
+    /** Game tick of the last melee-passive proc per attacker (8-tick / 400ms gate). */
+    private final Map<UUID, Long> lastPassiveProcTick = new HashMap<>();
+    /** Throttles the "kit does not allow relics" action-bar hint. */
+    private final Map<UUID, Long> lastContextMessage = new ConcurrentHashMap<>();
+
+    /**
+     * Death events are synchronous and can fire from inside the fissure damage
+     * loop. Queue the UUID and drain at the start of {@link #tick} before any
+     * iterator is created instead of mutating {@link #fissures} in place.
+     */
+    private final Set<UUID> pendingDeathCleanup = ConcurrentHashMap.newKeySet();
+    /** Disconnects that raced with an in-flight tick. */
+    private final Set<UUID> pendingExitCleanup = ConcurrentHashMap.newKeySet();
+    private boolean ticking = false;
+
+    private static final Set<Block> BLACKLIST = Set.of(
+            Blocks.BEDROCK, Blocks.BARRIER, Blocks.COMMAND_BLOCK, Blocks.CHAIN_COMMAND_BLOCK,
+            Blocks.REPEATING_COMMAND_BLOCK, Blocks.STRUCTURE_BLOCK, Blocks.STRUCTURE_VOID,
+            Blocks.JIGSAW, Blocks.SPAWNER, Blocks.END_PORTAL_FRAME, Blocks.END_PORTAL,
+            Blocks.NETHER_PORTAL, Blocks.LIGHT
+    );
+
+    public enum BuildShape {
+        PLANE("Plane"),
+        WALL("Wall"),
+        LINE("Line"),
+        PILLAR("Pillar"),
+        CUBE("Cube"),
+        FILL("Fill");
+
+        public final String label;
+
+        BuildShape(String label) {
+            this.label = label;
+        }
+    }
+
+    public enum BuildMode {
+        PLACE("Place"),
+        REPLACE("Replace"),
+        ERASE("Erase");
+
+        public final String label;
+
+        BuildMode(String label) {
+            this.label = label;
+        }
+    }
+
+    public static class BuildConfig {
+        public BuildShape shape = BuildShape.PLANE;
+        public int size = 3;
+        public BuildMode mode = BuildMode.PLACE;
+        public Block material = null;
+        public boolean preview = true;
+        public BlockPos fillA = null;
+        public BlockPos fillB = null;
+    }
+
+    private record Placement(
+            ResourceKey<Level> dimension,
+            List<BlockPos> positions,
+            List<BlockState> previous,
+            List<BlockState> placed,
+            List<CompoundTag> previousBlockEntities,
+            Block material,
+            int consumed
+    ) {
+    }
+
+    private record CinderState(int stacks, long expiry) {
+    }
+
+    /**
+     * A lingering fissure. {@code ownerTeamName} is captured at cast time (and
+     * never the temporary BLACKOUT team) so the fissure still spares teammates
+     * if the owner logs out before it expires.
+     */
+    private record Fissure(ServerLevel level, UUID owner, String ownerTeamName,
+                           List<BlockPos> positions, long expiryTick) {
+    }
+
+    // ------------------------------------------------------------------
+    // Item creation and lookup
+    // ------------------------------------------------------------------
+
+    public ItemStack createRelicStack(RelicType type) {
+        ItemStack stack = new ItemStack(type.getItem());
+        CompoundTag tag = new CompoundTag();
+        tag.putString(TAG_RELIC_ID, type.id);
+        tag.putString(TAG_INSTANCE_UID, UUID.randomUUID().toString());
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(type.displayName)
+                .withStyle(type.color, ChatFormatting.BOLD));
+        // Single shared lore builder: the same lines are baked into the item's
+        // registration defaults, so /give and crafted relics can never drift.
+        stack.set(DataComponents.LORE, type.defaultLore());
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return stack;
+    }
+
+    public ItemStack createShardStack(int count) {
+        ItemStack stack = new ItemStack(RelicboundItems.RELIC_SHARD, count);
+        CompoundTag tag = new CompoundTag();
+        tag.putBoolean(TAG_IS_SHARD, true);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("Relic Shard")
+                .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal("Collect " + RelicboundMod.CONFIG.relicShardCraftCost + " and run /relics craft <relic>").withStyle(ChatFormatting.GRAY),
+                Component.literal("to forge the relic you actually want!").withStyle(ChatFormatting.GRAY)
+        )));
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return stack;
+    }
+
+    public ItemStack createRelicTokenStack(int count) {
+        ItemStack stack = new ItemStack(RelicboundItems.RELIC_SHARD, count);
+        CompoundTag tag = new CompoundTag();
+        tag.putBoolean(TAG_IS_TOKEN, true);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("Relic Token")
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal("Use /relics choose <relic> to claim").withStyle(ChatFormatting.GRAY),
+                Component.literal("any relic that is still available.").withStyle(ChatFormatting.GRAY)
+        )));
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return stack;
+    }
+
+    public ItemStack createBossTotemStack() {
+        ItemStack stack = new ItemStack(RelicboundItems.BOSS_SUMMON_TOTEM);
+        CompoundTag tag = new CompoundTag();
+        tag.putBoolean("relicbound_boss_summon_totem", true);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("Boss Summon Totem")
+                .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
+        stack.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal("Right-click in the Overworld to summon").withStyle(ChatFormatting.GOLD),
+                Component.literal("a Boss Raid at your location.").withStyle(ChatFormatting.GOLD),
+                Component.literal("Costs " + RelicboundMod.CONFIG.bossTotemShardCost
+                        + " Relic Shards (/relics craft totem)").withStyle(ChatFormatting.LIGHT_PURPLE),
+                Component.literal("Only usable when no Relicbound event or").withStyle(ChatFormatting.GRAY),
+                Component.literal("tournament is active. Per-player cooldown: ")
+                        .withStyle(ChatFormatting.GRAY)
+                        .append(Component.literal(RelicboundMod.CONFIG.bossTotemCooldownMinutes + "m")
+                                .withStyle(ChatFormatting.RED))
+        )));
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return stack;
+    }
+
+    /**
+     * Vanilla scoreboard-team ally check, so any server team system works
+     * automatically. The temporary BLACKOUT nametag-hiding team is not a real
+     * alliance, so it must not turn every PvP opponent into an ally. Null-safe
+     * because callers can hold stale entity references.
+     */
+    public boolean isAlly(ServerPlayer sp, Entity target) {
+        if (sp == null || target == null) return false;
+        if (target == sp) return true;
+        var team = sp.getTeam();
+        if (team != null && EventManager.BLACKOUT_TEAM.equals(team.getName())) {
+            // Preserve real teammates through the synthetic nametag team.
+            if (target instanceof ServerPlayer other) {
+                return RelicboundMod.EVENTS.sameBlackoutPriorTeam(sp, other);
+            }
+            return false;
+        }
+        return sp.isAlliedTo(target);
+    }
+
+    /** Captures a real scoreboard-team name for later safety checks (never BLACKOUT). */
+    private static String ownerTeamName(ServerPlayer sp) {
+        if (sp == null) return null;
+        var team = sp.getTeam();
+        if (team == null || EventManager.BLACKOUT_TEAM.equals(team.getName())) return null;
+        return team.getName();
+    }
+
+    public boolean isMythicStack(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        return stack.is(RelicboundItems.MYTHIC_ARCANITE_REAPER)
+                || stack.is(RelicboundItems.MYTHIC_PHANTOM_BLADE)
+                || stack.is(RelicboundItems.MYTHIC_BLACKHAND)
+                || stack.is(RelicboundItems.MYTHIC_SOULREAPER_BOW);
+    }
+
+    public net.minecraft.world.item.Item getMythicItem(RelicType base) {
+        if (base == null) return null;
+        return switch (base) {
+            case STORMCALLER_AXE -> RelicboundItems.MYTHIC_ARCANITE_REAPER;
+            case PHANTOM_BLADE -> RelicboundItems.MYTHIC_PHANTOM_BLADE;
+            case BLOODFANG_MACE -> RelicboundItems.MYTHIC_BLACKHAND;
+            case SOULREAPER_BOW -> RelicboundItems.MYTHIC_SOULREAPER_BOW;
+            default -> null;
+        };
+    }
+
+    public String getMythicPerkLine(RelicType base) {
+        return base == null ? "" : base.mythicPerkLine();
+    }
+
+    public ItemStack createMythicStack(RelicType base, String instanceUid) {
+        net.minecraft.world.item.Item item = getMythicItem(base);
+        if (item == null) return createRelicStack(base);
+        ItemStack stack = new ItemStack(item);
+        CompoundTag tag = new CompoundTag();
+        tag.putString(TAG_RELIC_ID, base.id);
+        tag.putString(TAG_MYTHIC_UID, instanceUid);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal("MYTHIC " + base.displayName)
+                .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD));
+        // Reuse the exact Mythic lore builder used by the item registration
+        // defaults (overwrites, never appends, so lore cannot duplicate).
+        stack.set(DataComponents.LORE, base.mythicLore());
+        stack.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
+        return stack;
+    }
+
+    public String getMythicUid(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "";
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        if (cd == null) return "";
+        return cd.copyTag().getStringOr(TAG_MYTHIC_UID, "");
+    }
+
+    public String getRelicUid(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "";
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        if (cd == null) return "";
+        return cd.copyTag().getStringOr(TAG_INSTANCE_UID, "");
+    }
+
+    /** Assigns an instance UID to legacy relic stacks that predate the anti-dupe field. */
+    public String ensureRelicUid(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "";
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        CompoundTag tag = cd != null ? cd.copyTag() : new CompoundTag();
+        String uid = tag.getStringOr(TAG_INSTANCE_UID, "");
+        if (uid.isEmpty()) {
+            uid = UUID.randomUUID().toString();
+            tag.putString(TAG_INSTANCE_UID, uid);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+        }
+        return uid;
+    }
+
+    /** Re-adopts the server-authoritative UID on a legacy stack (never overwrites it). */
+    private void stampRelicUid(ItemStack stack, String uid) {
+        if (stack == null || stack.isEmpty() || uid == null || uid.isEmpty()) return;
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        CompoundTag tag = cd != null ? cd.copyTag() : new CompoundTag();
+        tag.putString(TAG_INSTANCE_UID, uid);
+        stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }
+
+    public ItemStack awardUnclaimedMythic(MinecraftServer server, ServerPlayer winner) {
+        RelicboundState state = RelicboundMod.STATE;
+        List<RelicType> unclaimed = state.getUnclaimedMythics();
+        if (unclaimed.isEmpty()) return ItemStack.EMPTY;
+        RelicType chosen = unclaimed.get(new Random().nextInt(unclaimed.size()));
+        return giveSpecificMythic(server, winner, chosen);
+    }
+
+    public ItemStack giveSpecificMythic(MinecraftServer server, ServerPlayer winner, RelicType base) {
+        if (getMythicItem(base) == null) return ItemStack.EMPTY;
+        RelicboundState state = RelicboundMod.STATE;
+        String uid = UUID.randomUUID().toString();
+        long now = System.currentTimeMillis();
+        state.mythicOwners.put(base.id, new RelicboundState.MythicRecord(winner.getUUID(), winner.getName().getString(), uid, now));
+        state.save(server);
+        ItemStack stack = createMythicStack(base, uid);
+        if (!winner.getInventory().add(stack)) {
+            winner.drop(stack, false);
+        }
+        server.getPlayerList().broadcastSystemMessage(
+                Component.literal("[MYTHIC] ").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD)
+                        .append(Component.literal(winner.getName().getString()).withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD))
+                        .append(Component.literal(" claimed the 1-of-1 ").withStyle(ChatFormatting.GOLD))
+                        .append(Component.literal("MYTHIC " + base.displayName).withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD))
+                        .append(Component.literal("!").withStyle(ChatFormatting.GOLD)),
+                false
+        );
+        return stack;
+    }
+
+    /**
+     * Admin /give path for a normal relic. In server-unique mode this must
+     * transfer ownership to the new holder in the same operation: creating a
+     * fresh stack with a fresh UID while the old {@link RelicboundState.OwnerRecord}
+     * still points at the previous copy made the new relic look like a dupe and
+     * the anti-dupe sweep confiscated it one second later.
+     */
+    public ItemStack giveSpecificRelic(MinecraftServer server, ServerPlayer winner, RelicType chosen) {
+        if (chosen == null) return ItemStack.EMPTY;
+        ItemStack stack = createRelicStack(chosen);
+        if (!RelicboundMod.CONFIG.personalRelics && chosen != RelicType.ARCHITECT_SCEPTER) {
+            RelicboundMod.STATE.relicOwners.put(chosen.id, new RelicboundState.OwnerRecord(
+                    winner.getUUID(), winner.getName().getString(), getRelicUid(stack),
+                    System.currentTimeMillis()));
+            RelicboundMod.STATE.save(server);
+        }
+        if (!winner.getInventory().add(stack)) {
+            winner.drop(stack, false);
+        }
+        return stack;
+    }
+
+    public String getPrimaryRelicDisplayName(Player player) {
+        ItemStack main = player.getMainHandItem();
+        RelicType rt = getRelicType(main);
+        if (rt != null) return (isMythicStack(main) ? "MYTHIC " : "") + rt.displayName;
+        rt = getPrimaryRelic(player);
+        return rt == null ? "" : rt.displayName;
+    }
+
+    public RelicType getRelicType(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return null;
+        if (stack.is(RelicboundItems.MYTHIC_ARCANITE_REAPER)) return RelicType.STORMCALLER_AXE;
+        if (stack.is(RelicboundItems.MYTHIC_PHANTOM_BLADE)) return RelicType.PHANTOM_BLADE;
+        if (stack.is(RelicboundItems.MYTHIC_BLACKHAND)) return RelicType.BLOODFANG_MACE;
+        if (stack.is(RelicboundItems.MYTHIC_SOULREAPER_BOW)) return RelicType.SOULREAPER_BOW;
+        // Item-identity fallback for stacks that have no relicbound_relic_id tag
+        // (vanilla /give, Creative, REI, or an anvil-renamed relic): the
+        // registered relic item itself is authoritative.
+        for (RelicType t : RelicType.values()) {
+            if (stack.is(t.getItem())) return t;
+        }
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        if (cd == null) return null;
+        CompoundTag tag = cd.copyTag();
+        if (!tag.contains(TAG_RELIC_ID)) return null;
+        return RelicType.byId(tag.getStringOr(TAG_RELIC_ID, ""));
+    }
+
+    public boolean isRelicShard(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (stack.is(RelicboundItems.RELIC_SHARD)) return true;
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        if (cd == null) return false;
+        return cd.copyTag().getBooleanOr(TAG_IS_SHARD, false);
+    }
+
+    public boolean isRelicToken(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        if (cd == null) return false;
+        return cd.copyTag().getBooleanOr(TAG_IS_TOKEN, false);
+    }
+
+    public RelicType getPrimaryRelic(Player player) {
+        RelicType main = getRelicType(player.getMainHandItem());
+        if (main != null) return main;
+        RelicType boots = getRelicType(player.getItemBySlot(EquipmentSlot.FEET));
+        if (boots != null) return boots;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            RelicType rt = getRelicType(player.getInventory().getItem(i));
+            if (rt != null) return rt;
+        }
+        return null;
+    }
+
+    public int getCooldownRemainingSec(ServerPlayer player, String ability) {
+        if (ability == null || ability.isEmpty()) return 0;
+        String key = player.getUUID() + ":" + ability;
+        long now = System.currentTimeMillis();
+        return CooldownMath.remainingSeconds(cooldowns.getOrDefault(key, 0L), now);
+    }
+
+    /** HUD bar denominator: Mythic variants have shorter cooldowns than the base relic. */
+    public int getEffectiveCooldownSec(ServerPlayer player, RelicType rt, boolean ability2) {
+        if (rt == null) return 0;
+        // R abilities only dispatch from the main hand; an offhand or stored
+        // mythic must not make the HUD advertise the mythic cooldown.
+        ItemStack main = player.getMainHandItem();
+        boolean mythic = getRelicType(main) == rt && isMythicStack(main);
+        return RelicTuning.abilityCooldown(rt.id, ability2 ? 2 : 1, mythic);
+    }
+
+    public int countPlayerRelics(Player player) {
+        return countCombatRelics(player) + countUtilityRelics(player);
+    }
+
+    public int countCombatRelics(Player player) {
+        return countRelics(player, true);
+    }
+
+    public int countUtilityRelics(Player player) {
+        return countRelics(player, false);
+    }
+
+    /**
+     * Counts every carried relic <b>stack</b>, not every distinct relic type.
+     * Counting types let a player carry two Phantom Blades (or a base and a
+     * Mythic copy of the same relic) and still pass the 1-combat loadout cap.
+     * The scan covers inventory, armor, offhand, cursor, worn backpack and any
+     * containers nested inside those stacks.
+     */
+    private int countRelics(Player player, boolean combat) {
+        int[] count = {0};
+        int[] visited = {0};
+        var inventory = player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            collectRelicStacks(inventory.getItem(i), combat, count, visited, 0);
+        }
+        // A worn Traveler's Backpack is an attachment, not an inventory slot,
+        // so its contents must be counted explicitly or it becomes a second
+        // loadout that can hold an extra combat relic.
+        collectRelicStacks(BackpackSupport.wornBackpack(player), combat, count, visited, 0);
+        // The cursor stack is also a real (temporary) inventory slot.
+        if (player.containerMenu != null) {
+            collectRelicStacks(player.containerMenu.getCarried(), combat, count, visited, 0);
+        }
+        return count[0];
+    }
+
+    /**
+     * Recursively counts relics in a stack and any containers nested inside it
+     * (shulker boxes, bundles), so loadout limits and anti-dupe scans cannot be
+     * bypassed by hiding relics one layer down.
+     */
+    private void collectRelicStacks(ItemStack stack, boolean combat, int[] count,
+                                    int[] visited, int depth) {
+        if (depth > MAX_SCAN_DEPTH || stack == null || stack.isEmpty()) return;
+        if (visited[0] >= MAX_SCAN_STACKS) return;
+        visited[0]++;
+        RelicType rt = getRelicType(stack);
+        if (rt != null && rt != RelicType.ARCHITECT_SCEPTER
+                && (combat ? rt.isCombat : rt.isUtility)) {
+            count[0]++;
+        }
+
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            container.nonEmptyItemCopyStream()
+                    .forEach(inner -> collectRelicStacks(inner, combat, count, visited, depth + 1));
+        }
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            bundle.itemCopyStream()
+                    .forEach(inner -> collectRelicStacks(inner, combat, count, visited, depth + 1));
+        }
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            for (ItemStack inner : slot.items()) {
+                collectRelicStacks(inner, combat, count, visited, depth + 1);
+            }
+        }
+    }
+
+    private boolean containsRelic(ItemStack stack, int depth) {
+        return containsRelic(stack, depth, new int[]{0});
+    }
+
+    private boolean containsRelic(ItemStack stack, int depth, int[] visited) {
+        if (depth > MAX_SCAN_DEPTH || stack == null || stack.isEmpty()) return false;
+        if (visited[0] >= MAX_SCAN_STACKS) return false;
+        visited[0]++;
+        if (getRelicType(stack) != null) return true;
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            for (ItemStack inner : container.nonEmptyItemCopyStream().toList()) {
+                if (containsRelic(inner, depth + 1, visited)) return true;
+            }
+        }
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            for (ItemStack inner : bundle.itemCopyStream().toList()) {
+                if (containsRelic(inner, depth + 1, visited)) return true;
+            }
+        }
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            for (ItemStack inner : slot.items()) {
+                if (containsRelic(inner, depth + 1, visited)) return true;
+            }
+        }
+        return false;
+    }
+
+    public boolean isLoadoutValid(Player player) {
+        return LoadoutRules.isValid(countCombatRelics(player), countUtilityRelics(player));
+    }
+
+    public boolean canUseRelic(ServerPlayer player) {
+        if (!isLoadoutValid(player)) {
+            player.sendSystemMessage(Component.literal("[Relics] Loadout limit: 1 Weapon + 1 Utility. Store or trade extras to activate abilities.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        if (!isRelicContextAllowed(player)) {
+            long now = System.currentTimeMillis();
+            Long last = lastContextMessage.get(player.getUUID());
+            if (last == null || now - last > 2500L) {
+                lastContextMessage.put(player.getUUID(), now);
+                player.sendSystemMessage(Component.literal(
+                                "[Relics] This duel/tournament kit does not allow relic abilities.")
+                        .withStyle(ChatFormatting.RED), true);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Relic abilities are restricted to kits that explicitly allow them:
+     * own-inventory or relic kits in duels, and the relic/own kit in a PvP
+     * tournament. Parkour/Build tournaments keep their normal relic access.
+     */
+    private boolean isRelicContextAllowed(ServerPlayer player) {
+        if (player == null) return true;
+        if (ProgressionGuard.isActionLocked(player)) return false;
+        if (RelicboundMod.DUELS != null
+                && RelicboundMod.DUELS.isParticipant(player.getUUID())) {
+            return RelicboundMod.DUELS.shouldPreserveRelicLoadout(player.getUUID());
+        }
+        if (RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID())
+                && !RelicboundMod.TOURNAMENTS.isRelicUseAllowed()) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean checkCooldown(ServerPlayer player, String ability, int seconds) {
+        if (ability == null || ability.isEmpty()) return true;
+        String key = player.getUUID() + ":" + ability;
+        long now = System.currentTimeMillis();
+        int rem = CooldownMath.remainingSeconds(cooldowns.getOrDefault(key, 0L), now);
+        if (rem > 0) {
+            player.sendSystemMessage(Component.literal("[Relic] Cooldown: " + rem + "s")
+                    .withStyle(ChatFormatting.YELLOW), true);
+            return false;
+        }
+        cooldowns.put(key, CooldownMath.expiry(now, seconds));
+        return true;
+    }
+
+    /** Engine-facing cooldown gate (same map/keys as the HUD bar). */
+    boolean tryAbility(ServerPlayer player, String ability, int seconds) {
+        return checkCooldown(player, ability, seconds);
+    }
+
+    /** Refunds a fraction (0..1) of the remaining cooldown; 1.0 clears it. */
+    void refundAbility(ServerPlayer player, String ability, double fraction) {
+        if (ability == null || ability.isEmpty()) return;
+        String key = player.getUUID() + ":" + ability;
+        // A full refund must delete the entry outright (even a stale, already
+        // expired one) so no residual cooldown blocks an immediate retry.
+        if (fraction >= 1.0) {
+            cooldowns.remove(key);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long until = cooldowns.get(key);
+        if (until == null || until <= now) return;
+        cooldowns.put(key, CooldownMath.refund(until, now, fraction));
+    }
+
+    boolean isSoulMarked(UUID victim) {
+        Long until = soulMarks.get(victim);
+        return until != null && until > System.currentTimeMillis();
+    }
+
+    void markSoul(UUID victim, long untilEpochMs) {
+        soulMarks.put(victim, untilEpochMs);
+    }
+
+    void clearSoulMark(UUID victim) {
+        soulMarks.remove(victim);
+    }
+
+    public int countPlayerShards(Player player) {
+        int total = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (isRelicShard(s) && !isRelicToken(s)) total += s.getCount();
+        }
+        return total;
+    }
+
+    public int countPlayerTokens(Player player) {
+        int total = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            if (isRelicToken(s)) total += s.getCount();
+        }
+        return total;
+    }
+
+    public boolean consumePlayerShards(Player player, int needed) {
+        return consumeTagged(player, needed, false);
+    }
+
+    public boolean consumePlayerTokens(Player player, int needed) {
+        return consumeTagged(player, needed, true);
+    }
+
+    private boolean consumeTagged(Player player, int needed, boolean token) {
+        int have = token ? countPlayerTokens(player) : countPlayerShards(player);
+        if (have < needed) return false;
+        int remaining = needed;
+        for (int i = 0; i < player.getInventory().getContainerSize() && remaining > 0; i++) {
+            ItemStack s = player.getInventory().getItem(i);
+            boolean matches = token ? isRelicToken(s) : (isRelicShard(s) && !isRelicToken(s));
+            if (matches) {
+                int take = Math.min(remaining, s.getCount());
+                s.shrink(take);
+                remaining -= take;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Phase 3: boss and event drops no longer roll a random relic. The winner
+     * receives a Relic Token and chooses any unclaimed Server Relic with
+     * /relics choose &lt;relic&gt;.
+     */
+    public ItemStack awardUnclaimedRelic(MinecraftServer server, ServerPlayer winner) {
+        return awardRelicToken(server, winner);
+    }
+
+    public ItemStack awardRelicToken(MinecraftServer server, ServerPlayer winner) {
+        RelicboundState state = RelicboundMod.STATE;
+        if (!hasRelicAvailable()) return ItemStack.EMPTY;
+        ItemStack token = createRelicTokenStack(1);
+        if (!winner.getInventory().add(token)) {
+            winner.drop(token, false);
+        }
+        winner.sendSystemMessage(Component.literal("[Relics] You earned a Relic Token! Use /relics choose <relic> to pick any unclaimed Server Relic.")
+                .withStyle(ChatFormatting.GOLD));
+        server.getPlayerList().broadcastSystemMessage(
+                Component.literal("[RELICBOUND] ").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                        .append(Component.literal(winner.getName().getString()).withStyle(ChatFormatting.WHITE))
+                        .append(Component.literal(" earned a Relic Token — a Server Relic of their choice!").withStyle(ChatFormatting.YELLOW)),
+                false
+        );
+        return token;
+    }
+
+    public boolean hasRelicAvailable() {
+        return RelicboundMod.CONFIG.personalRelics || !RelicboundMod.STATE.getUnclaimedRelics().isEmpty();
+    }
+
+    /** Relics that can currently be crafted/chosen. Personal mode allows every relic type; Scepter is always per-player. */
+    public List<RelicType> getCraftableRelics() {
+        if (RelicboundMod.CONFIG.personalRelics) {
+            return new ArrayList<>(List.of(RelicType.values()));
+        }
+        List<RelicType> list = new ArrayList<>(RelicboundMod.STATE.getUnclaimedRelics());
+        if (!list.contains(RelicType.ARCHITECT_SCEPTER)) {
+            list.add(RelicType.ARCHITECT_SCEPTER);
+        }
+        return list;
+    }
+
+    public boolean craftRelic(MinecraftServer server, ServerPlayer player, RelicType type) {
+        RelicboundState state = RelicboundMod.STATE;
+        if (!state.areRelicsUnlocked(RelicboundMod.CONFIG)) {
+            player.sendSystemMessage(Component.literal("[Relics] Relics are still in grace period ("
+                            + state.remainingGraceMinutes(RelicboundMod.CONFIG) + "m left).")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        if (type == null) return false;
+        boolean uniqueCheck = !RelicboundMod.CONFIG.personalRelics && type != RelicType.ARCHITECT_SCEPTER;
+        if (uniqueCheck && state.relicOwners.containsKey(type.id)) {
+            player.sendSystemMessage(Component.literal("[Relics] " + type.displayName + " is already claimed. Pick another relic.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        int cost = RelicboundMod.CONFIG.relicShardCraftCost;
+        if (!consumePlayerShards(player, cost)) {
+            player.sendSystemMessage(Component.literal("[Relics] You need " + cost + " Relic Shards to forge a Relic.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        awardSpecificRelic(server, player, type);
+        return true;
+    }
+
+    public boolean chooseRelic(MinecraftServer server, ServerPlayer player, RelicType type) {
+        RelicboundState state = RelicboundMod.STATE;
+        if (type == null) return false;
+        if (countPlayerTokens(player) < 1) {
+            player.sendSystemMessage(Component.literal("[Relics] You need a Relic Token to choose a Server Relic.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        boolean uniqueCheck = !RelicboundMod.CONFIG.personalRelics && type != RelicType.ARCHITECT_SCEPTER;
+        if (uniqueCheck && state.relicOwners.containsKey(type.id)) {
+            player.sendSystemMessage(Component.literal("[Relics] " + type.displayName + " is already claimed. Pick another relic.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        if (!consumePlayerTokens(player, 1)) return false;
+        awardSpecificRelic(server, player, type);
+        return true;
+    }
+
+    public ItemStack awardSpecificRelic(MinecraftServer server, ServerPlayer winner, RelicType chosen) {
+        RelicboundState state = RelicboundMod.STATE;
+        boolean isScepter = (chosen == RelicType.ARCHITECT_SCEPTER);
+        if (!RelicboundMod.CONFIG.personalRelics && !isScepter && state.relicOwners.containsKey(chosen.id)) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack stack = createRelicStack(chosen);
+        // Personal mode is not server-unique: writing ownership records there
+        // would leave stale entries that look reclaimed if the mode is toggled.
+        if (!isScepter && !RelicboundMod.CONFIG.personalRelics) {
+            state.relicOwners.put(chosen.id, new RelicboundState.OwnerRecord(
+                    winner.getUUID(), winner.getName().getString(), getRelicUid(stack), System.currentTimeMillis()));
+            state.save(server);
+        }
+        if (!winner.getInventory().add(stack)) {
+            winner.drop(stack, false);
+        }
+        server.getPlayerList().broadcastSystemMessage(
+                Component.literal("[RELICBOUND] ").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                        .append(Component.literal(winner.getName().getString()).withStyle(ChatFormatting.WHITE))
+                        .append(Component.literal(" has claimed the ").withStyle(ChatFormatting.YELLOW))
+                        .append(Component.literal(chosen.displayName).withStyle(chosen.color, ChatFormatting.BOLD))
+                        .append(Component.literal("!").withStyle(ChatFormatting.YELLOW)),
+                false
+        );
+        return stack;
+    }
+
+    // ------------------------------------------------------------------
+    // Per-tick upkeep
+    // ------------------------------------------------------------------
+
+    public void tick(MinecraftServer server) {
+        ticking = true;
+        try {
+            // Drain queued deaths/disconnects BEFORE creating any iterator.
+            // A synchronous death event can fire from inside the fissure damage
+            // loop; mutating `fissures` there would throw a CME.
+            drainPendingCleanup();
+            tickInternal(server);
+        } finally {
+            ticking = false;
+        }
+    }
+
+    private void tickInternal(MinecraftServer server) {
+        long now = System.currentTimeMillis();
+        // Fissures tick every game tick for responsiveness.
+        Iterator<Fissure> fit = fissures.iterator();
+        while (fit.hasNext()) {
+            Fissure f = fit.next();
+            if (f.level().getGameTime() > f.expiryTick()) {
+                fit.remove();
+                continue;
+            }
+            if (f.level().getGameTime() % BLOODFANG.i("fissure.pulse_interval_ticks") != 0) continue;
+            Set<UUID> hitThisPulse = new HashSet<>();
+            ServerPlayer fissureOwner = server.getPlayerList().getPlayer(f.owner());
+            for (BlockPos pos : f.positions()) {
+                f.level().sendParticles(ParticleTypes.FLAME, pos.getX() + 0.5, pos.getY() + 0.2, pos.getZ() + 0.5,
+                        2, 0.2, 0.05, 0.2, 0.01);
+                f.level().sendParticles(ParticleTypes.LAVA, pos.getX() + 0.5, pos.getY() + 0.25, pos.getZ() + 0.5,
+                        1, 0.15, 0.05, 0.15, 0.0);
+                AABB box = new AABB(pos).inflate(1.15);
+                Vec3 pulseCenter = new Vec3(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+                for (LivingEntity e : f.level().getEntitiesOfClass(LivingEntity.class, box,
+                        e -> e.isAlive() && !isFissureFriendly(f, fissureOwner, e)
+                                && hasLineOfSight(f.level(), pulseCenter, e.getEyePosition()))) {
+                    // Overlapping 1-block fissure segments would otherwise stack
+                    // several damage ticks on the same entity in one pulse.
+                    if (!hitThisPulse.add(e.getUUID())) continue;
+                    // No weapon item on the source => Breach IV cannot double-dip
+                    // on the fissure, while indirectMagic keeps kill attribution.
+                    var source = fissureOwner != null
+                            ? f.level().damageSources().indirectMagic(null, fissureOwner)
+                            : f.level().damageSources().magic();
+                    e.hurtServer(f.level(), source, (float) BLOODFANG.d("fissure.damage"));
+                    e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), BLOODFANG.i("fissure.fire_ticks")));
+                }
+            }
+        }
+
+        // Reworked weapon visuals, waves, boomerang, javelin, sanctuary, vaults.
+        weapons.tick(server);
+
+        // Throttled Mythic Aura (every 10 ticks = 0.5s, only for max 4 Mythic holders -> zero lag)
+        if (server.getTickCount() % 10 == 0) {
+            emitMythicAuras(server);
+        }
+
+        // Expire status resources.
+        cinder.entrySet().removeIf(e -> now > e.getValue().expiry());
+        soulMarks.entrySet().removeIf(e -> now > e.getValue());
+        lastCinderHit.entrySet().removeIf(e -> now - e.getValue() > 5000);
+        bossTotemCooldowns.entrySet().removeIf(e -> now > e.getValue());
+    }
+
+    private void emitMythicAuras(MinecraftServer server) {
+        double phase = (server.getTickCount() % 80) * (Math.PI * 2.0 / 80.0);
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            ItemStack main = p.getMainHandItem();
+            ItemStack off = p.getOffhandItem();
+            ItemStack mythicStack = isMythicStack(main) ? main : (isMythicStack(off) ? off : ItemStack.EMPTY);
+            if (mythicStack.isEmpty()) continue;
+            RelicType rt = getRelicType(mythicStack);
+            if (rt == null) continue;
+            ServerLevel sl = (ServerLevel) p.level();
+            double ox = Math.cos(phase) * 0.75;
+            double oz = Math.sin(phase) * 0.75;
+            if (rt == RelicType.STORMCALLER_AXE) {
+                sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, p.getX() + ox, p.getY() + 0.9, p.getZ() + oz, 2, 0.08, 0.15, 0.08, 0.01);
+                sl.sendParticles(ParticleTypes.END_ROD, p.getX() - ox, p.getY() + 1.1, p.getZ() - oz, 1, 0.05, 0.05, 0.05, 0.01);
+            } else if (rt == RelicType.PHANTOM_BLADE) {
+                // Suppress aura while invisible so stealth is never betrayed!
+                if (!p.hasEffect(MobEffects.INVISIBILITY)) {
+                    sl.sendParticles(ParticleTypes.PORTAL, p.getX() + ox, p.getY() + 0.8, p.getZ() + oz, 3, 0.12, 0.2, 0.12, 0.05);
+                    sl.sendParticles(ParticleTypes.SMOKE, p.getX() - ox, p.getY() + 0.5, p.getZ() - oz, 1, 0.08, 0.1, 0.08, 0.01);
+                }
+            } else if (rt == RelicType.BLOODFANG_MACE) {
+                sl.sendParticles(ParticleTypes.FLAME, p.getX() + ox, p.getY() + 0.7, p.getZ() + oz, 2, 0.1, 0.15, 0.1, 0.01);
+                sl.sendParticles(ParticleTypes.LAVA, p.getX() - ox, p.getY() + 0.9, p.getZ() - oz, 1, 0.05, 0.05, 0.05, 0.0);
+            } else if (rt == RelicType.SOULREAPER_BOW) {
+                sl.sendParticles(ParticleTypes.WITCH, p.getX() + ox, p.getY() + 1.0, p.getZ() + oz, 2, 0.08, 0.15, 0.08, 0.01);
+                sl.sendParticles(ParticleTypes.SOUL, p.getX() - ox, p.getY() + 1.0, p.getZ() - oz, 1, 0.06, 0.08, 0.06, 0.01);
+            }
+        }
+    }
+
+    public void tickPlayers(MinecraftServer server) {
+        RelicboundState state = RelicboundMod.STATE;
+        long now = System.currentTimeMillis();
+        boolean[] dirty = {false};
+        // One shared UID ledger per scan: the same relic instance may only exist
+        // once across every online player's inventory (including nested containers).
+        Set<String> seenUidsThisTick = new HashSet<>();
+        // Placed backpacks can sit between two players; scan each one/chunk once.
+        Set<String> scannedBackpacks = new HashSet<>();
+        Set<String> scannedBackpackChunks = new HashSet<>();
+
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            // 1. Enforce No Ender Chest storage for Relics — including relics
+            // nested inside shulker boxes/bundles. Tournament participants are NOT
+            // skipped: hiding a relic in the vault-stashed inventory must still be
+            // stripped, otherwise it can be smuggled through the vault round-trip.
+            var ender = player.getEnderChestInventory();
+            for (int i = 0; i < ender.getContainerSize(); i++) {
+                ItemStack s = ender.getItem(i);
+                if (getRelicType(s) != null || containsRelic(s, 0)) {
+                    ender.setItem(i, ItemStack.EMPTY);
+                    if (!player.getInventory().add(s)) {
+                        player.drop(s, false);
+                    }
+                    player.sendSystemMessage(Component.literal("[Relics] Relics cannot be hidden in Ender Chests! Returned to your inventory.")
+                            .withStyle(ChatFormatting.RED));
+                }
+            }
+
+            // 2. Track live ownership & enforce the anti-dupe fingerprint.
+            // The recursive scan includes shulker boxes, bundles, and Traveler's
+            // Backpack components so relics cannot bypass the ledger one layer down.
+            // One shared budget per player sweep guards against malformed bundles.
+            int[] visitedStacks = {0};
+            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                ItemStack invStack = player.getInventory().getItem(i);
+                int result = scanRelicStack(invStack, 0, true,
+                        (stack, depth, owned) ->
+                                checkRelicStack(player, stack, depth, owned, seenUidsThisTick, now, dirty),
+                        visitedStacks);
+                if ((result & BackpackSupport.REMOVE) != 0) {
+                    player.getInventory().setItem(i, ItemStack.EMPTY);
+                }
+            }
+
+            // 2b. Worn and placed Traveler's Backpack inventories. Placed backs
+            // are limited to loaded chunks around online players (see bridge doc).
+            // Everything in the worn backpack belongs to this player, including
+            // nested shulkers/bundles. A placed backpack is world storage, so it
+            // is validated but never allowed to silently transfer ownership.
+            BackpackSupport.ItemVisitor wornVisitor = stack ->
+                    scanRelicStack(stack, 0, true,
+                            (nested, depth, owned) ->
+                                    checkRelicStack(player, nested, depth, owned, seenUidsThisTick, now, dirty),
+                            visitedStacks);
+            BackpackSupport.ItemVisitor placedVisitor = stack ->
+                    scanRelicStack(stack, 0, false,
+                            (nested, depth, owned) ->
+                                    checkRelicStack(player, nested, depth, owned, seenUidsThisTick, now, dirty),
+                            visitedStacks);
+            BackpackSupport.scanWorn(player, wornVisitor);
+            BackpackSupport.scanPlacedNear(player, scannedBackpacks, scannedBackpackChunks, placedVisitor);
+
+            // 3. Passives + tradeoffs (loadout-aware)
+            boolean allowed = isLoadoutValid(player);
+            if (allowed) {
+                if (getRelicType(player.getMainHandItem()) == RelicType.ARCHITECT_SCEPTER) {
+                    player.addEffect(new MobEffectInstance(MobEffects.HASTE, 40, 1, true, false, true));
+                    // Keep the ghost preview / GUI in sync even after command changes.
+                    syncBuilderState(player);
+                }
+                if (getRelicType(player.getItemBySlot(EquipmentSlot.FEET)) == RelicType.ZEPHYR_BOOTS) {
+                    player.addEffect(new MobEffectInstance(MobEffects.SPEED, ZEPHYR.i("passive_speed_ticks"), 0, true, false, true));
+                    // No per-tick resetFallDistance: ALLOW_DAMAGE already cancels all
+                    // fall damage (100% immunity) without breaking Mace smash bonuses.
+                }
+            }
+            applyTradeoffs(player);
+        }
+
+        // 3b. An online owner is active even if the relic is stashed in a
+        // chest/backpack rather than carried. Refresh the player-owned records
+        // by UUID before the reclaim pass so "4-day inactivity" means player
+        // inactivity, not item storage.
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            String uuid = player.getUUID().toString();
+            for (RelicboundState.OwnerRecord rec : state.relicOwners.values()) {
+                if (rec != null && uuid.equals(rec.uuid)) {
+                    if (shouldPersistLastSeen(rec.lastSeenEpochMs, now)) dirty[0] = true;
+                    rec.lastSeenEpochMs = now;
+                    rec.name = player.getName().getString();
+                }
+            }
+            for (RelicboundState.MythicRecord rec : state.mythicOwners.values()) {
+                if (rec != null && uuid.equals(rec.uuid)) {
+                    if (shouldPersistLastSeen(rec.lastSeenEpochMs, now)) dirty[0] = true;
+                    rec.lastSeenEpochMs = now;
+                    rec.name = player.getName().getString();
+                }
+            }
+        }
+
+        // 4a. Mythic Server-Unique inactivity reclaim (ALWAYS active, even when personalRelics = true)
+        long maxMythicIdleMs = RelicboundMod.CONFIG.relicInactivityReclaimDays * 24L * 3600_000L;
+        Iterator<Map.Entry<String, RelicboundState.MythicRecord>> mit = state.mythicOwners.entrySet().iterator();
+        while (mit.hasNext()) {
+            Map.Entry<String, RelicboundState.MythicRecord> entry = mit.next();
+            if (now - entry.getValue().lastSeenEpochMs > maxMythicIdleMs) {
+                RelicType rt = RelicType.byId(entry.getKey());
+                mit.remove();
+                dirty[0] = true;
+                if (rt != null) {
+                    server.getPlayerList().broadcastSystemMessage(
+                            Component.literal("[MYTHIC] MYTHIC " + rt.displayName + " has returned to the Mythic Boss / Grand Tournament pool due to owner inactivity!")
+                                    .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD),
+                            false
+                    );
+                }
+            }
+        }
+
+        // 4b. Normal Relic inactivity reclaim (server-unique mode only; personal relics are never reclaimed)
+        if (!RelicboundMod.CONFIG.personalRelics) {
+            long maxIdleMs = RelicboundMod.CONFIG.relicInactivityReclaimDays * 24L * 3600_000L;
+            Iterator<Map.Entry<String, RelicboundState.OwnerRecord>> it = state.relicOwners.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, RelicboundState.OwnerRecord> entry = it.next();
+                if (now - entry.getValue().lastSeenEpochMs > maxIdleMs) {
+                    RelicType rt = RelicType.byId(entry.getKey());
+                    String uid = entry.getValue().instanceUid;
+                    if (uid != null && !uid.isEmpty()) {
+                        state.reclaimedRelicUids.add(uid);
+                    }
+                    it.remove();
+                    dirty[0] = true;
+                    if (rt != null) {
+                        server.getPlayerList().broadcastSystemMessage(
+                                Component.literal("[Relics] " + rt.displayName + " has returned to the event pool due to owner inactivity.")
+                                        .withStyle(ChatFormatting.GRAY),
+                                false
+                        );
+                    }
+                }
+            }
+        }
+
+        if (dirty[0]) {
+            state.save(server);
+        }
+    }
+
+    /**
+     * True when last-seen advanced enough to be worth a disk write. Updating it
+     * every second but never saving meant a crash could make an active player
+     * look days idle; saving every second would hammer the disk instead.
+     */
+    private static boolean shouldPersistLastSeen(long previous, long now) {
+        return previous <= 0 || now - previous >= LAST_SEEN_SAVE_INTERVAL_MS;
+    }
+
+    @FunctionalInterface
+    private interface RelicStackAction {
+        /**
+         * Returns {@link BackpackSupport#REMOVE} when the stack must be deleted.
+         *
+         * @param owned true when the stack is carried by the scanning player
+         *              (inventory, nested containers, or worn backpack), so
+         *              ownership/last-seen may be updated. False for placed
+         *              world storage such as a placed backpack.
+         */
+        int check(ItemStack stack, int depth, boolean owned);
+    }
+
+    /**
+     * Visits a stack and all containers nested inside it (vanilla shulker
+     * containers, bundles, and Traveler's Backpack components). Returns
+     * {@link BackpackSupport#REMOVE} when the root itself must be removed and
+     * {@link BackpackSupport#CHANGED} when a nested container was rewritten.
+     *
+     * <p>{@code owned} is propagated to every nested stack so a relic inside a
+     * shulker/bundle in the player's own inventory is still theirs, while a
+     * relic inside placed world storage stays read-only for ownership.</p>
+     */
+    private int scanRelicStack(ItemStack stack, int depth, boolean owned, RelicStackAction action) {
+        return scanRelicStack(stack, depth, owned, action, new int[]{0});
+    }
+
+    private int scanRelicStack(ItemStack stack, int depth, boolean owned, RelicStackAction action,
+                               int[] visited) {
+        if (stack == null || stack.isEmpty()) return 0;
+        // Hard per-sweep budget: a malformed recursive bundle must never make
+        // one anti-dupe pass walk an unbounded number of stacks.
+        if (visited[0] >= MAX_SCAN_STACKS) return 0;
+        visited[0]++;
+        int result = action.check(stack, depth, owned);
+        if ((result & BackpackSupport.REMOVE) != 0) return result;
+        if (depth >= MAX_SCAN_DEPTH) return result;
+
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            List<ItemStack> items = new ArrayList<>(container.allItemsCopyStream().toList());
+            if (scanNestedList(items, depth + 1, owned, action, true, visited)) {
+                stack.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(items));
+                result |= BackpackSupport.CHANGED;
+            }
+        }
+
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            List<ItemStack> items = new ArrayList<>(bundle.itemCopyStream().toList());
+            // Bundles are ordered by weight, not slot index; removing an entry
+            // is correct (leaving an empty stack would still consume weight).
+            if (scanNestedList(items, depth + 1, owned, action, false, visited)) {
+                stack.set(DataComponents.BUNDLE_CONTENTS, new BundleContents(
+                        items.stream().map(ItemStackTemplate::fromNonEmptyStack).toList()));
+                result |= BackpackSupport.CHANGED;
+            }
+        }
+
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            List<ItemStack> items = new ArrayList<>(slot.items());
+            if (scanNestedList(items, depth + 1, owned, action, true, visited)) {
+                BackpackSupport.write(stack, slot, items);
+                result |= BackpackSupport.CHANGED;
+            }
+        }
+        return result;
+    }
+
+    /**
+     * @param slotBased true for ItemContainerContents/backpack slots, where a
+     *                  removed stack must become an empty slot so later slots
+     *                  keep their positions. False for bundles, whose entry
+     *                  list must shrink.
+     */
+    private boolean scanNestedList(List<ItemStack> items, int depth, boolean owned,
+                                   RelicStackAction action, boolean slotBased, int[] visited) {
+        boolean changed = false;
+        ListIterator<ItemStack> it = items.listIterator();
+        while (it.hasNext()) {
+            int result = scanRelicStack(it.next(), depth, owned, action, visited);
+            if ((result & BackpackSupport.REMOVE) != 0) {
+                if (slotBased) {
+                    it.set(ItemStack.EMPTY);
+                } else {
+                    it.remove();
+                }
+                changed = true;
+            } else if ((result & BackpackSupport.CHANGED) != 0) {
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Anti-dupe / ownership check for one relic stack.
+     *
+     * <p>{@code owned} marks a stack the player is actually carrying
+     * (inventory or worn backpack, including nested shulkers/bundles). Those
+     * stacks may stamp a legacy UID and update ownership/last-seen. A relic in
+     * placed world storage is validated against the same ledger but never
+     * silently transferred to the scanner.</p>
+     */
+    private int checkRelicStack(ServerPlayer player, ItemStack invStack, int depth, boolean owned,
+                                Set<String> seenUidsThisTick, long now, boolean[] dirty) {
+        RelicType rt = getRelicType(invStack);
+        if (rt == null || rt == RelicType.ARCHITECT_SCEPTER) return 0;
+
+        boolean mythic = isMythicStack(invStack);
+        String oldUid = "";
+        boolean hadUid = false;
+        boolean itemChanged = false;
+        String instanceUid;
+        if (mythic) {
+            instanceUid = getMythicUid(invStack);
+        } else {
+            oldUid = getRelicUid(invStack);
+            hadUid = !oldUid.isEmpty();
+            instanceUid = owned ? ensureRelicUid(invStack) : oldUid;
+            // A nested legacy relic is a copy of the component value; report
+            // the stamp as a change so the container is written back.
+            itemChanged = owned && !hadUid;
+        }
+        if (UidDedupe.isDuplicate(seenUidsThisTick, instanceUid)) {
+            RelicboundMod.LOGGER.warn("[AntiDupe] Confiscated duplicate-UID {} from {}",
+                    rt.displayName, player.getName().getString());
+            player.sendSystemMessage(Component.literal("[Relics] A duplicate "
+                    + rt.displayName + " was removed.").withStyle(ChatFormatting.RED));
+            dirty[0] = true;
+            return BackpackSupport.REMOVE;
+        }
+
+        if (mythic) {
+            String uid = getMythicUid(invStack);
+            RelicboundState.MythicRecord mrec = RelicboundMod.STATE.mythicOwners.get(rt.id);
+            if (mrec == null || uid.isEmpty() || !uid.equals(mrec.instanceUid)) {
+                RelicboundMod.LOGGER.warn("[AntiDupe] Confiscated invalid/reclaimed Mythic {} from {}",
+                        rt.displayName, player.getName().getString());
+                player.sendSystemMessage(Component.literal("[MYTHIC] An expired or duplicate Mythic "
+                        + rt.displayName + " was removed.").withStyle(ChatFormatting.RED));
+                return BackpackSupport.REMOVE;
+            }
+            if (!owned) {
+                // The owner may be refreshing a relic they stored in a placed
+                // backpack; never reassign it to a different scanner.
+                if (player.getUUID().toString().equals(mrec.uuid)) {
+                    if (shouldPersistLastSeen(mrec.lastSeenEpochMs, now)) dirty[0] = true;
+                    mrec.lastSeenEpochMs = now;
+                    mrec.name = player.getName().getString();
+                }
+                return 0;
+            }
+            if (mrec.uuid == null || !mrec.uuid.equals(player.getUUID().toString())) {
+                mrec.uuid = player.getUUID().toString();
+                mrec.name = player.getName().getString();
+                mrec.lastSeenEpochMs = now;
+                dirty[0] = true;
+                player.level().getServer().getPlayerList().broadcastSystemMessage(
+                        Component.literal("[MYTHIC] ").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD)
+                                .append(Component.literal(player.getName().getString()).withStyle(ChatFormatting.WHITE))
+                                .append(Component.literal(" now holds ").withStyle(ChatFormatting.GOLD))
+                                .append(Component.literal("MYTHIC " + rt.displayName).withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD))
+                                .append(Component.literal("!").withStyle(ChatFormatting.GOLD)),
+                        false
+                );
+            } else {
+                if (shouldPersistLastSeen(mrec.lastSeenEpochMs, now)) dirty[0] = true;
+                mrec.lastSeenEpochMs = now;
+                mrec.name = player.getName().getString();
+            }
+            return 0;
+        }
+
+        // Personal relics are not server-unique: unlimited copies are legal,
+        // so there is nothing to track, anti-dupe, or broadcast. A legacy
+        // nested relic still needs its generated UID written back.
+        if (RelicboundMod.CONFIG.personalRelics) {
+            return itemChanged ? BackpackSupport.CHANGED : 0;
+        }
+
+        // A legacy relic in placed world storage has no fingerprint; leave it
+        // for the top-level scan after it is taken out.
+        if (!owned && instanceUid.isEmpty()) return 0;
+
+        RelicboundState.OwnerRecord rec = RelicboundMod.STATE.relicOwners.get(rt.id);
+        if (rec == null) {
+            if (UidDedupe.isReclaimed(RelicboundMod.STATE.reclaimedRelicUids, instanceUid)) {
+                logReclaimed(player, rt);
+                dirty[0] = true;
+                return BackpackSupport.REMOVE;
+            }
+            if (!owned) return 0;
+            RelicboundMod.STATE.relicOwners.put(rt.id, new RelicboundState.OwnerRecord(
+                    player.getUUID(), player.getName().getString(), instanceUid, now));
+            dirty[0] = true;
+        } else if (hadUid
+                && rec.instanceUid != null && !rec.instanceUid.isEmpty()
+                && !rec.instanceUid.equals(instanceUid)) {
+            logDuplicate(player, rt);
+            dirty[0] = true;
+            return BackpackSupport.REMOVE;
+        } else if (RelicboundMod.STATE.reclaimedRelicUids.contains(instanceUid)) {
+            logReclaimed(player, rt);
+            dirty[0] = true;
+            return BackpackSupport.REMOVE;
+        } else if (owned) {
+            // Migrate legacy records/items. The recorded instance UID is
+            // authoritative: a legacy stack that never had one must ADOPT
+            // it, never replace it (that would reset the dupe fingerprint).
+            if (rec.instanceUid == null || rec.instanceUid.isEmpty()) {
+                rec.instanceUid = instanceUid;
+                dirty[0] = true;
+            } else if (!hadUid) {
+                stampRelicUid(invStack, rec.instanceUid);
+                itemChanged = true;
+            }
+            if (rec.uuid == null || !rec.uuid.equals(player.getUUID().toString())) {
+                rec.uuid = player.getUUID().toString();
+                rec.name = player.getName().getString();
+                rec.lastSeenEpochMs = now;
+                dirty[0] = true;
+                player.level().getServer().getPlayerList().broadcastSystemMessage(
+                        Component.literal("[Relics] ").withStyle(ChatFormatting.GOLD)
+                                .append(Component.literal(player.getName().getString()).withStyle(ChatFormatting.WHITE))
+                                .append(Component.literal(" now holds ").withStyle(ChatFormatting.YELLOW))
+                                .append(Component.literal(rt.displayName).withStyle(rt.color, ChatFormatting.BOLD))
+                                .append(Component.literal("!").withStyle(ChatFormatting.YELLOW)),
+                        false);
+            } else {
+                if (shouldPersistLastSeen(rec.lastSeenEpochMs, now)) dirty[0] = true;
+                rec.lastSeenEpochMs = now;
+                rec.name = player.getName().getString();
+            }
+        } else if (player.getUUID().toString().equals(rec.uuid)) {
+            // Read-only placed storage: only refresh the recorded owner's
+            // last-seen so storing a relic in a backpack cannot cause a
+            // false inactivity reclaim.
+            if (shouldPersistLastSeen(rec.lastSeenEpochMs, now)) dirty[0] = true;
+            rec.lastSeenEpochMs = now;
+        }
+        return itemChanged ? BackpackSupport.CHANGED : 0;
+    }
+
+    private void logDuplicate(ServerPlayer player, RelicType rt) {
+        RelicboundMod.LOGGER.warn("[AntiDupe] Confiscated duplicate {} from {}",
+                rt.displayName, player.getName().getString());
+        player.sendSystemMessage(Component.literal("[Relics] An expired or duplicate "
+                + rt.displayName + " was removed.").withStyle(ChatFormatting.RED));
+    }
+
+    private void logReclaimed(ServerPlayer player, RelicType rt) {
+        RelicboundMod.LOGGER.warn("[AntiDupe] Confiscated reclaimed {} from {}",
+                rt.displayName, player.getName().getString());
+        player.sendSystemMessage(Component.literal("[Relics] An expired or duplicate "
+                + rt.displayName + " was removed.").withStyle(ChatFormatting.RED));
+    }
+
+    private void applyTradeoffs(ServerPlayer player) {
+        // Negative stat curses were removed across the whole relic roster. The
+        // modifier keys are still written with 0.0 so players who logged out
+        // with an old curse have it stripped cleanly on their next tick.
+        boolean whisperwind = getRelicType(player.getMainHandItem()) == RelicType.WHISPERWIND;
+
+        setModifier(player, Attributes.MAX_HEALTH, "reaper", 0.0,
+                AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.MOVEMENT_SPEED, "blackhand", 0.0,
+                AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL);
+        setModifier(player, Attributes.ARMOR, "phantom", 0.0,
+                AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.MAX_HEALTH, "soulreaper", 0.0,
+                AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.ARMOR, "zephyr", 0.0,
+                AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.MAX_HEALTH, "dawnbreaker", 0.0,
+                AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.ARMOR, "whisperwind", 0.0,
+                AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.ENTITY_INTERACTION_RANGE, "whisperwind_reach",
+                whisperwind ? 0.25 : 0.0, AttributeModifier.Operation.ADD_VALUE);
+        setModifier(player, Attributes.MAX_HEALTH, "blight", 0.0,
+                AttributeModifier.Operation.ADD_VALUE);
+    }
+
+    private void setModifier(ServerPlayer player, Holder<Attribute> attribute, String key, double amount,
+                             AttributeModifier.Operation operation) {
+        AttributeInstance instance = player.getAttribute(attribute);
+        if (instance == null) return;
+        Identifier id = Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "tradeoff_" + key);
+        instance.removeModifier(id);
+        if (amount != 0.0) {
+            instance.addTransientModifier(new AttributeModifier(id, amount, operation));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Combat hooks
+    // ------------------------------------------------------------------
+
+    public InteractionResult onAttackEntity(Player attacker, Level level, InteractionHand hand, Entity target) {
+        if (level.isClientSide() || !(attacker instanceof ServerPlayer sp)
+                || !(target instanceof LivingEntity victim)) {
+            return InteractionResult.PASS;
+        }
+        if (sp.isDeadOrDying() || sp.isSpectator() || hand != InteractionHand.MAIN_HAND) {
+            return InteractionResult.PASS;
+        }
+        if (ProgressionGuard.isActionLocked(sp)) return InteractionResult.PASS;
+
+        // Blackhand fall-damage clamp must happen before BOTH the loadout check
+        // and the attack-strength gate: otherwise an invalid loadout (which
+        // bypasses the passive path) could still stack Mace smash damage.
+        ItemStack mainHand = sp.getMainHandItem();
+        if (mainHand.is(RelicboundItems.BLOODFANG_MACE) || mainHand.is(RelicboundItems.MYTHIC_BLACKHAND)) {
+            float fallCap = (float) BLOODFANG.d("fall_cap");
+            if (sp.fallDistance > fallCap) sp.fallDistance = fallCap;
+            if (sp.getAttackStrengthScale(0.5f) < (float) GLOBAL.d("melee_attack_strength_gate")
+                    && sp.fallDistance > (float) BLOODFANG.d("spam_fall_cap")) {
+                sp.fallDistance = (float) BLOODFANG.d("spam_fall_cap");
+            }
+        }
+
+        // Spam-click exploit: melee passives only fire on a near-full charge.
+        if (sp.getAttackStrengthScale(0.5f) < (float) GLOBAL.d("melee_attack_strength_gate")) {
+            return InteractionResult.PASS;
+        }
+
+        RelicType rt = getRelicType(mainHand);
+        if (rt == null || !canUseRelic(sp)) return InteractionResult.PASS;
+        // Never apply on-hit magic/Weakness/Cinder to teammates or their pets.
+        if (isFriendly(sp, victim)) return InteractionResult.PASS;
+
+        ServerLevel sl = (ServerLevel) level;
+        boolean wasInvisible = sp.hasEffect(MobEffects.INVISIBILITY);
+        boolean mythic = isMythicStack(mainHand);
+
+        boolean procGate = beginMeleePassive(sp);
+        boolean bonusHit = false;
+        if (procGate) {
+            bonusHit = weapons.onMeleeAttack(sp, sl, victim);
+            if (rt == RelicType.BLOODFANG_MACE) {
+                bonusHit |= applyCinder(sp, sl, victim, mythic);
+            }
+        }
+
+        // The bonus hit above runs at HEAD of Player.attack, before vanilla resolves
+        // the weapon swing. Clear the invulnerability ONLY when a bonus hit actually
+        // landed, so the full-charge real swing still lands cleanly without letting
+        // spam-clicking stack several passive hits.
+        if (bonusHit && victim.isAlive()) {
+            victim.invulnerableTime = 0;
+        }
+
+        // Stealth breaks on attack.
+        if (wasInvisible && rt == RelicType.PHANTOM_BLADE) {
+            sp.removeEffect(MobEffects.INVISIBILITY);
+        }
+        return InteractionResult.PASS;
+    }
+
+    /** Per-attacker 8-tick (400 ms) gate shared by every melee passive. */
+    private boolean beginMeleePassive(ServerPlayer sp) {
+        long now = sp.level().getGameTime();
+        Long last = lastPassiveProcTick.get(sp.getUUID());
+        if (last != null && now - last < GLOBAL.i("melee_passive_gate_ticks")) return false;
+        lastPassiveProcTick.put(sp.getUUID(), now);
+        return true;
+    }
+
+    /**
+     * Everything an AoE must never hit: the caster, scoreboard allies, and any
+     * owned/tamed pet or mount (including mounts owned by an online ally).
+     * Uses the 26.2 {@link OwnableEntity#getOwnerReference()} so the owner UUID
+     * is available even while the pet's owner entity is not loaded.
+     */
+    boolean isFriendly(ServerPlayer sp, LivingEntity target) {
+        if (sp == null || target == null) return false;
+        if (target instanceof ServerPlayer other && RelicboundMod.DUELS != null
+                && RelicboundMod.DUELS.areAllies(sp.getUUID(), other.getUUID())) {
+            return true;
+        }
+        if (isAlly(sp, target)) return true;
+        if (!(target instanceof OwnableEntity ownable)) return false;
+        EntityReference<LivingEntity> ref = ownable.getOwnerReference();
+        if (ref == null) return false;
+        UUID ownerId = ref.getUUID();
+        if (ownerId == null) return false;
+        if (ownerId.equals(sp.getUUID())) return true;
+        MinecraftServer server = sp.level().getServer();
+        if (server == null) return false;
+        ServerPlayer onlineOwner = server.getPlayerList().getPlayer(ownerId);
+        return onlineOwner != null && isAlly(sp, onlineOwner);
+    }
+
+    /**
+     * Fissure-friendly check that survives the owner logging out: while online
+     * we resolve the real owner entity, otherwise we fall back to the team name
+     * captured at cast time (plus the original owner UUID for their pets).
+     */
+    /** True when nothing solid blocks the straight line between two points. */
+    private boolean hasLineOfSight(ServerLevel sl, Vec3 from, Vec3 to) {
+        return sl.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, CollisionContext.empty())).getType() == HitResult.Type.MISS;
+    }
+
+    private boolean isFissureFriendly(Fissure f, ServerPlayer owner, LivingEntity e) {
+        if (e == null) return false;
+        if (owner != null) return isFriendly(owner, e);
+        if (e instanceof OwnableEntity ownable) {
+            EntityReference<LivingEntity> ref = ownable.getOwnerReference();
+            if (ref != null && f.owner().equals(ref.getUUID())) return true;
+        }
+        String teamName = f.ownerTeamName();
+        if (teamName == null) return false;
+        var team = e.getTeam();
+        return team != null && teamName.equals(team.getName());
+    }
+
+    private boolean applyCinder(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic) {
+        long now = System.currentTimeMillis();
+        long last = lastCinderHit.getOrDefault(victim.getUUID(), 0L);
+        if (now - last < BLOODFANG.i("cinder.hit_gate_millis")) return false;
+        lastCinderHit.put(victim.getUUID(), now);
+
+        int threshold = BLOODFANG.i("cinder.base_hits", mythic);
+        CinderState st = cinder.get(victim.getUUID());
+        int stacks = (st == null || now > st.expiry()) ? 0 : st.stacks();
+        stacks++;
+        if (stacks >= threshold) {
+            cinder.remove(victim.getUUID());
+            return detonateCinder(sp, sl, victim, mythic);
+        }
+        cinder.put(victim.getUUID(), new CinderState(stacks, now + BLOODFANG.i("cinder.expiry_millis")));
+        sl.sendParticles(ParticleTypes.FLAME, victim.getX(), victim.getY() + 1.0, victim.getZ(),
+                8 + stacks * 2, 0.3, 0.5, 0.3, 0.03);
+        sl.playSound(null, victim.blockPosition(), SoundEvents.FIRECHARGE_USE,
+                SoundSource.PLAYERS, 0.6f, 0.8f + stacks * 0.1f);
+        sp.sendSystemMessage(Component.literal((mythic ? "[MYTHIC Blackhand] " : "[Blackhand] ") + "Cinder " + stacks + "/" + threshold)
+                .withStyle(mythic ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GOLD), true);
+        return false;
+    }
+
+    private boolean detonateCinder(ServerPlayer sp, ServerLevel sl, LivingEntity center, boolean mythic) {
+        AABB box = center.getBoundingBox().inflate(BLOODFANG.d("cinder.radius", mythic));
+        boolean anyLanded = false;
+        for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
+                e -> e.isAlive() && !isFriendly(sp, e)
+                        && hasLineOfSight(sl, center.getEyePosition(), e.getEyePosition()))) {
+            // indirectMagic(null, sp) has no weapon item, so Breach IV cannot
+            // multiply the AoE burst while kill credit stays on the player.
+            anyLanded |= e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) BLOODFANG.d("cinder.damage", mythic));
+            e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), BLOODFANG.i("cinder.fire_ticks", mythic)));
+            sl.sendParticles(ParticleTypes.LAVA, e.getX(), e.getY() + 0.6, e.getZ(),
+                    6, 0.25, 0.3, 0.25, 0.0);
+        }
+        sl.sendParticles(ParticleTypes.FLAME, center.getX(), center.getY() + 0.6, center.getZ(),
+                30, 1.2, 0.6, 1.2, 0.08);
+        sl.playSound(null, center.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(),
+                SoundSource.PLAYERS, 0.8f, 1.3f);
+        sp.sendSystemMessage(Component.literal((mythic ? "[MYTHIC Blackhand] " : "[Blackhand] ") + "Cinder detonated!")
+                .withStyle(mythic ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GOLD), true);
+        return anyLanded;
+    }
+
+    boolean applySolarSmite(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
+        boolean isUndeadOrBoss = victim.is(EntityTypeTags.UNDEAD)
+                || victim.getMaxHealth() >= (float) DAWN.d("smite.boss_health_threshold");
+        boolean landed = false;
+        if (isUndeadOrBoss) {
+            landed = victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) DAWN.d("smite.damage"));
+            if (landed) {
+                victim.setRemainingFireTicks(Math.max(victim.getRemainingFireTicks(), DAWN.i("smite.fire_ticks")));
+                sl.sendParticles(ParticleTypes.END_ROD, victim.getX(), victim.getY() + 1.1, victim.getZ(),
+                        14, 0.4, 0.5, 0.4, 0.05);
+                sl.playSound(null, victim.blockPosition(), SoundEvents.BEACON_POWER_SELECT,
+                        SoundSource.PLAYERS, 0.75f, 1.45f);
+                sp.sendSystemMessage(Component.literal("[Dawnbreaker] Solar Smite! (+5 Radiant)")
+                        .withStyle(ChatFormatting.GOLD), true);
+            }
+        }
+        // Weakness pressure only in PvP; PvE mobs just take the radiant hit.
+        if (victim instanceof Player) {
+            victim.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, DAWN.i("smite.weakness_ticks"), 0, false, false, true));
+        }
+        sl.sendParticles(ParticleTypes.END_ROD, victim.getX(), victim.getY() + 1.0, victim.getZ(),
+                6, 0.25, 0.4, 0.25, 0.02);
+        return landed;
+    }
+
+    public void triggerZephyrDash(ServerPlayer sp) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return;
+        if (sp.isDeadOrDying() || sp.isSpectator()) return;
+        if (getRelicType(sp.getItemBySlot(EquipmentSlot.FEET)) != RelicType.ZEPHYR_BOOTS) return;
+        if (!canUseRelic(sp)) return;
+        // Only a real mid-air dash. Grounded, elytra and creative-flight movement
+        // must never be hijacked by the boots (and no tournament cheating).
+        if (sp.onGround() || sp.isFallFlying() || sp.getAbilities().flying) return;
+        if (RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())) return;
+        if (!checkCooldown(sp, RelicType.ZEPHYR_BOOTS.ability1CooldownKey, RelicType.ZEPHYR_BOOTS.ability1CooldownSec())) return;
+        GrimExemption.grant(sp);
+        ServerLevel sl = (ServerLevel) sp.level();
+        Vec3 look = sp.getLookAngle().normalize().scale(ZEPHYR.d("dash.speed"));
+        sp.setDeltaMovement(look.x, Math.max(ZEPHYR.d("dash.min_up"), look.y + ZEPHYR.d("dash.up_bonus")), look.z);
+        sp.hurtMarked = true;
+        sp.resetFallDistance();
+        sl.sendParticles(ParticleTypes.CLOUD, sp.getX(), sp.getY() + 0.2, sp.getZ(), 20, 0.4, 0.15, 0.4, 0.12);
+        sl.sendParticles(ParticleTypes.GUST, sp.getX(), sp.getY() + 0.2, sp.getZ(), 8, 0.3, 0.1, 0.3, 0.05);
+        sl.playSound(null, sp.blockPosition(), SoundEvents.BREEZE_WIND_CHARGE_BURST.value(), SoundSource.PLAYERS, 1.0f, 1.15f);
+    }
+
+    public void onEntityKilled(ServerPlayer killer, LivingEntity killed) {
+        RelicType rt = getRelicType(killer.getMainHandItem());
+        // Only real combat victims award Shadowstep. Farming chickens/pets for
+        // permanent Speed + Invisibility + Blink resets was a free power spike.
+        if (rt == RelicType.PHANTOM_BLADE && canUseRelic(killer)
+                && (killed instanceof Enemy || killed instanceof Player)
+                && !isFriendly(killer, killed)) {
+            weapons.onPhantomKill(killer);
+        }
+        cinder.remove(killed.getUUID());
+        lastCinderHit.remove(killed.getUUID());
+        soulMarks.remove(killed.getUUID());
+    }
+
+    public void onPlayerDeath(ServerPlayer sp) {
+        cinder.remove(sp.getUUID());
+        lastCinderHit.remove(sp.getUUID());
+        soulMarks.remove(sp.getUUID());
+        lastPassiveProcTick.remove(sp.getUUID());
+        // Fissures are ticked in this class too, so defer the list mutation.
+        pendingDeathCleanup.add(sp.getUUID());
+        weapons.onPlayerDeath(sp);
+    }
+
+    /**
+     * Prunes all per-player state on disconnect (wired from the DISCONNECT hook).
+     * Only already-expired cooldown entries are dropped so relogging can never
+     * clear a live relic cooldown.
+     */
+    public void clearPlayer(UUID uuid) {
+        if (uuid == null) return;
+        if (ticking) {
+            // Never mutate fissures from inside an active tick iteration.
+            pendingExitCleanup.add(uuid);
+        } else {
+            cleanupOnDisconnect(uuid);
+        }
+    }
+
+    private void drainPendingCleanup() {
+        if (!pendingDeathCleanup.isEmpty()) {
+            for (UUID uuid : new ArrayList<>(pendingDeathCleanup)) {
+                if (pendingDeathCleanup.remove(uuid)) {
+                    fissures.removeIf(f -> f.owner().equals(uuid));
+                }
+            }
+        }
+        if (!pendingExitCleanup.isEmpty()) {
+            for (UUID uuid : new ArrayList<>(pendingExitCleanup)) {
+                if (pendingExitCleanup.remove(uuid)) {
+                    cleanupOnDisconnect(uuid);
+                }
+            }
+        }
+    }
+
+    /**
+     * Disconnect hook: clears per-player runtime state and flushes the final
+     * last-seen timestamps. Without this flush an unclean crash could replay an
+     * older save and make a just-active player look days idle, triggering a
+     * false 4-day inactivity reclaim.
+     */
+    public void onPlayerDisconnect(MinecraftServer server, UUID uuid) {
+        clearPlayer(uuid);
+        if (server == null || uuid == null || RelicboundMod.STATE == null) return;
+        long now = System.currentTimeMillis();
+        String id = uuid.toString();
+        boolean dirty = false;
+        for (RelicboundState.OwnerRecord rec : RelicboundMod.STATE.relicOwners.values()) {
+            if (rec != null && id.equals(rec.uuid)) {
+                rec.lastSeenEpochMs = now;
+                dirty = true;
+            }
+        }
+        for (RelicboundState.MythicRecord rec : RelicboundMod.STATE.mythicOwners.values()) {
+            if (rec != null && id.equals(rec.uuid)) {
+                rec.lastSeenEpochMs = now;
+                dirty = true;
+            }
+        }
+        if (dirty) {
+            RelicboundMod.STATE.saveNow(server);
+        }
+    }
+
+    private void cleanupOnDisconnect(UUID uuid) {
+        undoHistory.remove(uuid);
+        redoHistory.remove(uuid);
+        buildConfigs.remove(uuid);
+        cinder.remove(uuid);
+        lastCinderHit.remove(uuid);
+        soulMarks.remove(uuid);
+        lastPassiveProcTick.remove(uuid);
+        fissures.removeIf(f -> f.owner().equals(uuid));
+        weapons.clearPlayer(uuid);
+        long now = System.currentTimeMillis();
+        String prefix = uuid + ":";
+        cooldowns.entrySet().removeIf(e -> e.getKey().startsWith(prefix) && e.getValue() <= now);
+    }
+
+    /**
+     * Discards every tracked VFX display. Wired from SERVER_STOPPING so no
+     * floating ItemDisplay entity can ever be saved into a chunk.
+     */
+    public void cleanupAllEffects(MinecraftServer server) {
+        weapons.cleanupAll(server);
+        fissures.clear();
+        cooldowns.clear();
+        // The singleton survives an integrated-server reload in the same JVM;
+        // stale undo/build state must not leak into the next world.
+        undoHistory.clear();
+        redoHistory.clear();
+        buildConfigs.clear();
+        bossTotemCooldowns.clear();
+        cinder.clear();
+        lastCinderHit.clear();
+        soulMarks.clear();
+        lastPassiveProcTick.clear();
+        pendingDeathCleanup.clear();
+        pendingExitCleanup.clear();
+    }
+
+    /** True while a Whisperwind zip or Molten Vault landing must ignore fall damage. */
+    public boolean consumeMoltenVaultFallImmunity(ServerPlayer sp) {
+        return weapons.consumeFallImmunity(sp);
+    }
+
+    public void onProjectileHit(ServerPlayer shooter, LivingEntity victim,
+                                net.minecraft.world.entity.projectile.arrow.AbstractArrow arrow) {
+        weapons.onBowProjectileHit(shooter, victim, arrow);
+    }
+
+    /** Delegated orphan VFX sweep (ServerEntityEvents.ENTITY_LOAD). */
+    public void onEntityLoad(Entity entity, ServerLevel level) {
+        weapons.onEntityLoad(entity, level);
+    }
+
+    // ------------------------------------------------------------------
+    // Right-click item hook
+    // ------------------------------------------------------------------
+
+    public InteractionResult onUseItem(Player player, Level level, InteractionHand hand) {
+        if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
+        if (ProgressionGuard.isActionLocked(sp)) return InteractionResult.FAIL;
+        if (sp.isDeadOrDying() || sp.isSpectator()) return InteractionResult.PASS;
+
+        ItemStack used = sp.getItemInHand(hand);
+        if (used.is(RelicboundItems.BOSS_SUMMON_TOTEM)) {
+            return useBossSummonTotem(sp, used);
+        }
+
+        RelicType rt = getRelicType(used);
+        if (rt == null) return InteractionResult.PASS;
+        if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+        if (!canUseRelic(sp)) return InteractionResult.PASS;
+
+        // Architect's Scepter uses the R keybind for the radial menu; right-click never opens it.
+        if (rt == RelicType.ARCHITECT_SCEPTER) {
+            return InteractionResult.CONSUME;
+        }
+
+        // All weapon abilities are triggered exclusively via the R keybind (never right-click),
+        // so players can freely use offhand shields, torches, food, and bow draw.
+        return InteractionResult.PASS;
+    }
+
+    private InteractionResult useBossSummonTotem(ServerPlayer sp, ItemStack stack) {
+        MinecraftServer server = sp.level().getServer();
+        if (server == null) return InteractionResult.PASS;
+
+        if (!sp.level().dimension().equals(Level.OVERWORLD)) {
+            sp.sendSystemMessage(Component.literal("[Boss Totem] The ritual only works in the Overworld.")
+                    .withStyle(ChatFormatting.RED), true);
+            return InteractionResult.FAIL;
+        }
+        if (RelicboundMod.EVENTS.getActiveEvent() != EventManager.EventKind.NONE
+                || RelicboundMod.TOURNAMENTS.isActive()) {
+            sp.sendSystemMessage(Component.literal("[Boss Totem] A Relicbound event or tournament is already active.")
+                    .withStyle(ChatFormatting.RED), true);
+            return InteractionResult.FAIL;
+        }
+
+        long now = System.currentTimeMillis();
+        long readyAt = bossTotemCooldowns.getOrDefault(sp.getUUID(), 0L);
+        if (now < readyAt) {
+            long remMin = Math.max(1, (readyAt - now + 59_999L) / 60_000L);
+            sp.sendSystemMessage(Component.literal("[Boss Totem] Cooldown: " + remMin + "m remaining.")
+                    .withStyle(ChatFormatting.YELLOW), true);
+            return InteractionResult.FAIL;
+        }
+
+        // Arm the cooldown and consume the totem only once the raid actually
+        // started; a failed summon must never eat the item or the cooldown.
+        RelicboundMod.EVENTS.startSummonedBossRaid(server, sp);
+        if (RelicboundMod.EVENTS.getActiveEvent() != EventManager.EventKind.BOSS_RAID) {
+            sp.sendSystemMessage(Component.literal("[Boss Totem] The ritual fizzled — no Boss Raid started.")
+                    .withStyle(ChatFormatting.RED), true);
+            return InteractionResult.FAIL;
+        }
+        if (!sp.isCreative()) {
+            stack.shrink(1);
+        }
+        bossTotemCooldowns.put(sp.getUUID(), now
+                + Math.max(0, RelicboundMod.CONFIG.bossTotemCooldownMinutes) * 60_000L);
+        return InteractionResult.CONSUME;
+    }
+
+    int countArrows(ServerPlayer sp) {
+        int arrows = 0;
+        for (int i = 0; i < sp.getInventory().getContainerSize(); i++) {
+            ItemStack s = sp.getInventory().getItem(i);
+            if (s.is(Items.ARROW)) arrows += s.getCount();
+        }
+        return arrows;
+    }
+
+    void consumeArrows(ServerPlayer sp, int needed) {
+        int remaining = needed;
+        for (int i = 0; i < sp.getInventory().getContainerSize() && remaining > 0; i++) {
+            ItemStack s = sp.getInventory().getItem(i);
+            if (s.is(Items.ARROW)) {
+                int take = Math.min(remaining, s.getCount());
+                s.shrink(take);
+                remaining -= take;
+            }
+        }
+    }
+
+    void spawnFissure(ServerPlayer sp, ServerLevel sl) {
+        spawnFissure(sp, sl, BLOODFANG.i("fissure.length"));
+    }
+
+    void spawnFissure(ServerPlayer sp, ServerLevel sl, int length) {
+        Direction dir = sp.getDirection();
+        BlockPos start = sp.blockPosition();
+        List<BlockPos> positions = new ArrayList<>();
+        for (int i = 1; i <= Math.max(1, length); i++) {
+            BlockPos p = start.relative(dir, i);
+            positions.add(p.immutable());
+            // small cross at the end
+            if (i == Math.max(1, length)) {
+                positions.add(p.relative(dir.getClockWise()).immutable());
+                positions.add(p.relative(dir.getCounterClockWise()).immutable());
+            }
+        }
+        fissures.add(new Fissure(sl, sp.getUUID(), ownerTeamName(sp), positions,
+                sl.getGameTime() + BLOODFANG.i("fissure.duration_ticks")));
+        for (BlockPos p : positions) {
+            sl.sendParticles(ParticleTypes.LAVA, p.getX() + 0.5, p.getY() + 0.2, p.getZ() + 0.5,
+                    4, 0.2, 0.1, 0.2, 0.0);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Forgeheart: tree felling + auto-smelting
+    // ------------------------------------------------------------------
+
+    /** Reads a vanilla enchantment level from a stack's ENCHANTMENTS component. */
+    private static int getEnchantLevel(ItemStack stack, ResourceKey<Enchantment> key) {
+        if (stack == null || stack.isEmpty()) return 0;
+        ItemEnchantments ench = stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY);
+        for (Holder<Enchantment> holder : ench.keySet()) {
+            if (holder.is(key)) return ench.getLevel(holder);
+        }
+        return 0;
+    }
+
+    /** Called from Fabric's BEFORE event. Returning false cancels the vanilla break. */
+    public boolean onBlockBreakBefore(Level level, Player player, BlockPos pos, BlockState state, BlockEntity be) {
+        if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return true;
+        if (sp.isShiftKeyDown() || sp.isCreative()) return true;
+        if (RelicboundMod.EVENTS.isProtectedEventBlock(pos)
+                || !RelicboundMod.TOURNAMENTS.canModifyBlock(sp, pos)) {
+            return true;
+        }
+        if (getRelicType(sp.getMainHandItem()) != RelicType.FORGEHEART || !canUseRelic(sp)) return true;
+        if (!state.is(BlockTags.MINEABLE_WITH_PICKAXE)) return true;
+        boolean commonOre = state.is(BlockTags.IRON_ORES)
+                || state.is(BlockTags.COPPER_ORES)
+                || state.is(BlockTags.GOLD_ORES);
+        if (!commonOre) return true;
+
+        ItemStack tool = sp.getMainHandItem();
+        // Silk Touch must win: auto-smelting would destroy the intact ore block
+        // the player explicitly enchanted their pick for.
+        if (getEnchantLevel(tool, Enchantments.SILK_TOUCH) > 0) return true;
+
+        ItemStack input = new ItemStack(state.getBlock().asItem());
+        if (input.isEmpty()) return true;
+        var recipe = level.getServer().getRecipeManager().getRecipeFor(
+                RecipeType.SMELTING, new SingleRecipeInput(input), level);
+        if (recipe.isEmpty()) return true;
+        ItemStack result = recipe.get().value().assemble(new SingleRecipeInput(input));
+        if (result.isEmpty()) return true;
+
+        // Fortune III must still pay out on auto-smelted ores instead of being
+        // silently ignored. Mirror vanilla's ore drop formula.
+        int fortuneLevel = getEnchantLevel(tool, Enchantments.FORTUNE);
+        int multiplier = 1;
+        if (fortuneLevel > 0) {
+            int bonus = Math.max(0, level.getRandom().nextInt(fortuneLevel + 2) - 1);
+            multiplier = bonus + 1;
+        }
+        if (multiplier > 1) {
+            result.setCount(Math.min(result.getMaxStackSize(), result.getCount() * multiplier));
+        }
+
+        level.destroyBlock(pos, false, sp);
+        Block.popResource(level, pos, result.copy());
+        tool.mineBlock(level, state, pos, sp);
+        sp.awardStat(Stats.BLOCK_MINED.get(state.getBlock()));
+        int xp = Math.max(1, (int) recipe.get().value().experience());
+        sp.giveExperiencePoints(xp);
+        level.playSound(null, pos, SoundEvents.FURNACE_FIRE_CRACKLE, SoundSource.BLOCKS, 0.8f, 1.0f);
+        return false;
+    }
+
+    /** Called from Fabric's AFTER event. Fells connected logs when a tree is detected. */
+    public void onBlockBreakAfter(Level level, Player player, BlockPos pos, BlockState state, BlockEntity be) {
+        if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return;
+        if (sp.isShiftKeyDown() || sp.isCreative()) return;
+        if (getRelicType(sp.getMainHandItem()) != RelicType.FORGEHEART || !canUseRelic(sp)) return;
+        if (!state.is(BlockTags.LOGS)) return;
+        String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+        if (path.endsWith("_wood") || path.endsWith("_hyphae")) return;
+        if (!hasLeavesNear(level, pos, 8)) return;
+
+        Set<BlockPos> logs = new LinkedHashSet<>();
+        Deque<BlockPos> queue = new ArrayDeque<>();
+        queue.add(pos.immutable());
+        Block originBlock = state.getBlock();
+        while (!queue.isEmpty() && logs.size() < FORGE.i("max_fell_logs")) {
+            BlockPos current = queue.removeFirst();
+            for (Direction dir : Direction.values()) {
+                BlockPos next = current.relative(dir);
+                if (logs.contains(next)) continue;
+                if (next.distSqr(pos) > FORGE.d("tree_scan_radius") * FORGE.d("tree_scan_radius")) continue;
+                BlockState nextState = level.getBlockState(next);
+                if (nextState.getBlock() != originBlock || !nextState.is(BlockTags.LOGS)) continue;
+                logs.add(next.immutable());
+                queue.add(next.immutable());
+            }
+        }
+        if (logs.isEmpty()) return;
+
+        ItemStack tool = sp.getMainHandItem();
+        List<BlockPos> ordered = new ArrayList<>(logs);
+        ordered.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
+        int felled = 0;
+        for (BlockPos log : ordered) {
+            if (tool.isEmpty()) break;
+            // Never let tree-felling cross into a protected event block or another
+            // tournament plot, even if the log scan reaches it.
+            if (!RelicboundMod.TOURNAMENTS.canModifyBlock(sp, log)
+                    || RelicboundMod.EVENTS.isProtectedEventBlock(log)) {
+                continue;
+            }
+            if (level.destroyBlock(log, true, sp)) {
+                felled++;
+                if (!sp.isCreative()) {
+                    tool.hurtAndBreak(1, (ServerLevel) level, sp,
+                            item -> sp.onEquippedItemBroken(item, EquipmentSlot.MAINHAND));
+                }
+            }
+        }
+        if (felled > 0) {
+            level.playSound(null, pos, SoundEvents.WOOD_BREAK, SoundSource.BLOCKS, 0.9f, 0.8f);
+            sp.sendSystemMessage(Component.literal("[Forgeheart] Felled " + felled + " logs.")
+                    .withStyle(ChatFormatting.YELLOW), true);
+        }
+    }
+
+    private boolean hasLeavesNear(Level level, BlockPos origin, int radius) {
+        int leaves = 0;
+        for (BlockPos p : BlockPos.betweenClosed(origin.offset(-radius, -radius, -radius),
+                origin.offset(radius, radius, radius))) {
+            if (level.getBlockState(p).is(BlockTags.LEAVES) && ++leaves >= 4) return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------
+    // Architect's Scepter
+    // ------------------------------------------------------------------
+
+    public InteractionResult onUseBlock(Player player, Level level, InteractionHand hand, BlockHitResult hit) {
+        if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
+        if (ProgressionGuard.isActionLocked(sp)) return InteractionResult.FAIL;
+
+        // While the Scepter is in the main hand, never let a block in the offhand
+        // place itself on right-click. Building blocks in the offhand are the
+        // Scepter's material source, not a second placement.
+        if (hand == InteractionHand.OFF_HAND
+                && getRelicType(sp.getMainHandItem()) == RelicType.ARCHITECT_SCEPTER) {
+            return InteractionResult.SUCCESS;
+        }
+
+        if (getRelicType(sp.getItemInHand(hand)) != RelicType.ARCHITECT_SCEPTER) return InteractionResult.PASS;
+        if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+        if (!canUseRelic(sp)) return InteractionResult.PASS;
+
+        String dbKey = sp.getUUID() + ":architect_db";
+        long nowMs = System.currentTimeMillis();
+        if (nowMs < cooldowns.getOrDefault(dbKey, 0L)) return InteractionResult.CONSUME;
+        cooldowns.put(dbKey, nowMs + MAX_BUILD_COOLDOWN_MS);
+
+        BuildConfig c = config(sp);
+        Direction face = hit.getDirection();
+        BlockPos clicked = hit.getBlockPos();
+        BlockPos center = c.mode == BuildMode.PLACE ? clicked.relative(face) : clicked;
+
+        if (c.shape == BuildShape.FILL) {
+            // Fill corners are the blocks you actually click. Using the face-adjacent
+            // position shifted the whole region (and added a block) whenever the two
+            // clicks had different faces.
+            handleFill(sp, (ServerLevel) level, clicked, face, hand, hit);
+            syncBuilderState(sp);
+            return InteractionResult.SUCCESS;
+        }
+
+        List<BlockPos> targets = computeTargets(sp, center, face, c);
+        if (targets.isEmpty()) {
+            sp.sendSystemMessage(Component.literal("[Architect] No valid targets for " + c.shape.label + ".")
+                    .withStyle(ChatFormatting.GRAY), true);
+            syncBuilderState(sp);
+            return InteractionResult.CONSUME;
+        }
+        boolean ok = placeTargets(sp, (ServerLevel) level, targets, face, hand, hit, c);
+        syncBuilderState(sp);
+        return ok ? InteractionResult.SUCCESS : InteractionResult.CONSUME;
+    }
+
+    private void handleFill(ServerPlayer sp, ServerLevel level, BlockPos corner, Direction face,
+                            InteractionHand hand, BlockHitResult hit) {
+        BuildConfig c = config(sp);
+        // Fill corners are set by clicking; never let the Scepter anchor a fill
+        // outside a protected tournament plot.
+        if (!RelicboundMod.TOURNAMENTS.canModifyBlock(sp, corner)) {
+            sp.sendSystemMessage(Component.literal("[Tourney] You can only build inside your own plot.")
+                    .withStyle(ChatFormatting.RED), true);
+            return;
+        }
+        if (RelicboundMod.EVENTS.isProtectedEventBlock(corner)) {
+            sp.sendSystemMessage(Component.literal("[Relicbound] You cannot build on active event terrain!")
+                    .withStyle(ChatFormatting.RED), true);
+            return;
+        }
+        if (c.fillA == null) {
+            c.fillA = corner.immutable();
+            previewBox(level, c.fillA, c.fillA, ParticleTypes.END_ROD);
+            sp.sendSystemMessage(Component.literal("[Architect] Corner A set at " + fmt(c.fillA)
+                    + ". Right-click corner B.").withStyle(ChatFormatting.AQUA), true);
+            return;
+        }
+        if (c.fillB == null) {
+            long volume = volume(c.fillA, corner);
+            int max = RelicboundMod.CONFIG.builderMaxFillBlocks;
+            if (volume > max) {
+                sp.sendSystemMessage(Component.literal("[Architect] Fill is " + volume + " blocks (max " + max + "). Pick a smaller area.")
+                        .withStyle(ChatFormatting.RED), true);
+                return;
+            }
+            c.fillB = corner.immutable();
+            previewBox(level, c.fillA, c.fillB, ParticleTypes.END_ROD);
+            sp.sendSystemMessage(Component.literal("[Architect] Preview: " + volume
+                    + " blocks. Right-click again to confirm, or press R and click Clear Fill.")
+                    .withStyle(ChatFormatting.AQUA), true);
+            return;
+        }
+
+        List<BlockPos> targets = new ArrayList<>();
+        for (BlockPos p : BlockPos.betweenClosed(c.fillA, c.fillB)) {
+            targets.add(p.immutable());
+        }
+        BlockPos a = c.fillA;
+        BlockPos b = c.fillB;
+        c.fillA = null;
+        c.fillB = null;
+        boolean ok = placeTargets(sp, level, targets, face, hand, hit, c);
+        if (ok) {
+            sp.sendSystemMessage(Component.literal("[Architect] Filled " + fmt(a) + " -> " + fmt(b) + ".")
+                    .withStyle(ChatFormatting.AQUA), true);
+        }
+    }
+
+    private List<BlockPos> computeTargets(ServerPlayer sp, BlockPos center, Direction face, BuildConfig c) {
+        LinkedHashSet<BlockPos> out = new LinkedHashSet<>();
+        int half = c.size / 2;
+        switch (c.shape) {
+            case PLANE -> {
+                if (face.getAxis() == Direction.Axis.Y) {
+                    // Clicking a top/bottom face: centered horizontal square.
+                    for (int a = -half; a <= half; a++) {
+                        for (int b = -half; b <= half; b++) {
+                            out.add(center.offset(a, 0, b));
+                        }
+                    }
+                } else {
+                    // Clicking a side face: latch onto that edge and extend a horizontal
+                    // floating surface outward (so floors/bridges can be built off edges).
+                    Direction perp = face.getClockWise();
+                    for (int forward = 0; forward < c.size; forward++) {
+                        for (int side = -half; side <= half; side++) {
+                            out.add(center.relative(face, forward).relative(perp, side));
+                        }
+                    }
+                }
+            }
+            case WALL -> {
+                Direction dir = sp.getDirection();
+                for (int a = -half; a <= half; a++) {
+                    for (int b = -half; b <= half; b++) {
+                        BlockPos p = dir.getAxis() == Direction.Axis.Z
+                                ? center.offset(a, b, 0)
+                                : center.offset(0, b, a);
+                        out.add(p);
+                    }
+                }
+            }
+            case LINE -> {
+                // Extend outward from horizontal side faces (so bridging backwards works!)
+                Direction dir = face.getAxis().isHorizontal() ? face : sp.getDirection();
+                for (int i = 0; i < c.size; i++) out.add(center.relative(dir, i));
+            }
+            case PILLAR -> {
+                for (int i = 0; i < c.size; i++) out.add(center.above(i));
+            }
+            case CUBE -> {
+                for (int x = -half; x <= half; x++) {
+                    for (int y = -half; y <= half; y++) {
+                        for (int z = -half; z <= half; z++) {
+                            out.add(center.offset(x, y, z));
+                        }
+                    }
+                }
+            }
+            case FILL -> {
+            }
+        }
+        return new ArrayList<>(out);
+    }
+
+    private boolean placeTargets(ServerPlayer sp, ServerLevel level, List<BlockPos> rawTargets,
+                                 Direction face, InteractionHand hand, BlockHitResult hit, BuildConfig c) {
+        Block material = c.mode == BuildMode.ERASE ? null : selectedBuildBlock(sp);
+        if (c.mode != BuildMode.ERASE && (material == null || isForbiddenMaterial(material))) {
+            sp.sendSystemMessage(Component.literal("[Architect] Hold building blocks in your offhand or middle-click a block to pick material.")
+                    .withStyle(ChatFormatting.GOLD), true);
+            return false;
+        }
+
+        int max = c.shape == BuildShape.FILL
+                ? RelicboundMod.CONFIG.builderMaxFillBlocks
+                : RelicboundMod.CONFIG.builderMaxBlocks;
+        if (rawTargets.size() > max) {
+            rawTargets = new ArrayList<>(rawTargets.subList(0, max));
+            sp.sendSystemMessage(Component.literal("[Architect] Capped at " + max + " blocks for this action.")
+                    .withStyle(ChatFormatting.YELLOW), true);
+        }
+
+        ItemStack materialStack = material != null ? new ItemStack(material.asItem()) : ItemStack.EMPTY;
+        BlockPlaceContext baseContext = new BlockPlaceContext(sp, hand, materialStack, hit);
+
+        List<BlockPos> positions = new ArrayList<>();
+        List<BlockState> previous = new ArrayList<>();
+        List<BlockState> placedStates = new ArrayList<>();
+        List<CompoundTag> previousBlockEntities = new ArrayList<>();
+        int consumed = 0;
+
+        for (BlockPos target : rawTargets) {
+            if (!canBuildAt(sp, level, target, c.mode)) continue;
+            BlockState old = level.getBlockState(target);
+            BlockEntity oldBe = level.getBlockEntity(target);
+            CompoundTag oldTag = oldBe != null ? oldBe.saveWithFullMetadata(level.registryAccess()) : null;
+
+            BlockState placeState;
+            if (c.mode == BuildMode.ERASE) {
+                placeState = Blocks.AIR.defaultBlockState();
+            } else {
+                BlockPlaceContext ctx = BlockPlaceContext.at(baseContext, target, face);
+                placeState = material.getStateForPlacement(ctx);
+                if (placeState == null) placeState = material.defaultBlockState();
+                if (!placeState.canSurvive(level, target)) continue;
+                if (!consumeBlock(sp, material)) break;
+                consumed++;
+            }
+
+            if (!level.setBlock(target, placeState, 3)) {
+                if (c.mode != BuildMode.ERASE && !sp.isCreative()) {
+                    giveBlockBack(sp, material);
+                    consumed--;
+                }
+                continue;
+            }
+            positions.add(target.immutable());
+            previous.add(old);
+            placedStates.add(placeState);
+            previousBlockEntities.add(oldTag);
+        }
+
+        if (positions.isEmpty()) {
+            sp.sendSystemMessage(Component.literal("[Architect] No room to build there (or you're out of blocks).")
+                    .withStyle(ChatFormatting.GRAY), true);
+            return false;
+        }
+
+        pushUndo(sp, new Placement(level.dimension(), positions, previous, placedStates,
+                previousBlockEntities, material, consumed));
+        clearRedo(sp);
+
+        Block soundBlock = material != null ? material : Blocks.AIR;
+        level.playSound(null, positions.get(0), soundBlock.defaultBlockState().getSoundType().getPlaceSound(),
+                SoundSource.BLOCKS, 0.9f, 1.05f);
+
+        ParticleOptions particle = c.mode == BuildMode.ERASE ? ParticleTypes.SMOKE : ParticleTypes.HAPPY_VILLAGER;
+        for (BlockPos p : positions) {
+            if (sp.getRandom().nextInt(3) == 0) {
+                level.sendParticles(particle, p.getX() + 0.5, p.getY() + 0.7, p.getZ() + 0.5,
+                        2, 0.25, 0.25, 0.25, 0.0);
+            }
+        }
+        if (c.preview) {
+            previewBox(level, positions.get(0), positions.get(positions.size() - 1), ParticleTypes.END_ROD);
+        }
+
+        int remaining = material != null && !sp.isCreative() ? countBlocks(sp, material) : -1;
+        String suffix = remaining < 0 ? "" : " (" + remaining + " left)";
+        sp.sendSystemMessage(Component.literal("[Architect] " + c.shape.label + " " + c.size + " | "
+                + c.mode.label + " — " + positions.size() + " block(s)" + suffix)
+                .withStyle(ChatFormatting.AQUA), true);
+        return true;
+    }
+
+    private boolean canBuildAt(ServerPlayer sp, ServerLevel level, BlockPos pos, BuildMode mode) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return false;
+        if (!level.isInWorldBounds(pos) || !level.isLoaded(pos)) return false;
+        if (RelicboundMod.EVENTS.isProtectedEventBlock(pos)) return false;
+        if (!RelicboundMod.TOURNAMENTS.canModifyBlock(sp, pos)) return false;
+        if (!level.mayInteract(sp, pos)) return false;
+        double reach = RelicboundMod.CONFIG.builderReach;
+        if (sp.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) > reach * reach) return false;
+        BlockState state = level.getBlockState(pos);
+        if (isBlacklisted(state.getBlock())) return false;
+        // Never let Erase/Replace quietly wipe a block entity (chests, shulkers,
+        // beacons, spawners, signs...). Only an explicit Place may touch one,
+        // and only when the block is replaceable (which normally excludes them).
+        if (mode != BuildMode.PLACE && level.getBlockEntity(pos) != null) return false;
+        if (mode == BuildMode.PLACE && !state.canBeReplaced()) return false;
+        if (mode == BuildMode.ERASE && state.isAir()) return false;
+        if (mode == BuildMode.PLACE) {
+            AABB box = new AABB(pos).deflate(0.05);
+            if (!level.getEntitiesOfClass(LivingEntity.class, box, LivingEntity::isAlive).isEmpty()) return false;
+        }
+        return true;
+    }
+
+    private boolean isBlacklisted(Block block) {
+        return BLACKLIST.contains(block);
+    }
+
+    /** Materials the Scepter must never place, pick, or erase. */
+    private boolean isForbiddenMaterial(Block block) {
+        if (block == null) return true;
+        if (isBlacklisted(block)
+                || block == Blocks.WATER
+                || block == Blocks.LAVA
+                || block == Blocks.FIRE
+                || block == Blocks.SOUL_FIRE) {
+            return true;
+        }
+        // Placing a Traveler's Backpack block through the Scepter would lose
+        // its stored contents (and can be used to stage a tournament stash).
+        Identifier blockId = BuiltInRegistries.BLOCK.getKey(block);
+        return blockId != null && "travelersbackpack".equals(blockId.getNamespace());
+    }
+
+    private Block selectedBuildBlock(ServerPlayer sp) {
+        BuildConfig c = config(sp);
+        if (c.material != null) return isForbiddenMaterial(c.material) ? null : c.material;
+        ItemStack offhand = sp.getOffhandItem();
+        if (offhand.getItem() instanceof BlockItem blockItem && !isForbiddenMaterial(blockItem.getBlock())) {
+            return blockItem.getBlock();
+        }
+        for (int i = 0; i < sp.getInventory().getContainerSize(); i++) {
+            ItemStack stack = sp.getInventory().getItem(i);
+            if (stack.getItem() instanceof BlockItem blockItem && !isForbiddenMaterial(blockItem.getBlock())) {
+                return blockItem.getBlock();
+            }
+        }
+        return null;
+    }
+
+    private int countBlocks(ServerPlayer sp, Block block) {
+        int total = 0;
+        // getContainerSize() already includes the offhand slot (index 40).
+        for (int i = 0; i < sp.getInventory().getContainerSize(); i++) {
+            ItemStack stack = sp.getInventory().getItem(i);
+            if (stack.getItem() instanceof BlockItem bi && bi.getBlock() == block) total += stack.getCount();
+        }
+        return total;
+    }
+
+    private boolean consumeBlock(ServerPlayer sp, Block block) {
+        return consumeBlocks(sp, block, 1);
+    }
+
+    private boolean consumeBlocks(ServerPlayer sp, Block block, int count) {
+        if (sp.isCreative()) return true;
+        if (countBlocks(sp, block) < count) return false;
+        int remaining = count;
+        for (int i = 0; i < sp.getInventory().getContainerSize() && remaining > 0; i++) {
+            ItemStack stack = sp.getInventory().getItem(i);
+            if (stack.getItem() instanceof BlockItem bi && bi.getBlock() == block) {
+                int take = Math.min(remaining, stack.getCount());
+                stack.shrink(take);
+                remaining -= take;
+            }
+        }
+        return remaining == 0;
+    }
+
+    private void giveBlockBack(ServerPlayer sp, Block block) {
+        ItemStack refund = new ItemStack(block.asItem());
+        if (!sp.getInventory().add(refund)) sp.drop(refund, false);
+    }
+
+    private void pushUndo(ServerPlayer sp, Placement placement) {
+        Deque<Placement> stack = undoHistory.computeIfAbsent(sp.getUUID(), k -> new ArrayDeque<>());
+        stack.push(placement);
+        while (stack.size() > MAX_UNDO_STEPS) stack.removeLast();
+    }
+
+    private void clearRedo(ServerPlayer sp) {
+        Deque<Placement> stack = redoHistory.get(sp.getUUID());
+        if (stack != null) stack.clear();
+    }
+
+    public boolean undo(ServerPlayer sp) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return false;
+        Deque<Placement> stack = undoHistory.get(sp.getUUID());
+        if (stack == null || stack.isEmpty()) {
+            sp.sendSystemMessage(Component.literal("[Architect] Nothing to undo.").withStyle(ChatFormatting.GRAY), true);
+            return false;
+        }
+        Placement p = stack.peek();
+        if (!sp.level().dimension().equals(p.dimension())) {
+            sp.sendSystemMessage(Component.literal("[Architect] That undo belongs to another dimension.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        stack.pop();
+        ServerLevel level = (ServerLevel) sp.level();
+        int restored = 0;
+        for (int i = 0; i < p.positions().size(); i++) {
+            BlockPos pos = p.positions().get(i);
+            if (!level.isLoaded(pos)) continue;
+            if (RelicboundMod.EVENTS.isProtectedEventBlock(pos)) continue;
+            if (!RelicboundMod.TOURNAMENTS.canModifyBlock(sp, pos)) continue;
+            BlockState current = level.getBlockState(pos);
+            if (current.getBlock() != p.placed().get(i).getBlock()) continue;
+            // Never silently wipe a container/functional block that now holds data.
+            if (level.getBlockEntity(pos) != null && p.previous().get(i).getBlock() != current.getBlock()) continue;
+            level.setBlock(pos, p.previous().get(i), 3);
+            CompoundTag tag = p.previousBlockEntities().get(i);
+            if (tag != null) {
+                BlockEntity be = BlockEntity.loadStatic(pos, p.previous().get(i), tag, level.registryAccess());
+                if (be != null) level.setBlockEntity(be);
+            }
+            restored++;
+        }
+        if (restored == 0) {
+            // Nothing could be restored (protected, unloaded or already changed):
+            // keep the step so the player can retry instead of silently losing it.
+            stack.push(p);
+            sp.sendSystemMessage(Component.literal("[Architect] Nothing to undo here.")
+                    .withStyle(ChatFormatting.GRAY), true);
+            return false;
+        }
+        // Refund only what was actually put back, never the full recorded spend.
+        if (p.material() != null && restored > 0 && !sp.isCreative()) {
+            ItemStack refund = new ItemStack(p.material().asItem(), restored);
+            if (!sp.getInventory().add(refund)) sp.drop(refund, false);
+        }
+        redoHistory.computeIfAbsent(sp.getUUID(), k -> new ArrayDeque<>()).push(p);
+        level.playSound(null, sp.blockPosition(), SoundEvents.BEACON_DEACTIVATE, SoundSource.PLAYERS, 0.5f, 1.6f);
+        sp.sendSystemMessage(Component.literal("[Architect] Undid " + restored + " block(s)"
+                + (p.material() != null && restored > 0 ? " and refunded " + restored : "") + ".")
+                .withStyle(ChatFormatting.AQUA), true);
+        return true;
+    }
+
+    public boolean redo(ServerPlayer sp) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return false;
+        Deque<Placement> stack = redoHistory.get(sp.getUUID());
+        if (stack == null || stack.isEmpty()) {
+            sp.sendSystemMessage(Component.literal("[Architect] Nothing to redo.").withStyle(ChatFormatting.GRAY), true);
+            return false;
+        }
+        Placement p = stack.peek();
+        if (!sp.level().dimension().equals(p.dimension())) {
+            sp.sendSystemMessage(Component.literal("[Architect] That redo belongs to another dimension.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        ServerLevel level = (ServerLevel) sp.level();
+
+        // Work out exactly which positions can be re-applied before charging the
+        // player, then consume only that many blocks.
+        List<Integer> indices = new ArrayList<>();
+        for (int i = 0; i < p.positions().size(); i++) {
+            BlockPos pos = p.positions().get(i);
+            if (!level.isLoaded(pos)) continue;
+            if (RelicboundMod.EVENTS.isProtectedEventBlock(pos)) continue;
+            if (!RelicboundMod.TOURNAMENTS.canModifyBlock(sp, pos)) continue;
+            BlockState current = level.getBlockState(pos);
+            if (current.getBlock() != p.previous().get(i).getBlock()) continue;
+            // Never silently wipe a container/functional block that holds data.
+            if (level.getBlockEntity(pos) != null && p.placed().get(i).getBlock() != current.getBlock()) continue;
+            indices.add(i);
+        }
+        if (indices.isEmpty()) {
+            sp.sendSystemMessage(Component.literal("[Architect] Nothing to redo here.")
+                    .withStyle(ChatFormatting.GRAY), true);
+            return false;
+        }
+        int needed = p.material() != null ? indices.size() : 0;
+        if (needed > 0 && !sp.isCreative() && countBlocks(sp, p.material()) < needed) {
+            sp.sendSystemMessage(Component.literal("[Architect] Not enough " + p.material().getName().getString() + " to redo.")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
+        stack.pop();
+        if (needed > 0) {
+            consumeBlocks(sp, p.material(), needed);
+        }
+        int placed = 0;
+        for (int i : indices) {
+            BlockPos pos = p.positions().get(i);
+            if (level.setBlock(pos, p.placed().get(i), 3)) placed++;
+        }
+        // Refund anything that could not actually be re-placed.
+        if (needed > placed) {
+            for (int i = 0; i < needed - placed; i++) giveBlockBack(sp, p.material());
+        }
+        undoHistory.computeIfAbsent(sp.getUUID(), k -> new ArrayDeque<>()).push(p);
+        level.playSound(null, sp.blockPosition(), SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 0.5f, 1.4f);
+        sp.sendSystemMessage(Component.literal("[Architect] Redid " + placed + " block(s).")
+                .withStyle(ChatFormatting.AQUA), true);
+        return true;
+    }
+
+    /** Middle-click pick: while holding the Scepter, copy the targeted block as the build material. */
+    public ItemStack onPickBlock(ServerPlayer sp, BlockPos pos, BlockState state) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return null;
+        if (getRelicType(sp.getMainHandItem()) != RelicType.ARCHITECT_SCEPTER) return null;
+        if (state == null || state.isAir()) return ItemStack.EMPTY;
+        if (isForbiddenMaterial(state.getBlock())) {
+            sp.sendSystemMessage(Component.literal("[Architect] That block cannot be used as a building material.")
+                    .withStyle(ChatFormatting.RED), true);
+            return ItemStack.EMPTY;
+        }
+        BuildConfig c = config(sp);
+        c.material = state.getBlock();
+        sp.sendSystemMessage(Component.literal("[Architect] Material: " + state.getBlock().getName().getString())
+                .withStyle(ChatFormatting.AQUA), true);
+        syncBuilderState(sp, false, "Material: " + state.getBlock().getName().getString());
+        return ItemStack.EMPTY;
+    }
+
+    public void openBuilderMenu(ServerPlayer sp) {
+        syncBuilderState(sp, true, "");
+    }
+
+    public void syncBuilderState(ServerPlayer sp) {
+        syncBuilderState(sp, false, "");
+    }
+
+    /**
+     * Pushes the authoritative builder configuration to the client GUI and the
+     * ghost preview. Safe to call often; clients without the mod simply ignore it.
+     */
+    public void syncBuilderState(ServerPlayer sp, boolean open, String status) {
+        if (!ServerPlayNetworking.canSend(sp, ArchitectSyncPayload.TYPE)) return;
+        BuildConfig c = config(sp);
+        Block material = selectedBuildBlock(sp);
+        String materialId = material == null ? "" : BuiltInRegistries.BLOCK.getKey(material).toString();
+        int materialCount = material == null || sp.isCreative() ? -1 : countBlocks(sp, material);
+        ServerPlayNetworking.send(sp, new ArchitectSyncPayload(
+                materialId,
+                materialCount,
+                c.shape.ordinal(),
+                c.size,
+                c.mode.ordinal(),
+                c.preview,
+                posString(c.fillA),
+                posString(c.fillB),
+                open,
+                status == null ? "" : status
+        ));
+    }
+
+    /** Handles a button press from the client Architect GUI. */
+    public void handleArchitectAction(ServerPlayer sp, String action) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return;
+        if (action == null || action.isEmpty()) return;
+        if (action.equals("relic_key")) {
+            handleRelicKey(sp);
+            return;
+        }
+        if (getRelicType(sp.getMainHandItem()) != RelicType.ARCHITECT_SCEPTER) return;
+
+        BuildConfig c = config(sp);
+        String status;
+        try {
+            if (action.startsWith("shape:")) {
+                BuildShape shape = BuildShape.valueOf(action.substring("shape:".length()));
+                c.shape = shape;
+                c.fillA = null;
+                c.fillB = null;
+                status = "Shape: " + shape.label;
+            } else if (action.startsWith("size:")) {
+                int size = Integer.parseInt(action.substring("size:".length()));
+                if (size != 1 && size != 3 && size != 5 && size != 7) return;
+                c.size = size;
+                status = "Size: " + size;
+            } else if (action.startsWith("mode:")) {
+                BuildMode mode = BuildMode.valueOf(action.substring("mode:".length()));
+                c.mode = mode;
+                status = "Mode: " + mode.label;
+            } else {
+                switch (action) {
+                    case "undo" -> {
+                        undo(sp);
+                        status = "Undo";
+                    }
+                    case "redo" -> {
+                        redo(sp);
+                        status = "Redo";
+                    }
+                    case "clear_fill" -> {
+                        c.fillA = null;
+                        c.fillB = null;
+                        status = "Fill corners cleared";
+                    }
+                    case "preview" -> {
+                        c.preview = !c.preview;
+                        status = "Ghost preview " + (c.preview ? "ON" : "OFF");
+                    }
+                    case "material_clear" -> {
+                        c.material = null;
+                        status = "Material: offhand / inventory";
+                    }
+                    case "close" -> {
+                        syncBuilderState(sp, false, "");
+                        return;
+                    }
+                    default -> {
+                        return;
+                    }
+                }
+            }
+        } catch (IllegalArgumentException e) {
+            return;
+        }
+        syncBuilderState(sp, false, status);
+    }
+
+    private void handleRelicKey(ServerPlayer sp) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return;
+        if (sp.isDeadOrDying() || sp.isSpectator()) return;
+        if (RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())) return;
+        if (!canUseRelic(sp)) return;
+        ServerLevel sl = (ServerLevel) sp.level();
+        RelicType main = getRelicType(sp.getMainHandItem());
+        if (main == RelicType.ARCHITECT_SCEPTER) {
+            openBuilderMenu(sp);
+            return;
+        }
+        // Shift+R always means Updraft, even while holding a combat relic in the main hand.
+        if (sp.isShiftKeyDown()
+                && getRelicType(sp.getItemBySlot(EquipmentSlot.FEET)) == RelicType.ZEPHYR_BOOTS) {
+            triggerZephyrUpdraft(sp, sl);
+            return;
+        }
+        if (weapons.handleAbility(sp, sl)) return;
+        if (getRelicType(sp.getItemBySlot(EquipmentSlot.FEET)) == RelicType.ZEPHYR_BOOTS) {
+            triggerZephyrUpdraft(sp, sl);
+        }
+    }
+
+    private boolean triggerZephyrUpdraft(ServerPlayer sp, ServerLevel sl) {
+        if (sp == null || ProgressionGuard.isActionLocked(sp)) return false;
+        if (sp.isDeadOrDying() || sp.isSpectator()) return false;
+        if (RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())) return false;
+        RelicType boots = RelicType.ZEPHYR_BOOTS;
+        if (!checkCooldown(sp, boots.ability2CooldownKey, boots.ability2CooldownSec())) return false;
+        GrimExemption.grant(sp);
+        sp.setDeltaMovement(0, ZEPHYR.d("updraft.velocity"), 0);
+        sp.hurtMarked = true;
+        sp.resetFallDistance();
+        sp.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, ZEPHYR.i("updraft.slow_falling_ticks"), 0, true, false, true));
+        sl.sendParticles(ParticleTypes.GUST, sp.getX(), sp.getY() + 0.2, sp.getZ(), 18, 0.4, 0.1, 0.4, 0.08);
+        sl.sendParticles(ParticleTypes.CLOUD, sp.getX(), sp.getY() + 0.2, sp.getZ(), 12, 0.3, 0.1, 0.3, 0.06);
+        sl.playSound(null, sp.blockPosition(), SoundEvents.BREEZE_WIND_CHARGE_BURST.value(),
+                SoundSource.PLAYERS, 1.0f, 0.9f);
+        return true;
+    }
+
+    private BuildConfig config(ServerPlayer sp) {
+        return buildConfigs.computeIfAbsent(sp.getUUID(), k -> new BuildConfig());
+    }
+
+    private String materialLabel(ServerPlayer sp) {
+        Block b = selectedBuildBlock(sp);
+        if (b == null) return "none";
+        return b.getName().getString() + (sp.isCreative() ? "" : " x" + countBlocks(sp, b));
+    }
+
+    private static long volume(BlockPos a, BlockPos b) {
+        long dx = Math.abs(a.getX() - b.getX()) + 1L;
+        long dy = Math.abs(a.getY() - b.getY()) + 1L;
+        long dz = Math.abs(a.getZ() - b.getZ()) + 1L;
+        return dx * dy * dz;
+    }
+
+    private void previewBox(ServerLevel level, BlockPos a, BlockPos b, ParticleOptions particle) {
+        if (!RelicboundMod.CONFIG.builderPreviewParticles) return;
+        AABB box = new AABB(
+                Math.min(a.getX(), b.getX()), Math.min(a.getY(), b.getY()), Math.min(a.getZ(), b.getZ()),
+                Math.max(a.getX(), b.getX()) + 1.0, Math.max(a.getY(), b.getY()) + 1.0, Math.max(a.getZ(), b.getZ()) + 1.0
+        );
+        double x1 = box.minX, y1 = box.minY, z1 = box.minZ;
+        double x2 = box.maxX, y2 = box.maxY, z2 = box.maxZ;
+        drawLine(level, particle, x1, y1, z1, x2, y1, z1);
+        drawLine(level, particle, x2, y1, z1, x2, y1, z2);
+        drawLine(level, particle, x2, y1, z2, x1, y1, z2);
+        drawLine(level, particle, x1, y1, z2, x1, y1, z1);
+        drawLine(level, particle, x1, y2, z1, x2, y2, z1);
+        drawLine(level, particle, x2, y2, z1, x2, y2, z2);
+        drawLine(level, particle, x2, y2, z2, x1, y2, z2);
+        drawLine(level, particle, x1, y2, z2, x1, y2, z1);
+        drawLine(level, particle, x1, y1, z1, x1, y2, z1);
+        drawLine(level, particle, x2, y1, z1, x2, y2, z1);
+        drawLine(level, particle, x2, y1, z2, x2, y2, z2);
+        drawLine(level, particle, x1, y1, z2, x1, y2, z2);
+    }
+
+    private void drawLine(ServerLevel level, ParticleOptions particle,
+                          double x1, double y1, double z1, double x2, double y2, double z2) {
+        double dx = x2 - x1, dy = y2 - y1, dz = z2 - z1;
+        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        int steps = Math.min(64, Math.max(2, (int) (dist * 3)));
+        for (int i = 0; i <= steps; i++) {
+            double t = i / (double) steps;
+            level.sendParticles(particle, x1 + dx * t, y1 + dy * t, z1 + dz * t, 1, 0, 0, 0, 0);
+        }
+    }
+
+    private static String fmt(BlockPos p) {
+        return "(" + p.getX() + ", " + p.getY() + ", " + p.getZ() + ")";
+    }
+
+    private static String posString(BlockPos p) {
+        return p == null ? "" : p.getX() + "," + p.getY() + "," + p.getZ();
+    }
+
+    // ------------------------------------------------------------------
+    // HUD status
+    // ------------------------------------------------------------------
+
+    public String getStatusLine(ServerPlayer sp) {
+        long now = System.currentTimeMillis();
+        RelicType main = getRelicType(sp.getMainHandItem());
+        boolean mythic = isMythicStack(sp.getMainHandItem());
+
+        if (main == RelicType.ARCHITECT_SCEPTER) {
+            BuildConfig c = config(sp);
+            String fill = c.fillA != null ? " | A " + fmt(c.fillA) : "";
+            return c.shape.label + " " + c.size + " | " + c.mode.label + " | " + materialLabel(sp) + fill;
+        }
+        if (main == RelicType.BLOODFANG_MACE) {
+            int max = 0;
+            for (CinderState s : cinder.values()) {
+                if (now <= s.expiry()) max = Math.max(max, s.stacks());
+            }
+            int thresh = BLOODFANG.i("cinder.base_hits", mythic);
+            return "Cinder: " + max + "/" + thresh + " | " + weapons.statusLine(sp, main, mythic);
+        }
+        if (main == RelicType.SOULREAPER_BOW || getRelicType(sp.getOffhandItem()) == RelicType.SOULREAPER_BOW) {
+            int marked = 0;
+            for (Long until : soulMarks.values()) if (until > now) marked++;
+            return "Marked: " + marked + " | " + weapons.statusLine(sp, RelicType.SOULREAPER_BOW, mythic);
+        }
+        if (main == RelicType.FORGEHEART) {
+            return sp.isShiftKeyDown() ? "Forgeheart: normal mining" : "Forgeheart: fell + auto-smelt";
+        }
+        if (main != null) {
+            String line = weapons.statusLine(sp, main, mythic);
+            if (!line.isEmpty()) return line;
+        }
+        if (getRelicType(sp.getItemBySlot(EquipmentSlot.FEET)) == RelicType.ZEPHYR_BOOTS) {
+            return "Updraft: ready";
+        }
+        return "";
+    }
+}

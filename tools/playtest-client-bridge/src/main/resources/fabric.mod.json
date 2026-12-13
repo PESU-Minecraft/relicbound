@@ -1,0 +1,23 @@
+{
+	"schemaVersion": 1,
+	"id": "relicbound_playtest_bridge",
+	"version": "0.1.0",
+	"name": "Relicbound Playtest Client Bridge",
+	"description": "Dev-only headless client JSON bridge for Relicbound staging playtests. Never ships in the production pack.",
+	"authors": [
+		"Relicbound Playtest Tooling"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.relicbound.playtest.PlaytestClientBridgeMod"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

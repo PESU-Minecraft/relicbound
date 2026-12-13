@@ -1,0 +1,45 @@
+{
+	"schemaVersion": 1,
+	"id": "relicbound",
+	"version": "${version}",
+	"name": "Relicbound",
+	"description": "Hourly tiered Relicbound Events, Boss Raid Zones, 10 Server-Unique Relics, and Opt-In Tournaments for SMPs.",
+	"authors": [
+		"Turbo"
+	],
+	"license": "MIT",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.relicbound.RelicboundMod"
+		],
+		"client": [
+			"com.relicbound.RelicboundClientMod"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.2",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"waystones": "*",
+		"travelersbackpack": "*",
+		"grimac": "*",
+		"endrem": "*",
+		"mes": "*",
+		"moogs_end_structures": "*",
+		"repurposed_structures": "*",
+		"mr_dungeons_andtaverns": "*",
+		"dungeons_and_taverns": "*",
+		"betterend": "*",
+		"betternether": "*",
+		"biomesoplenty": "*",
+		"bettercombat": "*",
+		"lootr": "*"
+	},
+	"mixins": [
+		"relicbound.mixins.json"
+	]
+}

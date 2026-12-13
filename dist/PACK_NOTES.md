@@ -1,0 +1,108 @@
+# PESU MC S4 26.2 — Pack Notes (A3 packaging)
+
+- **Pack:** `dist/PESU-MC-S4-26.2.mrpack`
+- **Version ID:** `26.2-s4-1.8.0` (repacked archive; `modrinth.index.json` matches the shipped `.mrpack`)
+- **Minecraft:** 26.2, Fabric Loader 0.20.1
+- **Contents:** `modrinth.index.json` + `overrides/` (70 indexed files: 61 mods, 4 resource packs, 5 shader packs)
+
+> **Archive state:** this revision updates `pack/extracted/` and repacks
+> `dist/PESU-MC-S4-26.2.mrpack` (`26.2-s4-1.8.0`) with the rebuilt
+> `relicbound-1.0.0.jar` (Wave 2 convergence: duels/1v1, queues, parties, kit editor,
+> wager escrow, bracket PvP, LOKA damage hook, plus the four progression/action
+> lockdown mixins and the native `relicbound:parkour` void dimension). The shipped
+> archive is current.
+
+## Mods replaced
+
+| Mod | Old | New | Modrinth version | Reason |
+| --- | --- | --- | --- | --- |
+| BadOptimizations | 3.0.1 (`BadOptimizations-3.0.1-26.1-4.jar`) | 3.0.2 (`BadOptimizations-3.0.2-26.1-4.jar`) | `Yvs8Kmgr` (project `g96Z4WVZ`), release | 3.0.2 is a release build listing MC 26.2; 3.0.1 was the prior build. The upstream filename still says `26.1-4` but the version metadata covers 26.1–26.4 and the jar requires `minecraft >=26.1`. |
+| Moog's End Structures | 2.1.1 (`universal-1.21`) | 2.2.1 (`MoogsEndStructures-universal-1.21-2.2.1.jar`) | `dhC9IOqq` (project `r4PuRGfV`), release | 2.1.1 only listed 1.21–1.21.11. 2.2.1 explicitly lists 26.2. Requires `moogs_structures >=4.1.0`; the pack already has 4.1.0, so the library was left unchanged. |
+
+New downloads and hashes:
+
+- BadOptimizations 3.0.2
+  - URL: https://cdn.modrinth.com/data/g96Z4WVZ/versions/Yvs8Kmgr/BadOptimizations-3.0.2-26.1-4.jar
+  - sha1 `074b20e416206e11713fd98ede0e770bf3530146`
+  - sha512 `717e0f5c2ff2cad37a796c08e3907e47ffb0ee936570bab5999a8b24e12c44323d00281c6070c0f363ebcdebd71627549fe80cf148e803669c78626409a30dc0`
+- Moog's End Structures 2.2.1
+  - URL: https://cdn.modrinth.com/data/r4PuRGfV/versions/dhC9IOqq/MoogsEndStructures-universal-1.21-2.2.1.jar
+  - sha1 `add5fd8b7d9ddcbf37b3cdc84c818b198843beb7`
+  - sha512 `a7c8f9ee1e9bd4abb6a3ac8e74b7b23b23a511b4df6e576d742ca3933f93e2ea1d802f1af71ee3a05cd4b9dbb33f54d8d7b07a005463aab0e7231643810b6ee5`
+
+**Mods dropped:** none. Both replacements had stable 26.2 builds.
+
+## Client FPS additions (26.2 Fabric)
+
+All six are client-only (`server_side = unsupported`, except Krypton which is
+client-optional/server-optional) and were checked against the already-bundled Sodium
+`0.9.2+mc26.2`, Iris `1.11.4+mc26.2`, Cloth Config `26.2.155`, and Fabric API
+`0.161.1+26.2`.
+
+| Mod | Jar | Modrinth version | Direct download | SHA-256 |
+| --- | --- | --- | --- | --- |
+| ImmediatelyFast | `ImmediatelyFast-Fabric-1.16.5+26.2.jar` | `pMWERcSu` (`1.16.5+26.2`, release) | https://cdn.modrinth.com/data/5ZwdcRci/versions/pMWERcSu/ImmediatelyFast-Fabric-1.16.5%2B26.2.jar | `85cd8d19bc97b9f2af339897f84ac26af16ab31baa0602689edcfa19dfc1b3e9` |
+| More Culling | `moreculling-fabric-26.2-1.8.2.jar` | `Qc7V2eKG` (`1.8.2`, release) | https://cdn.modrinth.com/data/51shyZVL/versions/Qc7V2eKG/moreculling-fabric-26.2-1.8.2.jar | `eb345dc2ac3785b146e98ac3ef7b3893561ba110c7d7888d52d1bf65d5109d8f` |
+| Sodium Extra | `sodium-extra-fabric-0.9.5+mc26.2.jar` | `GJjGKm2A` (`0.9.5+mc26.2`, release) | https://cdn.modrinth.com/data/PtjYWJkn/versions/GJjGKm2A/sodium-extra-fabric-0.9.5%2Bmc26.2.jar | `f1967b4117afff8becc3abc613e9638adb5c376051e09d61e945efb594df810c` |
+| Reese's Sodium Options | `reeses-sodium-options-fabric-2.2.6+mc26.2.jar` | `py1X8ZGN` (`2.2.6+mc26.2`, release) | https://cdn.modrinth.com/data/Bh37bMuy/versions/py1X8ZGN/reeses-sodium-options-fabric-2.2.6%2Bmc26.2.jar | `194fd6fcec4d1b04fb9c1b9966c92ed14f1bd6aea9332a023cbcb307e0012fcb` |
+| Krypton | `krypton-0.3.1.jar` | `5WeL0Nkz` (`0.3.1`, release) | https://cdn.modrinth.com/data/fQEb0iXm/versions/5WeL0Nkz/krypton-0.3.1.jar | `5ea8901561973d29e51e751469d52d92100f348ab461e1186f67012e93420c48` |
+| Ixeris | `Ixeris-4.7.0+26.2-fabric.jar` | `GHFz19oD` (`4.7.0+26.2-fabric`, release) | https://cdn.modrinth.com/data/p8RJPJIC/versions/GHFz19oD/Ixeris-4.7.0%2B26.2-fabric.jar | `eee8bd4134d23576d8f356a2cd11e835cf6dafe7bc486ebaa247e6d60248545f` |
+
+New nested mod IDs introduced by these jars and added to `allowedModIds`:
+`conditional-mixin`, `conditional_mixin` (provided by More Culling's nested
+`conditional-mixin-fabric-0.6.3`), `mixinsquared` (More Culling), `krypton` +
+`com_velocitypowered_velocity-native` (Krypton), and
+`me_flashyreese_mods_greenlight-api` (Sodium Extra). More Culling also needs the bundled
+Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
+
+### Client candidates skipped
+
+| Candidate | Reason |
+| --- | --- |
+| Sodium Extra `0.9.6+mc26.2` | `fabric.mod.json` pins `sodium = 0.9.4+mc26.2`; the pack ships Sodium `0.9.2+mc26.2`. `0.9.5+mc26.2` is the newest build that accepts Sodium `0.9.2` and is what we ship. |
+| Reese's Sodium Options `2.2.9` | Pins `sodium = 0.9.4+mc26.2`; `2.2.6` is the newest build that pins `sodium = 0.9.2+mc26.2` and is what we ship. |
+| Particle Core | Its nested `conditional-mixin` `0.5.1` collides with More Culling's nested `conditional-mixin` `0.6.3` (duplicate mod ID, Fabric refuses to boot), and it also needs Fabric Language Kotlin + Fzzy Config on the client. Skipped rather than dropping More Culling. |
+| Sodium upgrade to `0.9.4` | Would satisfy Sodium Extra `0.9.6`, but replacing the reviewed Sodium jar changes an existing allowlist hash outside this change's scope. The 0.9.2-compatible Sodium Extra/Reese's builds avoid that churn. |
+
+
+## Environment change
+
+- `mods/AmbientSounds_FABRIC_v6.3.6_mc26.2.jar`: `env.client` changed from `required` to **`optional`**. `env.server` remains `unsupported` as-is.
+
+## Added client overrides
+
+- `overrides/options.txt`
+  - Graphics: fancy graphics, 12 chunks render / 8 simulation, 120 FPS cap, VSync off, fancy clouds, all particles, 4× mipmaps, auto GUI scale, 1.0 entity distance.
+  - Resource packs pre-enabled in this order (bottom → top):
+    1. `Better Lanterns v1.4.0 - 26.2+26.3.zip`
+    2. `Fancy_Beds-v4.2.zip`
+    3. `FreshAnimations_v1.11.2_26.1+.zip`
+    4. `FA+All_Extensions-v1.10.2.zip`
+  - Fresh Animations Extensions is above the Fresh Animations base pack, as its author requires.
+- `overrides/servers.dat`
+  - One entry: name **"PESU MC S4 (PLACEHOLDER - set address)"**, address **`play.example.invalid`**.
+  - **No real server address exists anywhere in the repository.** `run/server.properties` has an empty `server-ip` and only the default MOTD. Replace this placeholder before distribution.
+- `overrides/config/waystones-common.toml`
+  - Only the client presentation option `[client] disableTextGlow = false` is pinned. Gameplay costs/cooldowns/visibility stay server-side at defaults.
+- `overrides/config/bettercombat/client.json5`
+  - Pins Better Combat 3.2.2 client defaults, with weapon trails and HUD attack-range hints enabled, swing sound at 100.
+
+## Verification
+
+- **Download + hash check:** 70/70 files downloaded from `downloads[0]`, all sha1, sha512 and byte sizes match `modrinth.index.json`. 0 dead URLs, 0 mismatches (see `pack/verification.json`).
+- **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` → **No errors detected** (repacked `26.2-s4-1.8.0` archive).
+- **Pack archive:** sha256 `1eed29bd49a664ac6de634390c4491616b49828d747512756fd0c9eab765ed30`, sha512 `2dc455bc128740ff7eaa1625a2d3c0bf5de659c8a79a5f74fcb10080bdfd659b9628540daa94b54fcff2a97fd91ff8333a49ed2eb0a3a3217effcb962843d0eb`, size 1,416,067 bytes.
+- **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` at pack time (all five shipped copies share the same SHA-256):
+  - sha1 `49da674423728ded4d653153977247153ac23515`
+  - sha256 `6cfea9a43988dec55ef73538673362dd37f9c22cf40d5da5a50209c039aa46cf`
+  - sha512 `14284bfc70fd2f1ece5f6c41c8ac46ba2c08d1d6547367329c368cd35f7132fda95c97f988635717faf8284259f25491404f36534b1d955b3b71f65628fca2cc`
+  - size `1499891` bytes
+- **Installer test:** **unavailable** — `mrpack-install`, `prism`/`prism-launcher`, `packwiz`, and `multimc` are not installed in this environment.
+- Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.
+- **Final build:** repacked with the Workstream 2B hardened jar (mixin plugin, strict-whitelist subset tests, `JsonSaveQueue` resume) plus the `/spec` + `/duel spectate` command fix and atomic party queueing. `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.
+
+## Remaining manual steps
+
+1. **Server address:** replace `play.example.invalid` in `overrides/servers.dat` (or ask A1/organizers for the real address) and repack.
+2. **Future code changes:** copy `build/libs/relicbound-1.0.0.jar` to `overrides/mods/relicbound-1.0.0.jar`, refresh the hashes in `dist/pack-verification.json`, `server/mods-manifest.tsv`, `server/client-allowlist-sha256.tsv` and `server/config/relicbound.json`, then rezip.
+3. **Resource-pack/order and shader check in-game:** options pre-enable the three packs above; shaders are installed but none is selected so the first launch is safe on low-end GPUs.

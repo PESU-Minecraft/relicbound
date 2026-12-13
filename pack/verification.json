@@ -1,0 +1,1001 @@
+{
+  "indexVersion": "26.2-s4-1.8.0",
+  "total": 70,
+  "passed": 70,
+  "failed": 0,
+  "results": [
+    {
+      "path": "mods/AmbientSounds_FABRIC_v6.3.6_mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/fM515JnW/versions/jGlT0HRa/AmbientSounds_FABRIC_v6.3.6_mc26.2.jar",
+      "expected": {
+        "sha1": "b4fa62c189907192933fae4853eeebeb6d57d836",
+        "sha512": "02163deeee68e4d7b884dd99efa90220ab3197616edbd305a6fabb0bf9b0ac61c74af97d1fa534155a71034736df2daa3cd384d207c964c7b78205a16b168e06"
+      },
+      "expectedSize": 84821411,
+      "ok": true,
+      "sha1": "b4fa62c189907192933fae4853eeebeb6d57d836",
+      "sha512": "02163deeee68e4d7b884dd99efa90220ab3197616edbd305a6fabb0bf9b0ac61c74af97d1fa534155a71034736df2daa3cd384d207c964c7b78205a16b168e06",
+      "size": 84821411,
+      "problems": []
+    },
+    {
+      "path": "mods/BadOptimizations-3.0.2-26.1-4.jar",
+      "url": "https://cdn.modrinth.com/data/g96Z4WVZ/versions/Yvs8Kmgr/BadOptimizations-3.0.2-26.1-4.jar",
+      "expected": {
+        "sha1": "074b20e416206e11713fd98ede0e770bf3530146",
+        "sha512": "717e0f5c2ff2cad37a796c08e3907e47ffb0ee936570bab5999a8b24e12c44323d00281c6070c0f363ebcdebd71627549fe80cf148e803669c78626409a30dc0"
+      },
+      "expectedSize": 75769,
+      "ok": true,
+      "sha1": "074b20e416206e11713fd98ede0e770bf3530146",
+      "sha512": "717e0f5c2ff2cad37a796c08e3907e47ffb0ee936570bab5999a8b24e12c44323d00281c6070c0f363ebcdebd71627549fe80cf148e803669c78626409a30dc0",
+      "size": 75769,
+      "problems": []
+    },
+    {
+      "path": "mods/BiomesOPlenty-fabric-26.2-26.2.0.0.28.jar",
+      "url": "https://cdn.modrinth.com/data/HXF82T3G/versions/MNZPk6V0/BiomesOPlenty-fabric-26.2-26.2.0.0.28.jar",
+      "expected": {
+        "sha1": "bf43109e92b00d81b98e28121dc75c513caff6d0",
+        "sha512": "78308db65ecc3c75065adb227e678c8ee3edefe934cbe9e66a9887bab4fea40fd97f7be985dca144760371aee83cebb083cb799f21c3683adc972eb8384b71fa"
+      },
+      "expectedSize": 23252511,
+      "ok": true,
+      "sha1": "bf43109e92b00d81b98e28121dc75c513caff6d0",
+      "sha512": "78308db65ecc3c75065adb227e678c8ee3edefe934cbe9e66a9887bab4fea40fd97f7be985dca144760371aee83cebb083cb799f21c3683adc972eb8384b71fa",
+      "size": 23252511,
+      "problems": []
+    },
+    {
+      "path": "mods/Clumps-fabric-26.2-26.2.1.jar",
+      "url": "https://cdn.modrinth.com/data/Wnxd13zP/versions/dEMopoOJ/Clumps-fabric-26.2-26.2.1.jar",
+      "expected": {
+        "sha1": "98e368bacc9d1a607be81d02f78f9afe913e7cfe",
+        "sha512": "a57044f0c9a07b19cd38b85528fd6b3958600c3ed1568d8a7ce32a7a473570362861ef433be4f23b02a43c05d658e9a5a71f9218fbdb963ae76a1714a0439fbe"
+      },
+      "expectedSize": 19950,
+      "ok": true,
+      "sha1": "98e368bacc9d1a607be81d02f78f9afe913e7cfe",
+      "sha512": "a57044f0c9a07b19cd38b85528fd6b3958600c3ed1568d8a7ce32a7a473570362861ef433be4f23b02a43c05d658e9a5a71f9218fbdb963ae76a1714a0439fbe",
+      "size": 19950,
+      "problems": []
+    },
+    {
+      "path": "mods/Controlling-fabric-26.2-26.2.4.jar",
+      "url": "https://cdn.modrinth.com/data/xv94TkTM/versions/sZHXONgm/Controlling-fabric-26.2-26.2.4.jar",
+      "expected": {
+        "sha1": "fb95a0c2ef8aad5c5f846aabfca11d86fa4d527f",
+        "sha512": "27147edf57915d88db8d2cbda8a54e97f4dd36bb7379e191d6fec67fe2c42f8f1f96d75a5afc8b84c9177661089ec28f0e89b519321e5d2fcf512a3df27e22c4"
+      },
+      "expectedSize": 86209,
+      "ok": true,
+      "sha1": "fb95a0c2ef8aad5c5f846aabfca11d86fa4d527f",
+      "sha512": "27147edf57915d88db8d2cbda8a54e97f4dd36bb7379e191d6fec67fe2c42f8f1f96d75a5afc8b84c9177661089ec28f0e89b519321e5d2fcf512a3df27e22c4",
+      "size": 86209,
+      "problems": []
+    },
+    {
+      "path": "mods/CreativeCore_FABRIC_v2.14.16_mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/OsZiaDHq/versions/SI6rsPDj/CreativeCore_FABRIC_v2.14.16_mc26.2.jar",
+      "expected": {
+        "sha1": "c9189bb8b0f760d3b84e73b77cf81ca809399c3d",
+        "sha512": "627a0821c5d833a5bc2fe8dee7c00ef67a6e6c69ddddeed5049c70883597956181778c30c143e1fcd201939c47b806de6a5aeee65b024342c0ff1a094db59a33"
+      },
+      "expectedSize": 1396350,
+      "ok": true,
+      "sha1": "c9189bb8b0f760d3b84e73b77cf81ca809399c3d",
+      "sha512": "627a0821c5d833a5bc2fe8dee7c00ef67a6e6c69ddddeed5049c70883597956181778c30c143e1fcd201939c47b806de6a5aeee65b024342c0ff1a094db59a33",
+      "size": 1396350,
+      "problems": []
+    },
+    {
+      "path": "mods/ExplorersCompass-26.2-2.5.1-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/RV1qfVQ8/versions/z6auypou/ExplorersCompass-26.2-2.5.1-fabric.jar",
+      "expected": {
+        "sha1": "1cfd8ac4c5e86e8a7ef4259057616d0c99ce9827",
+        "sha512": "f8f4c9a55ba2678e908352c17368272b26bbf159c78dd94bf799feb4d51f9c3cb8c201cd69ff8bf079f509acdb9ab9e19e9aaa4275e4ce4d881084ed8e6ebd77"
+      },
+      "expectedSize": 176869,
+      "ok": true,
+      "sha1": "1cfd8ac4c5e86e8a7ef4259057616d0c99ce9827",
+      "sha512": "f8f4c9a55ba2678e908352c17368272b26bbf159c78dd94bf799feb4d51f9c3cb8c201cd69ff8bf079f509acdb9ab9e19e9aaa4275e4ce4d881084ed8e6ebd77",
+      "size": 176869,
+      "problems": []
+    },
+    {
+      "path": "mods/ForgeConfigAPIPort-v26.2.1-mc26.2.x-Fabric.jar",
+      "url": "https://cdn.modrinth.com/data/ohNO6lps/versions/rSd3GiG8/ForgeConfigAPIPort-v26.2.1-mc26.2.x-Fabric.jar",
+      "expected": {
+        "sha1": "a4083de0d8e0c19b993d21f7a576216efb5ceb23",
+        "sha512": "948b8d83de61a11aad2fc0bb0744a8b4848c9b2f0663c9aa015389d9560b3fa78518e609c44ec90278de0e159a92ebd721ccbdebb453aa455c353e5cd19413bf"
+      },
+      "expectedSize": 609550,
+      "ok": true,
+      "sha1": "a4083de0d8e0c19b993d21f7a576216efb5ceb23",
+      "sha512": "948b8d83de61a11aad2fc0bb0744a8b4848c9b2f0663c9aa015389d9560b3fa78518e609c44ec90278de0e159a92ebd721ccbdebb453aa455c353e5cd19413bf",
+      "size": 609550,
+      "problems": []
+    },
+    {
+      "path": "mods/GlitchCore-fabric-26.2-26.2.0.0.0.jar",
+      "url": "https://cdn.modrinth.com/data/s3dmwKy5/versions/SDUCBYRU/GlitchCore-fabric-26.2-26.2.0.0.0.jar",
+      "expected": {
+        "sha1": "5e7b26c4cced1cce7784d811dfc91e69a54679c5",
+        "sha512": "b3c7a07bd6b2b636e125b0d6541d6cb9b3c6f94d8032a50b021a4e95d6d8d0147c57fb4a378e12d0d009b7ea854991710407703efe9207af91cd3d586e50f470"
+      },
+      "expectedSize": 334860,
+      "ok": true,
+      "sha1": "5e7b26c4cced1cce7784d811dfc91e69a54679c5",
+      "sha512": "b3c7a07bd6b2b636e125b0d6541d6cb9b3c6f94d8032a50b021a4e95d6d8d0147c57fb4a378e12d0d009b7ea854991710407703efe9207af91cd3d586e50f470",
+      "size": 334860,
+      "problems": []
+    },
+    {
+      "path": "mods/HangGlider-v26.2.0-mc26.2.x-Fabric.jar",
+      "url": "https://cdn.modrinth.com/data/uHWrqYcS/versions/NAuB0ejr/HangGlider-v26.2.0-mc26.2.x-Fabric.jar",
+      "expected": {
+        "sha1": "368489afc1029b0f63dd822d6d57c88da1f7c133",
+        "sha512": "cac2dbfa5c1cd9d254b8f416d6b745e22751b8599126746a358e59f91aa40da267a8e9c2cfe780daffb2aab80ff00645ff8e932f860bc4a1494248e00ba8adbc"
+      },
+      "expectedSize": 111833,
+      "ok": true,
+      "sha1": "368489afc1029b0f63dd822d6d57c88da1f7c133",
+      "sha512": "cac2dbfa5c1cd9d254b8f416d6b745e22751b8599126746a358e59f91aa40da267a8e9c2cfe780daffb2aab80ff00645ff8e932f860bc4a1494248e00ba8adbc",
+      "size": 111833,
+      "problems": []
+    },
+    {
+      "path": "mods/ImmediatelyFast-Fabric-1.16.5+26.2.jar",
+      "url": "https://cdn.modrinth.com/data/5ZwdcRci/versions/pMWERcSu/ImmediatelyFast-Fabric-1.16.5%2B26.2.jar",
+      "expected": {
+        "sha1": "0286260261591fe77ba0d332d5d5a2d2e868c2c6",
+        "sha512": "5836b089072c0fd796613d42c3bd01c7e401b6ad53de80328bb9d74d585de9be0ff0cfc4d6ffa1ed41008750573b0525eff8c064162a2f724ad16817a8fdaf22"
+      },
+      "expectedSize": 100500,
+      "ok": true,
+      "sha1": "0286260261591fe77ba0d332d5d5a2d2e868c2c6",
+      "sha512": "5836b089072c0fd796613d42c3bd01c7e401b6ad53de80328bb9d74d585de9be0ff0cfc4d6ffa1ed41008750573b0525eff8c064162a2f724ad16817a8fdaf22",
+      "size": 100500,
+      "problems": []
+    },
+    {
+      "path": "mods/Ixeris-4.7.0+26.2-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/p8RJPJIC/versions/GHFz19oD/Ixeris-4.7.0%2B26.2-fabric.jar",
+      "expected": {
+        "sha1": "2327effb6f7f36cc9a9a19d3fbc6c01c761f826f",
+        "sha512": "faeb0674a59c84d37e48608a22dbca8863449fac21af366535aae9ec48fb2ffe6a1cf665e0f5d7742e1602cf476b7b71aac18ddfb6cdf826dbff397d1dd7a576"
+      },
+      "expectedSize": 772364,
+      "ok": true,
+      "sha1": "2327effb6f7f36cc9a9a19d3fbc6c01c761f826f",
+      "sha512": "faeb0674a59c84d37e48608a22dbca8863449fac21af366535aae9ec48fb2ffe6a1cf665e0f5d7742e1602cf476b7b71aac18ddfb6cdf826dbff397d1dd7a576",
+      "size": 772364,
+      "problems": []
+    },
+    {
+      "path": "mods/Jade-mc26.2-Fabric-26.2.11.jar",
+      "url": "https://cdn.modrinth.com/data/nvQzSEkH/versions/ue8CO97w/Jade-mc26.2-Fabric-26.2.11.jar",
+      "expected": {
+        "sha1": "101668371882c3413531025373f5d91b63e26dd0",
+        "sha512": "730e07dd5cbbf850ba0e7fd4852b528867d3e2fc2de63b156c89eee9ee6dd92d882b744f97fe724f2aa0afc5b468577486d9558f80d3e46cc5fa133ba241b9c9"
+      },
+      "expectedSize": 1043764,
+      "ok": true,
+      "sha1": "101668371882c3413531025373f5d91b63e26dd0",
+      "sha512": "730e07dd5cbbf850ba0e7fd4852b528867d3e2fc2de63b156c89eee9ee6dd92d882b744f97fe724f2aa0afc5b468577486d9558f80d3e46cc5fa133ba241b9c9",
+      "size": 1043764,
+      "problems": []
+    },
+    {
+      "path": "mods/MoogsEndStructures-universal-1.21-2.2.1.jar",
+      "url": "https://cdn.modrinth.com/data/r4PuRGfV/versions/dhC9IOqq/MoogsEndStructures-universal-1.21-2.2.1.jar",
+      "expected": {
+        "sha1": "add5fd8b7d9ddcbf37b3cdc84c818b198843beb7",
+        "sha512": "a7c8f9ee1e9bd4abb6a3ac8e74b7b23b23a511b4df6e576d742ca3933f93e2ea1d802f1af71ee3a05cd4b9dbb33f54d8d7b07a005463aab0e7231643810b6ee5"
+      },
+      "expectedSize": 3362389,
+      "ok": true,
+      "sha1": "add5fd8b7d9ddcbf37b3cdc84c818b198843beb7",
+      "sha512": "a7c8f9ee1e9bd4abb6a3ac8e74b7b23b23a511b4df6e576d742ca3933f93e2ea1d802f1af71ee3a05cd4b9dbb33f54d8d7b07a005463aab0e7231643810b6ee5",
+      "size": 3362389,
+      "problems": []
+    },
+    {
+      "path": "mods/MoogsStructureLib-fabric-26.2-4.1.0.jar",
+      "url": "https://cdn.modrinth.com/data/1oUDhxuy/versions/6K6eXcmW/MoogsStructureLib-fabric-26.2-4.1.0.jar",
+      "expected": {
+        "sha1": "48ce5ecacec7d97f4cf3afc371c22b53d6c2b0aa",
+        "sha512": "dcf1a0d7bf5ad1e72e10c5fb4259b7a84e9d4b96e5c41733584f094557881e640f5e16a1558d04fda79dad15c5eb1671cf20956ad644a90dacb10c8f229b1ed9"
+      },
+      "expectedSize": 1178696,
+      "ok": true,
+      "sha1": "48ce5ecacec7d97f4cf3afc371c22b53d6c2b0aa",
+      "sha512": "dcf1a0d7bf5ad1e72e10c5fb4259b7a84e9d4b96e5c41733584f094557881e640f5e16a1558d04fda79dad15c5eb1671cf20956ad644a90dacb10c8f229b1ed9",
+      "size": 1178696,
+      "problems": []
+    },
+    {
+      "path": "mods/MutantMonsters-v26.2.2-mc26.2.x-Fabric.jar",
+      "url": "https://cdn.modrinth.com/data/derP0ten/versions/mFqyzWcy/MutantMonsters-v26.2.2-mc26.2.x-Fabric.jar",
+      "expected": {
+        "sha1": "cb05d50ee59b4536d31166e14e413b3bcb85b1e4",
+        "sha512": "b8f142a1a924bedb01960ebe4918897e077e77fb741e4c53a8032e8ccd099d2dbe844b04753b725b4d6760e5cd92fa5957de413100bd2e5370cf53633ca61da6"
+      },
+      "expectedSize": 1367834,
+      "ok": true,
+      "sha1": "cb05d50ee59b4536d31166e14e413b3bcb85b1e4",
+      "sha512": "b8f142a1a924bedb01960ebe4918897e077e77fb741e4c53a8032e8ccd099d2dbe844b04753b725b4d6760e5cd92fa5957de413100bd2e5370cf53633ca61da6",
+      "size": 1367834,
+      "problems": []
+    },
+    {
+      "path": "mods/NaturesCompass-26.2-2.5.1-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/fPetb5Kh/versions/1X6iEfOy/NaturesCompass-26.2-2.5.1-fabric.jar",
+      "expected": {
+        "sha1": "71f34b90c64cdc25fb24274dd094a7f95549313b",
+        "sha512": "3e596e8cf29f28d2fb827fd8cd1272c7914334f55779f1dcc19df2651dba28a593e2b5178852a55e5114b02e93c276a3b09282d9c174e5e7191ea2c4fc5370f7"
+      },
+      "expectedSize": 232686,
+      "ok": true,
+      "sha1": "71f34b90c64cdc25fb24274dd094a7f95549313b",
+      "sha512": "3e596e8cf29f28d2fb827fd8cd1272c7914334f55779f1dcc19df2651dba28a593e2b5178852a55e5114b02e93c276a3b09282d9c174e5e7191ea2c4fc5370f7",
+      "size": 232686,
+      "problems": []
+    },
+    {
+      "path": "mods/PlayerAnimationLibMerged-1.2.10+mc.26.2.jar",
+      "url": "https://cdn.modrinth.com/data/ha1mEyJS/versions/k2WulxEq/PlayerAnimationLibMerged-1.2.10%2Bmc.26.2.jar",
+      "expected": {
+        "sha1": "2a70f08e0ace6cb1e3dcc83d9d9cd9d15e6b5827",
+        "sha512": "d61553b7fdf1c4f3e441cac136300a9e9ef8e39dcb9c5181ae3820181efd47524da92b530da45f7beb1d3f7f1693567874c7fdc883d4392fee160bc2a82f6866"
+      },
+      "expectedSize": 402213,
+      "ok": true,
+      "sha1": "2a70f08e0ace6cb1e3dcc83d9d9cd9d15e6b5827",
+      "sha512": "d61553b7fdf1c4f3e441cac136300a9e9ef8e39dcb9c5181ae3820181efd47524da92b530da45f7beb1d3f7f1693567874c7fdc883d4392fee160bc2a82f6866",
+      "size": 402213,
+      "problems": []
+    },
+    {
+      "path": "mods/RoughlyEnoughItems-26.2.820.jar",
+      "url": "https://cdn.modrinth.com/data/nfn13YXA/versions/4o0NSIMj/RoughlyEnoughItems-26.2.820.jar",
+      "expected": {
+        "sha1": "a57f1180a72e5f5541ad3cf63a799e95140882e6",
+        "sha512": "4691c4a95fc949919bd80bd568e7b8e5fa67e1bd434584d4789e255157bda20e16862e905a26ab6d68f07bafcaa85aef26c7be09b3b9c25aca96affafdf3277d"
+      },
+      "expectedSize": 2419949,
+      "ok": true,
+      "sha1": "a57f1180a72e5f5541ad3cf63a799e95140882e6",
+      "sha512": "4691c4a95fc949919bd80bd568e7b8e5fa67e1bd434584d4789e255157bda20e16862e905a26ab6d68f07bafcaa85aef26c7be09b3b9c25aca96affafdf3277d",
+      "size": 2419949,
+      "problems": []
+    },
+    {
+      "path": "mods/Searchables-fabric-26.2-1.0.1.jar",
+      "url": "https://cdn.modrinth.com/data/fuuu3xnx/versions/bvFby61J/Searchables-fabric-26.2-1.0.1.jar",
+      "expected": {
+        "sha1": "73c1917f4ff056254c95f50a5acb18d16384139a",
+        "sha512": "342f6b9ddee7391f0f5c30090dc7b7fe0b9638c86b729d3e989360ccdf5e5a85d729decc3e27efcdaeaad6b4696e9dd8fb48391c803d8324195b6f5194761a70"
+      },
+      "expectedSize": 78982,
+      "ok": true,
+      "sha1": "73c1917f4ff056254c95f50a5acb18d16384139a",
+      "sha512": "342f6b9ddee7391f0f5c30090dc7b7fe0b9638c86b729d3e989360ccdf5e5a85d729decc3e27efcdaeaad6b4696e9dd8fb48391c803d8324195b6f5194761a70",
+      "size": 78982,
+      "problems": []
+    },
+    {
+      "path": "mods/TerraBlender-fabric-26.2-26.2.0.0.2.jar",
+      "url": "https://cdn.modrinth.com/data/kkmrDlKT/versions/KQix25Qc/TerraBlender-fabric-26.2-26.2.0.0.2.jar",
+      "expected": {
+        "sha1": "e0c8ebc305b9ca37feb0321bb2fbc909570424bd",
+        "sha512": "2bc1200180e615afe0ba57a6f8cff9a1a46ccc6849fdcf4108cd6000bfccb4b8900b9e168786f69e7fe48ce40a31d95c6b1d9d711768e0e19413ae2c05ef8de0"
+      },
+      "expectedSize": 357527,
+      "ok": true,
+      "sha1": "e0c8ebc305b9ca37feb0321bb2fbc909570424bd",
+      "sha512": "2bc1200180e615afe0ba57a6f8cff9a1a46ccc6849fdcf4108cd6000bfccb4b8900b9e168786f69e7fe48ce40a31d95c6b1d9d711768e0e19413ae2c05ef8de0",
+      "size": 357527,
+      "problems": []
+    },
+    {
+      "path": "mods/alternate-current-mc26.2-1.9.0.jar",
+      "url": "https://cdn.modrinth.com/data/r0v8vy1s/versions/blSBYnpw/alternate-current-mc26.2-1.9.0.jar",
+      "expected": {
+        "sha1": "f065e4422cf1d4d846c8e2b71a49ff748b5c9b2d",
+        "sha512": "319e99db7650ef315ba5b5aa7d1a0bafdaeb07b1d72bd4c14489f4eb450c76c648fe53e3f8a2643ef7e59a8291b3314ded8da7fc4c2468b4c762b8554414b14f"
+      },
+      "expectedSize": 51920,
+      "ok": true,
+      "sha1": "f065e4422cf1d4d846c8e2b71a49ff748b5c9b2d",
+      "sha512": "319e99db7650ef315ba5b5aa7d1a0bafdaeb07b1d72bd4c14489f4eb450c76c648fe53e3f8a2643ef7e59a8291b3314ded8da7fc4c2468b4c762b8554414b14f",
+      "size": 51920,
+      "problems": []
+    },
+    {
+      "path": "mods/appleskin-fabric-mc26.2-3.0.10.jar",
+      "url": "https://cdn.modrinth.com/data/EsAfCjCV/versions/uo5bAN1Y/appleskin-fabric-mc26.2-3.0.10.jar",
+      "expected": {
+        "sha1": "03a635bae2c5a5e66825a35ff130242752054b32",
+        "sha512": "ddf31d8fe239f66760632606221a9ea55d31907a9f7f8667331929cad348457ec2199cb90d410ee1a06e36bafc01a3bf152a06fd3c9b9e46f50841240875832b"
+      },
+      "expectedSize": 181627,
+      "ok": true,
+      "sha1": "03a635bae2c5a5e66825a35ff130242752054b32",
+      "sha512": "ddf31d8fe239f66760632606221a9ea55d31907a9f7f8667331929cad348457ec2199cb90d410ee1a06e36bafc01a3bf152a06fd3c9b9e46f50841240875832b",
+      "size": 181627,
+      "problems": []
+    },
+    {
+      "path": "mods/architectury-fabric-21.2.14.jar",
+      "url": "https://cdn.modrinth.com/data/lhGA9TYQ/versions/h0lxxX0G/architectury-fabric-21.2.14.jar",
+      "expected": {
+        "sha1": "1a054becf6d01d7e1957e760e04189bbd99b41ab",
+        "sha512": "e9ad3c506d032d4f02573e687e744152d5b0a0fb2ae28e0ab4f603bd6fe5e07a74685f4d091654080643bad391f2656e332ad173670423c0da7377516ae82eb0"
+      },
+      "expectedSize": 654032,
+      "ok": true,
+      "sha1": "1a054becf6d01d7e1957e760e04189bbd99b41ab",
+      "sha512": "e9ad3c506d032d4f02573e687e744152d5b0a0fb2ae28e0ab4f603bd6fe5e07a74685f4d091654080643bad391f2656e332ad173670423c0da7377516ae82eb0",
+      "size": 654032,
+      "problems": []
+    },
+    {
+      "path": "mods/balm-fabric-26.2-26.2.0.10.jar",
+      "url": "https://cdn.modrinth.com/data/MBAkmtvl/versions/Rc8wIC7l/balm-fabric-26.2-26.2.0.10.jar",
+      "expected": {
+        "sha1": "1b264ec6ffc5f2a7e6a23906628f472e39f747c5",
+        "sha512": "a16be67911c7aad128b5a3800bb94f311e1a44f3ff4af393b7d3079c141eb9c08bd9798536bdd6c3c390d749838858e4c9afe85ad288e63a6c9b0238b04b4a79"
+      },
+      "expectedSize": 1198150,
+      "ok": true,
+      "sha1": "1b264ec6ffc5f2a7e6a23906628f472e39f747c5",
+      "sha512": "a16be67911c7aad128b5a3800bb94f311e1a44f3ff4af393b7d3079c141eb9c08bd9798536bdd6c3c390d749838858e4c9afe85ad288e63a6c9b0238b04b4a79",
+      "size": 1198150,
+      "problems": []
+    },
+    {
+      "path": "mods/bclib-26.201.6.jar",
+      "url": "https://cdn.modrinth.com/data/BgNRHReB/versions/aCF8UNf2/bclib-26.201.6.jar",
+      "expected": {
+        "sha1": "c926fde87a0bb70fb7d849b6a4fd8529a8dfc217",
+        "sha512": "d8d3aa15cfcd8f907ea1036ba25eacc741af26a643df08798b39bd682ab239ad934dc9ae9cbbf09d64b3bca748328f4fba8d137702532046bcde9e4da6b0da6a"
+      },
+      "expectedSize": 1337181,
+      "ok": true,
+      "sha1": "c926fde87a0bb70fb7d849b6a4fd8529a8dfc217",
+      "sha512": "d8d3aa15cfcd8f907ea1036ba25eacc741af26a643df08798b39bd682ab239ad934dc9ae9cbbf09d64b3bca748328f4fba8d137702532046bcde9e4da6b0da6a",
+      "size": 1337181,
+      "problems": []
+    },
+    {
+      "path": "mods/better-end-26.201.6.jar",
+      "url": "https://cdn.modrinth.com/data/gc8OEnCC/versions/caQSJrrF/better-end-26.201.6.jar",
+      "expected": {
+        "sha1": "6b1d3c3b4bf10c83079d8173892a88e6441edb98",
+        "sha512": "03bad132e702ed8c27209a8e91a34d8442ecc6f42d0bcf6fcb46c2ed91ce9ef5a1d6bd7fd5f564a91bc66f227e1bd8c899fd7e5c34460cabc78a18bf6677d077"
+      },
+      "expectedSize": 94646801,
+      "ok": true,
+      "sha1": "6b1d3c3b4bf10c83079d8173892a88e6441edb98",
+      "sha512": "03bad132e702ed8c27209a8e91a34d8442ecc6f42d0bcf6fcb46c2ed91ce9ef5a1d6bd7fd5f564a91bc66f227e1bd8c899fd7e5c34460cabc78a18bf6677d077",
+      "size": 94646801,
+      "problems": []
+    },
+    {
+      "path": "mods/better-nether-26.201.6.jar",
+      "url": "https://cdn.modrinth.com/data/MpzVLzy5/versions/hXVwdEEx/better-nether-26.201.6.jar",
+      "expected": {
+        "sha1": "d6c56cc70ab8eec6bdedae67ea2b2823ad5e2376",
+        "sha512": "73bfd02ccbfb126ade808dca0a2b1629c4127346667b8495fdcd588e44a8acb39ac4bed5c493f9dfa9c9968658b4639f1ad760a48c51a75fda4cf28642df6355"
+      },
+      "expectedSize": 24538773,
+      "ok": true,
+      "sha1": "d6c56cc70ab8eec6bdedae67ea2b2823ad5e2376",
+      "sha512": "73bfd02ccbfb126ade808dca0a2b1629c4127346667b8495fdcd588e44a8acb39ac4bed5c493f9dfa9c9968658b4639f1ad760a48c51a75fda4cf28642df6355",
+      "size": 24538773,
+      "problems": []
+    },
+    {
+      "path": "mods/bettercombat-fabric-3.2.2+26.2.jar",
+      "url": "https://cdn.modrinth.com/data/5sy6g3kz/versions/enlZuzkJ/bettercombat-fabric-3.2.2%2B26.2.jar",
+      "expected": {
+        "sha1": "acd115d5a92ceee785f4d08d39d0a0374754e7e5",
+        "sha512": "057f7bbf52d87dc6ee41a8cf9d5a5634aafcff8b6fd94e4f797fb54c1926f90f027aede9800cc1ea0200d1c3e8a8e5da9f1368fb650ead2ef94ebf3336af61b7"
+      },
+      "expectedSize": 930628,
+      "ok": true,
+      "sha1": "acd115d5a92ceee785f4d08d39d0a0374754e7e5",
+      "sha512": "057f7bbf52d87dc6ee41a8cf9d5a5634aafcff8b6fd94e4f797fb54c1926f90f027aede9800cc1ea0200d1c3e8a8e5da9f1368fb650ead2ef94ebf3336af61b7",
+      "size": 930628,
+      "problems": []
+    },
+    {
+      "path": "mods/cloth-config-26.2.155.jar",
+      "url": "https://cdn.modrinth.com/data/9s6osm5g/versions/Nv3xnWXd/cloth-config-26.2.155.jar",
+      "expected": {
+        "sha1": "babcf16dbd15e09d326e21ffe85ab3f7d843ef9e",
+        "sha512": "37b1e402f0df5a383656e21a38ee18cdd15cb4ba3fb62fbeba82ef4b959a4479fc32718ac0d9d154a7d9104c5f7315bfa67dbeced0b8ff240b8039d4848d5df1"
+      },
+      "expectedSize": 1135186,
+      "ok": true,
+      "sha1": "babcf16dbd15e09d326e21ffe85ab3f7d843ef9e",
+      "sha512": "37b1e402f0df5a383656e21a38ee18cdd15cb4ba3fb62fbeba82ef4b959a4479fc32718ac0d9d154a7d9104c5f7315bfa67dbeced0b8ff240b8039d4848d5df1",
+      "size": 1135186,
+      "problems": []
+    },
+    {
+      "path": "mods/dungeons-and-taverns-5.3.2.jar",
+      "url": "https://cdn.modrinth.com/data/tpehi7ww/versions/y9AUViOD/dungeons-and-taverns-5.3.2.jar",
+      "expected": {
+        "sha1": "11d740c9d0b8c5917626531608af79e295521837",
+        "sha512": "af734c31a45cb7c7cc6630d4b258b588aade4ecc6db72d443d5f4d8151ffb2c7b6edfc8fbbe4cdbc6e85d41018bb54661cf9f1dba6226cccf3e18b1de3888703"
+      },
+      "expectedSize": 39642964,
+      "ok": true,
+      "sha1": "11d740c9d0b8c5917626531608af79e295521837",
+      "sha512": "af734c31a45cb7c7cc6630d4b258b588aade4ecc6db72d443d5f4d8151ffb2c7b6edfc8fbbe4cdbc6e85d41018bb54661cf9f1dba6226cccf3e18b1de3888703",
+      "size": 39642964,
+      "problems": []
+    },
+    {
+      "path": "mods/dynamic-fps-3.11.9+minecraft-26.2.0-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/LQ3K71Q1/versions/pC2JjFw1/dynamic-fps-3.11.9%2Bminecraft-26.2.0-fabric.jar",
+      "expected": {
+        "sha1": "e8cd9e4fbc6d42091faffc873b0801f1189ed6a5",
+        "sha512": "79b13548d7e9de9abfa23e062724a885e5341f371c500d6570056ecea7db00c2f7ace5a7288179ad8baec575b4aa992b91dccbc940c584cb5cddf0bc7aeb892f"
+      },
+      "expectedSize": 188740,
+      "ok": true,
+      "sha1": "e8cd9e4fbc6d42091faffc873b0801f1189ed6a5",
+      "sha512": "79b13548d7e9de9abfa23e062724a885e5341f371c500d6570056ecea7db00c2f7ace5a7288179ad8baec575b4aa992b91dccbc940c584cb5cddf0bc7aeb892f",
+      "size": 188740,
+      "problems": []
+    },
+    {
+      "path": "mods/endrem-fabric-26.2-6.2.1.jar",
+      "url": "https://cdn.modrinth.com/data/ZJTGwAND/versions/eE7yPJF8/endrem-fabric-26.2-6.2.1.jar",
+      "expected": {
+        "sha1": "78f01f406513f5ba25b3f4879eff9606f6bcc500",
+        "sha512": "756941df8fc2aff82caece95682e057ef1fbf9528c0e5246436291d63b14f68926db33663f6d467b4ad37938bbd00950f9d68811cb6209ec4ae9bb2ed29617a0"
+      },
+      "expectedSize": 196571,
+      "ok": true,
+      "sha1": "78f01f406513f5ba25b3f4879eff9606f6bcc500",
+      "sha512": "756941df8fc2aff82caece95682e057ef1fbf9528c0e5246436291d63b14f68926db33663f6d467b4ad37938bbd00950f9d68811cb6209ec4ae9bb2ed29617a0",
+      "size": 196571,
+      "problems": []
+    },
+    {
+      "path": "mods/entity_model_features-3.3.15-26.2-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/4I1XuqiY/versions/pMu48nD7/entity_model_features-3.3.15-26.2-fabric.jar",
+      "expected": {
+        "sha1": "bd10c19cb92de1aa6fb9746d16333c20d0904906",
+        "sha512": "0ee2f87cb667bc6818ac577329416f662b5b38042166019686b9007583a18608afce2360a563852d3206caf34239b979d180faecc80aa9774dabc378ef210249"
+      },
+      "expectedSize": 677878,
+      "ok": true,
+      "sha1": "bd10c19cb92de1aa6fb9746d16333c20d0904906",
+      "sha512": "0ee2f87cb667bc6818ac577329416f662b5b38042166019686b9007583a18608afce2360a563852d3206caf34239b979d180faecc80aa9774dabc378ef210249",
+      "size": 677878,
+      "problems": []
+    },
+    {
+      "path": "mods/entity_texture_features-7.2.8-26.2-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/BVzZfTc1/versions/mr5gWaLL/entity_texture_features-7.2.8-26.2-fabric.jar",
+      "expected": {
+        "sha1": "98eb43400db6e8aab794a86cc6219be6f979d3c9",
+        "sha512": "25e203801d482488919ffcce84c9ef5fcad5516f7ea537e8e17927f8b4c435505e309352cc4ebdea388607dea13b6cee5b7e15eaa79acdce537357f567d3b1d3"
+      },
+      "expectedSize": 807030,
+      "ok": true,
+      "sha1": "98eb43400db6e8aab794a86cc6219be6f979d3c9",
+      "sha512": "25e203801d482488919ffcce84c9ef5fcad5516f7ea537e8e17927f8b4c435505e309352cc4ebdea388607dea13b6cee5b7e15eaa79acdce537357f567d3b1d3",
+      "size": 807030,
+      "problems": []
+    },
+    {
+      "path": "mods/entityculling-fabric-1.12.2-mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/NNAgCjsB/versions/M8qoBSI5/entityculling-fabric-1.12.2-mc26.2.jar",
+      "expected": {
+        "sha1": "4dc4395072d3f0b239c918ec20949ef443a97439",
+        "sha512": "0b405a6913345e609b299b4b7f11c2835842f8447a6b756632b53cd9634b0294313136067e1dff811b2ceac64d88d44668d84b951fd24ac7a2477bfa23844b38"
+      },
+      "expectedSize": 1522911,
+      "ok": true,
+      "sha1": "4dc4395072d3f0b239c918ec20949ef443a97439",
+      "sha512": "0b405a6913345e609b299b4b7f11c2835842f8447a6b756632b53cd9634b0294313136067e1dff811b2ceac64d88d44668d84b951fd24ac7a2477bfa23844b38",
+      "size": 1522911,
+      "problems": []
+    },
+    {
+      "path": "mods/fabric-api-0.161.1+26.2.jar",
+      "url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/cSTVVyPF/fabric-api-0.161.1%2B26.2.jar",
+      "expected": {
+        "sha1": "e9103a5da4ab3848d7b881c19b42ef6750cc6679",
+        "sha512": "621b358bee5b9ffd09d70f8a540d78a2383bd3accff0345b1adb9596ea6364fd55aa420ee7624375b2904423e0bcca71c7e5f5776c29fcc1bf8a7a0495b55444"
+      },
+      "expectedSize": 2574576,
+      "ok": true,
+      "sha1": "e9103a5da4ab3848d7b881c19b42ef6750cc6679",
+      "sha512": "621b358bee5b9ffd09d70f8a540d78a2383bd3accff0345b1adb9596ea6364fd55aa420ee7624375b2904423e0bcca71c7e5f5776c29fcc1bf8a7a0495b55444",
+      "size": 2574576,
+      "problems": []
+    },
+    {
+      "path": "mods/ferritecore-9.0.0-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+      "expected": {
+        "sha1": "eac76ff0f3753422c61b2c44487d0d195d88d4bc",
+        "sha512": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584"
+      },
+      "expectedSize": 72677,
+      "ok": true,
+      "sha1": "eac76ff0f3753422c61b2c44487d0d195d88d4bc",
+      "sha512": "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584",
+      "size": 72677,
+      "problems": []
+    },
+    {
+      "path": "mods/geckolib-fabric-26.2-5.5.8.jar",
+      "url": "https://cdn.modrinth.com/data/8BmcQJ2H/versions/615kmd6B/geckolib-fabric-26.2-5.5.8.jar",
+      "expected": {
+        "sha1": "fdd9b7b8657a67c7799011a7e5558bf4f99e261b",
+        "sha512": "bc1e164e01711d4560e2d4125e7758b614180a867b0d19a01a5b239fa2f8c14f9c2565043aea7ebb87d58b3fdba42c45ef5c5913886050566836b7e40b942b6d"
+      },
+      "expectedSize": 1185008,
+      "ok": true,
+      "sha1": "fdd9b7b8657a67c7799011a7e5558bf4f99e261b",
+      "sha512": "bc1e164e01711d4560e2d4125e7758b614180a867b0d19a01a5b239fa2f8c14f9c2565043aea7ebb87d58b3fdba42c45ef5c5913886050566836b7e40b942b6d",
+      "size": 1185008,
+      "problems": []
+    },
+    {
+      "path": "mods/graveyard-FABRIC-4.0.0+mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/QivVPB8W/versions/bBdiRIik/graveyard-FABRIC-4.0.0%2Bmc26.2.jar",
+      "expected": {
+        "sha1": "c8029792458f906d331103c7923dd87d66489521",
+        "sha512": "b71d3a1a6ed7c8b109b9f45ee0da10897d48d866eac6fcda3a9614b9081fc221fb60b8c3863c0b62465c4125282fb86bdb702c3941360bf3558f4cb40501ceb3"
+      },
+      "expectedSize": 11126774,
+      "ok": true,
+      "sha1": "c8029792458f906d331103c7923dd87d66489521",
+      "sha512": "b71d3a1a6ed7c8b109b9f45ee0da10897d48d866eac6fcda3a9614b9081fc221fb60b8c3863c0b62465c4125282fb86bdb702c3941360bf3558f4cb40501ceb3",
+      "size": 11126774,
+      "problems": []
+    },
+    {
+      "path": "mods/iris-fabric-1.11.4+mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/gxZWWnKH/iris-fabric-1.11.4%2Bmc26.2.jar",
+      "expected": {
+        "sha1": "bd0b24731a94b8fe164531e6345718d30ab08ed2",
+        "sha512": "dee955580976aebc92373f5c2d88398ad1019b043c6254a41fe7ab8a6ca3a5ff29d58df2b22ec43a31198beb769e814658eef06fbf980066a2e2c216eeafd32a"
+      },
+      "expectedSize": 2821616,
+      "ok": true,
+      "sha1": "bd0b24731a94b8fe164531e6345718d30ab08ed2",
+      "sha512": "dee955580976aebc92373f5c2d88398ad1019b043c6254a41fe7ab8a6ca3a5ff29d58df2b22ec43a31198beb769e814658eef06fbf980066a2e2c216eeafd32a",
+      "size": 2821616,
+      "problems": []
+    },
+    {
+      "path": "mods/krypton-0.3.1.jar",
+      "url": "https://cdn.modrinth.com/data/fQEb0iXm/versions/5WeL0Nkz/krypton-0.3.1.jar",
+      "expected": {
+        "sha1": "c83ed92c0f9f8523d7e6096151e74222fea91e96",
+        "sha512": "b8d9af34cd0050493afb8a6232cb8f785daa9d8887b7045f6e6a53c6bb9b5ffc4318fd9b0347a940eacfeba4773f10cb80ae0be1e79ce4c1888f96eda21e564e"
+      },
+      "expectedSize": 268842,
+      "ok": true,
+      "sha1": "c83ed92c0f9f8523d7e6096151e74222fea91e96",
+      "sha512": "b8d9af34cd0050493afb8a6232cb8f785daa9d8887b7045f6e6a53c6bb9b5ffc4318fd9b0347a940eacfeba4773f10cb80ae0be1e79ce4c1888f96eda21e564e",
+      "size": 268842,
+      "problems": []
+    },
+    {
+      "path": "mods/lithium-fabric-0.25.3+mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/f7vZ0VWU/lithium-fabric-0.25.3%2Bmc26.2.jar",
+      "expected": {
+        "sha1": "435ad0289209bb72195e7a423756a03f5dfa5a9a",
+        "sha512": "148b638f3c6229fbaf487120a2344a0af5e411a5aa6533d5db9d75da0a8c0d8304f63eb4cca13f4d03b2c9b4c23d559dd74c1d832422ef8a3087bd005e62a8bd"
+      },
+      "expectedSize": 912850,
+      "ok": true,
+      "sha1": "435ad0289209bb72195e7a423756a03f5dfa5a9a",
+      "sha512": "148b638f3c6229fbaf487120a2344a0af5e411a5aa6533d5db9d75da0a8c0d8304f63eb4cca13f4d03b2c9b4c23d559dd74c1d832422ef8a3087bd005e62a8bd",
+      "size": 912850,
+      "problems": []
+    },
+    {
+      "path": "mods/lithostitched-1.8.0-fabric-26.2.jar",
+      "url": "https://cdn.modrinth.com/data/XaDC71GB/versions/sGGUpIGT/lithostitched-1.8.0-fabric-26.2.jar",
+      "expected": {
+        "sha1": "9de54ca37ead8701e533a1b6ae17c529a5322d0b",
+        "sha512": "a1736f1fa4b94ee7eae38ee13f0625f1128523f330e9972ca2f1be3186cf7b8cc4d8003d1d5f4fee7cb186a97723b3bce8e4e3587f92e5ca64fc8b0b9830e4e2"
+      },
+      "expectedSize": 1022295,
+      "ok": true,
+      "sha1": "9de54ca37ead8701e533a1b6ae17c529a5322d0b",
+      "sha512": "a1736f1fa4b94ee7eae38ee13f0625f1128523f330e9972ca2f1be3186cf7b8cc4d8003d1d5f4fee7cb186a97723b3bce8e4e3587f92e5ca64fc8b0b9830e4e2",
+      "size": 1022295,
+      "problems": []
+    },
+    {
+      "path": "mods/lootr-fabric-26.2-1.24.41.124.jar",
+      "url": "https://cdn.modrinth.com/data/EltpO5cN/versions/HegkPUoM/lootr-fabric-26.2-1.24.41.124.jar",
+      "expected": {
+        "sha1": "f1879274e67392f74e4a34b2bce5cce957deb6c3",
+        "sha512": "fa6b025000f2d876faa97dc548a2132ae3e1b1a7362d4e45c9d0cc4fa3e6668df75b1c7c32695d442cb9cb7859036331bffe92fe4d60161dbf816f4340a8754b"
+      },
+      "expectedSize": 1584138,
+      "ok": true,
+      "sha1": "f1879274e67392f74e4a34b2bce5cce957deb6c3",
+      "sha512": "fa6b025000f2d876faa97dc548a2132ae3e1b1a7362d4e45c9d0cc4fa3e6668df75b1c7c32695d442cb9cb7859036331bffe92fe4d60161dbf816f4340a8754b",
+      "size": 1584138,
+      "problems": []
+    },
+    {
+      "path": "mods/midnightlib-fabric-1.10.0+26.2.jar",
+      "url": "https://cdn.modrinth.com/data/codAaoxh/versions/FYtROxFj/midnightlib-fabric-1.10.0%2B26.2.jar",
+      "expected": {
+        "sha1": "8c4ee3680ff901e39f2a04049799d2c203f85fce",
+        "sha512": "a40a21aa0a9cfe6fd667b44f3813a22f63338bc1366230282670dc5f5c1dc7c9ecb0082e0f2f9bf90ee55ba4dbe8115c3f3cb439096ee5275933fadd2385f61c"
+      },
+      "expectedSize": 65792,
+      "ok": true,
+      "sha1": "8c4ee3680ff901e39f2a04049799d2c203f85fce",
+      "sha512": "a40a21aa0a9cfe6fd667b44f3813a22f63338bc1366230282670dc5f5c1dc7c9ecb0082e0f2f9bf90ee55ba4dbe8115c3f3cb439096ee5275933fadd2385f61c",
+      "size": 65792,
+      "problems": []
+    },
+    {
+      "path": "mods/modmenu-20.0.4.jar",
+      "url": "https://cdn.modrinth.com/data/mOgUt4GM/versions/6Y7arWuG/modmenu-20.0.4.jar",
+      "expected": {
+        "sha1": "b61cf1b1308149a4d5c220ac6854210a415a05c4",
+        "sha512": "00bb958327190bc82955491e1df1b92ba09c67c79805ef6fd3244f3fdb79570c6110476cf2b916fe44ddb67fae845b31227110059ea24f8acc6e53df9992ccb0"
+      },
+      "expectedSize": 858881,
+      "ok": true,
+      "sha1": "b61cf1b1308149a4d5c220ac6854210a415a05c4",
+      "sha512": "00bb958327190bc82955491e1df1b92ba09c67c79805ef6fd3244f3fdb79570c6110476cf2b916fe44ddb67fae845b31227110059ea24f8acc6e53df9992ccb0",
+      "size": 858881,
+      "problems": []
+    },
+    {
+      "path": "mods/moreculling-fabric-26.2-1.8.2.jar",
+      "url": "https://cdn.modrinth.com/data/51shyZVL/versions/Qc7V2eKG/moreculling-fabric-26.2-1.8.2.jar",
+      "expected": {
+        "sha1": "0c84eb55036d82e34b329658c481fd8b84c6f0e1",
+        "sha512": "7447bc7f269fdfee917ad99fa93d81db86f9b3379c7098e1172fda8a443e09aa4cfd68074a33f57cf40ea7d44135e74882b6b1a1ec9c8a9cd3e0e8d4ca64ca56"
+      },
+      "expectedSize": 364112,
+      "ok": true,
+      "sha1": "0c84eb55036d82e34b329658c481fd8b84c6f0e1",
+      "sha512": "7447bc7f269fdfee917ad99fa93d81db86f9b3379c7098e1172fda8a443e09aa4cfd68074a33f57cf40ea7d44135e74882b6b1a1ec9c8a9cd3e0e8d4ca64ca56",
+      "size": 364112,
+      "problems": []
+    },
+    {
+      "path": "mods/puzzleslib-v26.2.5-mc26.2.x+fabric.jar",
+      "url": "https://cdn.modrinth.com/data/QAGBst4M/versions/TXPuVSH3/puzzleslib-v26.2.5-mc26.2.x%2Bfabric.jar",
+      "expected": {
+        "sha1": "da3af4c38ee227d16f4426eab08cb943c9b3f15d",
+        "sha512": "5e243925e717a1891a9afca92eb7ee6619aa794324d15e7614fed2b184cea34692d5a8aca5ca2789e58e61459e4b48aee303cab2119d4dde3d2a4a46af206f64"
+      },
+      "expectedSize": 1153987,
+      "ok": true,
+      "sha1": "da3af4c38ee227d16f4426eab08cb943c9b3f15d",
+      "sha512": "5e243925e717a1891a9afca92eb7ee6619aa794324d15e7614fed2b184cea34692d5a8aca5ca2789e58e61459e4b48aee303cab2119d4dde3d2a4a46af206f64",
+      "size": 1153987,
+      "problems": []
+    },
+    {
+      "path": "mods/reeses-sodium-options-fabric-2.2.6+mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/Bh37bMuy/versions/py1X8ZGN/reeses-sodium-options-fabric-2.2.6%2Bmc26.2.jar",
+      "expected": {
+        "sha1": "c1abe13c8e5c7e559afb71e701fc9c2f62d7261c",
+        "sha512": "408b73cde7ca9d3eec282754e09f758769839dab0734327bc7f0e42e56d0431f52a68e69a59d30e1a7075a32ebcc606b03534d8541db9f2ffcae01c9de75b749"
+      },
+      "expectedSize": 265337,
+      "ok": true,
+      "sha1": "c1abe13c8e5c7e559afb71e701fc9c2f62d7261c",
+      "sha512": "408b73cde7ca9d3eec282754e09f758769839dab0734327bc7f0e42e56d0431f52a68e69a59d30e1a7075a32ebcc606b03534d8541db9f2ffcae01c9de75b749",
+      "size": 265337,
+      "problems": []
+    },
+    {
+      "path": "mods/repurposed_structures-7.7.6+26.2-fabric.jar",
+      "url": "https://cdn.modrinth.com/data/muf0XoRe/versions/CrmgMIJp/repurposed_structures-7.7.6%2B26.2-fabric.jar",
+      "expected": {
+        "sha1": "f56b118fd1129f5fd9def4c4b4c63ed974b8ba3c",
+        "sha512": "0c0c6dd1ed38497f32cbd47202e7f85a06984df510673a8f7edb35a41c367c910595d14b0837fb84f229e346dc9733a98b6b8015e77f100923178fc3d349b6c0"
+      },
+      "expectedSize": 8327794,
+      "ok": true,
+      "sha1": "f56b118fd1129f5fd9def4c4b4c63ed974b8ba3c",
+      "sha512": "0c0c6dd1ed38497f32cbd47202e7f85a06984df510673a8f7edb35a41c367c910595d14b0837fb84f229e346dc9733a98b6b8015e77f100923178fc3d349b6c0",
+      "size": 8327794,
+      "problems": []
+    },
+    {
+      "path": "mods/shogi-fabric-26.2-26.2.0.8.jar",
+      "url": "https://cdn.modrinth.com/data/bi4iCmsw/versions/kjPMnetX/shogi-fabric-26.2-26.2.0.8.jar",
+      "expected": {
+        "sha1": "5800f10bc987e26bcff69b20f345d7cd67366a5c",
+        "sha512": "87355753211cf4037ec5dda3aeb50a9d5cfe6de5839e2bba9dfcde2911a3268834a913765b6011599674cce3961314c9d8d78f2cdc242113ef36f70db0910570"
+      },
+      "expectedSize": 455591,
+      "ok": true,
+      "sha1": "5800f10bc987e26bcff69b20f345d7cd67366a5c",
+      "sha512": "87355753211cf4037ec5dda3aeb50a9d5cfe6de5839e2bba9dfcde2911a3268834a913765b6011599674cce3961314c9d8d78f2cdc242113ef36f70db0910570",
+      "size": 455591,
+      "problems": []
+    },
+    {
+      "path": "mods/sodium-extra-fabric-0.9.5+mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/PtjYWJkn/versions/GJjGKm2A/sodium-extra-fabric-0.9.5%2Bmc26.2.jar",
+      "expected": {
+        "sha1": "ac099861fd861f5de2b62501f9c3c07ee81c5046",
+        "sha512": "bba7dbd8aeae0c6ae9b2f94f2899b2a6bd05be498c90959727f8e4fc515f85946ebcc9704ae0c29fa34c56ad755a66fd7815e8d27779eddb4decccc1723c7eae"
+      },
+      "expectedSize": 502161,
+      "ok": true,
+      "sha1": "ac099861fd861f5de2b62501f9c3c07ee81c5046",
+      "sha512": "bba7dbd8aeae0c6ae9b2f94f2899b2a6bd05be498c90959727f8e4fc515f85946ebcc9704ae0c29fa34c56ad755a66fd7815e8d27779eddb4decccc1723c7eae",
+      "size": 502161,
+      "problems": []
+    },
+    {
+      "path": "mods/sodium-fabric-0.9.2+mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/AANobbMI/versions/xJZxADzI/sodium-fabric-0.9.2%2Bmc26.2.jar",
+      "expected": {
+        "sha1": "62a70961a5b3e06938e06ab5f2dc4c5a51cf3323",
+        "sha512": "9b7a7aade8824543ce2a804fddfd04e37f57d1f91c00574e7dc87e554eb1835d888313ee6f715a7599bd729840cf01fd74e02aeae87b4e5a3c10c34a016e407c"
+      },
+      "expectedSize": 1885572,
+      "ok": true,
+      "sha1": "62a70961a5b3e06938e06ab5f2dc4c5a51cf3323",
+      "sha512": "9b7a7aade8824543ce2a804fddfd04e37f57d1f91c00574e7dc87e554eb1835d888313ee6f715a7599bd729840cf01fd74e02aeae87b4e5a3c10c34a016e407c",
+      "size": 1885572,
+      "problems": []
+    },
+    {
+      "path": "mods/tectonic-3.0.28-fabric-26.2.jar",
+      "url": "https://cdn.modrinth.com/data/lWDHr9jE/versions/tGbplDzo/tectonic-3.0.28-fabric-26.2.jar",
+      "expected": {
+        "sha1": "11268df5a441a6f47644560c3e76266291b4940c",
+        "sha512": "c653ee42fe48c1be9512fa7791e8495095ae01cb607555202714bbb95cb49da272128bb295e8f8c262b63739e7ca2de4bba9196e1738b06012b498d220b55acf"
+      },
+      "expectedSize": 451635,
+      "ok": true,
+      "sha1": "11268df5a441a6f47644560c3e76266291b4940c",
+      "sha512": "c653ee42fe48c1be9512fa7791e8495095ae01cb607555202714bbb95cb49da272128bb295e8f8c262b63739e7ca2de4bba9196e1738b06012b498d220b55acf",
+      "size": 451635,
+      "problems": []
+    },
+    {
+      "path": "mods/travelersbackpack-fabric-26.2-11.3.4.jar",
+      "url": "https://cdn.modrinth.com/data/rlloIFEV/versions/PagAM0A0/travelersbackpack-fabric-26.2-11.3.4.jar",
+      "expected": {
+        "sha1": "cacc542d89b8c26f6747bc3b0debf96c5c4cdf2a",
+        "sha512": "a478288bf28bbac66b11564998d5551759d35a567cef8a23521d65929dec35951519ac06ab8e2b7dfe3ae72ff91b4c02426d71203ef9f9a2f5c3a2aab29487a9"
+      },
+      "expectedSize": 1525211,
+      "ok": true,
+      "sha1": "cacc542d89b8c26f6747bc3b0debf96c5c4cdf2a",
+      "sha512": "a478288bf28bbac66b11564998d5551759d35a567cef8a23521d65929dec35951519ac06ab8e2b7dfe3ae72ff91b4c02426d71203ef9f9a2f5c3a2aab29487a9",
+      "size": 1525211,
+      "problems": []
+    },
+    {
+      "path": "mods/villagertradingplus-fabric-mc26.2-1.1.0.jar",
+      "url": "https://cdn.modrinth.com/data/DhOXUfnP/versions/MihnKU4J/villagertradingplus-fabric-mc26.2-1.1.0.jar",
+      "expected": {
+        "sha1": "ace2eff3176beea839e7bbbd11124ae1937543d3",
+        "sha512": "1cbee17771baa29470a9ab60a562edf9aae50ca32b9e6175c50a115c20829ca565ec9c00954a59d6ad8c6c8cb585c0401820dcb42f1c43fafd0425c2a80b6b22"
+      },
+      "expectedSize": 260941,
+      "ok": true,
+      "sha1": "ace2eff3176beea839e7bbbd11124ae1937543d3",
+      "sha512": "1cbee17771baa29470a9ab60a562edf9aae50ca32b9e6175c50a115c20829ca565ec9c00954a59d6ad8c6c8cb585c0401820dcb42f1c43fafd0425c2a80b6b22",
+      "size": 260941,
+      "problems": []
+    },
+    {
+      "path": "mods/voicechat-fabric-2.6.27+26.2.jar",
+      "url": "https://cdn.modrinth.com/data/9eGKb6K1/versions/ul3tRpKz/voicechat-fabric-2.6.27%2B26.2.jar",
+      "expected": {
+        "sha1": "42f718b4f2c4b05a7c3b6b4eaa51a49d043d9740",
+        "sha512": "d3c0d7c57138457a16af6dff8e15cd664471647e7697f66a53b62b953b9c778af217170a3284b0b606d1ec4dbfb74936fd95b23469d90fd5afa4c1db82e5b6d7"
+      },
+      "expectedSize": 5595129,
+      "ok": true,
+      "sha1": "42f718b4f2c4b05a7c3b6b4eaa51a49d043d9740",
+      "sha512": "d3c0d7c57138457a16af6dff8e15cd664471647e7697f66a53b62b953b9c778af217170a3284b0b606d1ec4dbfb74936fd95b23469d90fd5afa4c1db82e5b6d7",
+      "size": 5595129,
+      "problems": []
+    },
+    {
+      "path": "mods/waystones-fabric-26.2-26.2.0.16.jar",
+      "url": "https://cdn.modrinth.com/data/LOpKHB2A/versions/AARbtIHW/waystones-fabric-26.2-26.2.0.16.jar",
+      "expected": {
+        "sha1": "0dc09920a18ae5b05d33aeaace06aaa10b5b7402",
+        "sha512": "ac20f16aae8dd5642ac59a7f53014b67b231a7cad76c9e02fca879a5a67bb3fb2193ef48c2bdf1eea1d47c1b6ba86d2e97c4d70ccc69871abe1b42f3c77fc30e"
+      },
+      "expectedSize": 1277961,
+      "ok": true,
+      "sha1": "0dc09920a18ae5b05d33aeaace06aaa10b5b7402",
+      "sha512": "ac20f16aae8dd5642ac59a7f53014b67b231a7cad76c9e02fca879a5a67bb3fb2193ef48c2bdf1eea1d47c1b6ba86d2e97c4d70ccc69871abe1b42f3c77fc30e",
+      "size": 1277961,
+      "problems": []
+    },
+    {
+      "path": "mods/worldweaver-26.201.6.jar",
+      "url": "https://cdn.modrinth.com/data/RiN8rDVs/versions/SANaUt3j/worldweaver-26.201.6.jar",
+      "expected": {
+        "sha1": "f56ff26f8da2fa9e1042f18617a1c877ffd6aef0",
+        "sha512": "bd58ffc3a391de4bdcd6ea84d5376e0563681eabb000657c956bde5b1ef11479b1688a5f43ad3155968ae6263975c9ebbfa640cb6b165e8102bca6cbca2ee78d"
+      },
+      "expectedSize": 2970787,
+      "ok": true,
+      "sha1": "f56ff26f8da2fa9e1042f18617a1c877ffd6aef0",
+      "sha512": "bd58ffc3a391de4bdcd6ea84d5376e0563681eabb000657c956bde5b1ef11479b1688a5f43ad3155968ae6263975c9ebbfa640cb6b165e8102bca6cbca2ee78d",
+      "size": 2970787,
+      "problems": []
+    },
+    {
+      "path": "mods/wunderlib-26.201.2.jar",
+      "url": "https://cdn.modrinth.com/data/8O0Adq7w/versions/teACYvoS/wunderlib-26.201.2.jar",
+      "expected": {
+        "sha1": "124a7e3ecc9585b80c1411b9c8df6420d9318918",
+        "sha512": "7ee7d0e8bf30441acafac17ebad66630679e7f288a93eaed823e327807414aa18b59a5fedf114d9af7abf6a4c6772fe33b7958d1e8e9c33ad33693d3c8744f0f"
+      },
+      "expectedSize": 400663,
+      "ok": true,
+      "sha1": "124a7e3ecc9585b80c1411b9c8df6420d9318918",
+      "sha512": "7ee7d0e8bf30441acafac17ebad66630679e7f288a93eaed823e327807414aa18b59a5fedf114d9af7abf6a4c6772fe33b7958d1e8e9c33ad33693d3c8744f0f",
+      "size": 400663,
+      "problems": []
+    },
+    {
+      "path": "resourcepacks/Better Lanterns v1.4.0 - 26.2+26.3.zip",
+      "url": "https://cdn.modrinth.com/data/PGGrfcvL/versions/QTHWcFmF/Better%20Lanterns%20v1.4.0%20-%2026.2%2B26.3.zip",
+      "expected": {
+        "sha1": "43da6ce48bbaa61492d47d0e2b47768287ec69ad",
+        "sha512": "1f921750d4507d0a7ebccc0c5b397373e90d1f11c9d94b6c2a006cf61c3a1e2a597c9412eb5bedd21fbbeb7eafa4bf7d00d677dd207d29444ffa3897bed5c787"
+      },
+      "expectedSize": 83775,
+      "ok": true,
+      "sha1": "43da6ce48bbaa61492d47d0e2b47768287ec69ad",
+      "sha512": "1f921750d4507d0a7ebccc0c5b397373e90d1f11c9d94b6c2a006cf61c3a1e2a597c9412eb5bedd21fbbeb7eafa4bf7d00d677dd207d29444ffa3897bed5c787",
+      "size": 83775,
+      "problems": []
+    },
+    {
+      "path": "resourcepacks/FA+All_Extensions-v1.10.2.zip",
+      "url": "https://cdn.modrinth.com/data/YAVTU8mK/versions/bQvLff4B/FA%2BAll_Extensions-v1.10.2.zip",
+      "expected": {
+        "sha1": "1783bd438cd4b4eb11ae450efb86f007303ece24",
+        "sha512": "ce89573c5e5364ebcab978f15d5a7a34145eb0faa989f84589c6d9e3eb2549c13fa7dde86193f5dc4477d2cd0ae9f8c20264b8b3ee197d5612b239d0ab87add9"
+      },
+      "expectedSize": 551933,
+      "ok": true,
+      "sha1": "1783bd438cd4b4eb11ae450efb86f007303ece24",
+      "sha512": "ce89573c5e5364ebcab978f15d5a7a34145eb0faa989f84589c6d9e3eb2549c13fa7dde86193f5dc4477d2cd0ae9f8c20264b8b3ee197d5612b239d0ab87add9",
+      "size": 551933,
+      "problems": []
+    },
+    {
+      "path": "resourcepacks/Fancy_Beds-v4.2.zip",
+      "url": "https://cdn.modrinth.com/data/hFoOkEdk/versions/Zdz7XQhL/Fancy_Beds-v4.2.zip",
+      "expected": {
+        "sha1": "40e5ffd45f5c2865ef86760b137ea308ff1a7203",
+        "sha512": "6a2016a67e4b81eab7ab5623513f496aedade6d7c674009a8f24f96e7768c8685f098b3d7cad0751fd06646afa995ce17ec17a5d3c59f9be3a7def2cb87340de"
+      },
+      "expectedSize": 271419,
+      "ok": true,
+      "sha1": "40e5ffd45f5c2865ef86760b137ea308ff1a7203",
+      "sha512": "6a2016a67e4b81eab7ab5623513f496aedade6d7c674009a8f24f96e7768c8685f098b3d7cad0751fd06646afa995ce17ec17a5d3c59f9be3a7def2cb87340de",
+      "size": 271419,
+      "problems": []
+    },
+    {
+      "path": "resourcepacks/FreshAnimations_v1.11.2_26.1+.zip",
+      "url": "https://cdn.modrinth.com/data/50dA9Sha/versions/xfE3qfr5/FreshAnimations_v1.11.2_26.1%2B.zip",
+      "expected": {
+        "sha1": "8176a3c13963aac2adc1f12214ceabfc45127ab2",
+        "sha512": "c0a529479b9e43465d8b5c5f939711fded92d92fd26053b75fcbe0560046e23655f2d429d108b286cbfceb0470960b5a519ac2311ab108899b7529b76a9e9e30"
+      },
+      "expectedSize": 778725,
+      "ok": true,
+      "sha1": "8176a3c13963aac2adc1f12214ceabfc45127ab2",
+      "sha512": "c0a529479b9e43465d8b5c5f939711fded92d92fd26053b75fcbe0560046e23655f2d429d108b286cbfceb0470960b5a519ac2311ab108899b7529b76a9e9e30",
+      "size": 778725,
+      "problems": []
+    },
+    {
+      "path": "shaderpacks/ComplementaryReimagined_r5.9.3.zip",
+      "url": "https://cdn.modrinth.com/data/HVnmMxH1/versions/Bqen1mJX/ComplementaryReimagined_r5.9.3.zip",
+      "expected": {
+        "sha1": "838139b54cddb56b2e83cd260d8efd960ac536d6",
+        "sha512": "45304b1d7862afdb2177b7e6226fc9c6737911d17a4ad46cc9c519ca4deb935f05072cd337cd8b19a15bb8062b57b54eceec7bdee4cd572d94858e2946d37d85"
+      },
+      "expectedSize": 553397,
+      "ok": true,
+      "sha1": "838139b54cddb56b2e83cd260d8efd960ac536d6",
+      "sha512": "45304b1d7862afdb2177b7e6226fc9c6737911d17a4ad46cc9c519ca4deb935f05072cd337cd8b19a15bb8062b57b54eceec7bdee4cd572d94858e2946d37d85",
+      "size": 553397,
+      "problems": []
+    },
+    {
+      "path": "shaderpacks/MakeUp-UltraFast-9.4b.zip",
+      "url": "https://cdn.modrinth.com/data/izsIPI7a/versions/CQSkSzPv/MakeUp-UltraFast-9.4b.zip",
+      "expected": {
+        "sha1": "238563b7240909ff023855c55ab1be6b434aaa9b",
+        "sha512": "943a834e8dbfa2f7ac5059a5a7fadcc128052ca5d5103dd92494754cc4eeb677d975c45234effabac75742d2d9c567a33bd9b6a3c0ddfbb1004f2bb729e32ef3"
+      },
+      "expectedSize": 402605,
+      "ok": true,
+      "sha1": "238563b7240909ff023855c55ab1be6b434aaa9b",
+      "sha512": "943a834e8dbfa2f7ac5059a5a7fadcc128052ca5d5103dd92494754cc4eeb677d975c45234effabac75742d2d9c567a33bd9b6a3c0ddfbb1004f2bb729e32ef3",
+      "size": 402605,
+      "problems": []
+    },
+    {
+      "path": "shaderpacks/Nostalgia_v5.1.zip",
+      "url": "https://cdn.modrinth.com/data/xEItlMn3/versions/fzxeGgx7/Nostalgia_v5.1.zip",
+      "expected": {
+        "sha1": "c93900007773ce0314539461e26aa8faadf4aec9",
+        "sha512": "9a15161da2e360bcc446bfeb5163a2b4e70e49b46545ccbdde05540a46d861a7a378c243769faeabca76019e75cb1e55b1b2c04f74b8aaa23b86d436ebbb034c"
+      },
+      "expectedSize": 1842205,
+      "ok": true,
+      "sha1": "c93900007773ce0314539461e26aa8faadf4aec9",
+      "sha512": "9a15161da2e360bcc446bfeb5163a2b4e70e49b46545ccbdde05540a46d861a7a378c243769faeabca76019e75cb1e55b1b2c04f74b8aaa23b86d436ebbb034c",
+      "size": 1842205,
+      "problems": []
+    },
+    {
+      "path": "shaderpacks/PotatoShaders_v1.0d.zip",
+      "url": "https://cdn.modrinth.com/data/WX4iF5Cj/versions/eFL8xOji/PotatoShaders_v1.0d.zip",
+      "expected": {
+        "sha1": "c60b72db0dc0b1aff486a76bfa4bec2704933c35",
+        "sha512": "acac7b3bda7257a037378bb772c1d93fdc472c97097b6f5811f81ff490b5aa520a72048504ebd31f68756b457259aca7d2be4b8ddb0185584960de1fbfca2de9"
+      },
+      "expectedSize": 393109,
+      "ok": true,
+      "sha1": "c60b72db0dc0b1aff486a76bfa4bec2704933c35",
+      "sha512": "acac7b3bda7257a037378bb772c1d93fdc472c97097b6f5811f81ff490b5aa520a72048504ebd31f68756b457259aca7d2be4b8ddb0185584960de1fbfca2de9",
+      "size": 393109,
+      "problems": []
+    },
+    {
+      "path": "shaderpacks/superDuperVanilla.zip",
+      "url": "https://cdn.modrinth.com/data/LMIZZNxZ/versions/KB0sOLSc/superDuperVanilla.zip",
+      "expected": {
+        "sha1": "f2d6d259368e8b8d8807abb1ac28aaa7cff85b8c",
+        "sha512": "231b47716d5dab68fd1409c65750589c234d4d63312b3f8634342477686ae6db88edb9ecc3c5662fca245e71b16f16e2933e50751d13d5b06e7d3e26f8d9ebaf"
+      },
+      "expectedSize": 2851664,
+      "ok": true,
+      "sha1": "f2d6d259368e8b8d8807abb1ac28aaa7cff85b8c",
+      "sha512": "231b47716d5dab68fd1409c65750589c234d4d63312b3f8634342477686ae6db88edb9ecc3c5662fca245e71b16f16e2933e50751d13d5b06e7d3e26f8d9ebaf",
+      "size": 2851664,
+      "problems": []
+    }
+  ],
+  "archive": {
+    "pack": "PESU-MC-S4-26.2.mrpack",
+    "sha256": "1eed29bd49a664ac6de634390c4491616b49828d747512756fd0c9eab765ed30",
+    "sha512": "2dc455bc128740ff7eaa1625a2d3c0bf5de659c8a79a5f74fcb10080bdfd659b9628540daa94b54fcff2a97fd91ff8333a49ed2eb0a3a3217effcb962843d0eb",
+    "size": 1416067
+  },
+  "bundledMod": {
+    "path": "overrides/mods/relicbound-1.0.0.jar",
+    "sha1": "49da674423728ded4d653153977247153ac23515",
+    "sha256": "6cfea9a43988dec55ef73538673362dd37f9c22cf40d5da5a50209c039aa46cf",
+    "sha512": "14284bfc70fd2f1ece5f6c41c8ac46ba2c08d1d6547367329c368cd35f7132fda95c97f988635717faf8284259f25491404f36534b1d955b3b71f65628fca2cc",
+    "size": 1499891
+  }
+}

@@ -1,0 +1,424 @@
+package com.relicbound.compat;
+
+import java.lang.reflect.Method;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Pure, reflection-only rules for the GrimAC/PacketEvents guard.
+ *
+ * <p>This class lives in {@code com.relicbound.compat}, <em>not</em> in the
+ * mixin package. Mixin refuses to load any class from a configured mixin
+ * package through the normal class loader ("is in a defined mixin package ...
+ * and cannot be referenced directly"), so a helper referenced by a mixin must
+ * live outside {@code com.relicbound.mixin}. Keeping it separate also means
+ * Mixin forbids no non-private static fields here and the rules can be
+ * unit-tested without PacketEvents on the test classpath.</p>
+ */
+public final class GrimPacketEventsGuardRules {
+    private static final Logger LOGGER = Logger.getLogger("relicbound");
+
+    /** Failures that must never be swallowed, even when wrapped in a decode exception. */
+    public static final Set<String> PROTECTED_FAILURES = Set.of(
+            "CancelPacketException",
+            "InvalidDisconnectPacketSend"
+    );
+
+    /** Only the NBT codec failure class itself is a reliable inbound signal. */
+    private static final Set<String> NBT_DECODE_FAILURES = Set.of(
+            "NbtCodecException"
+    );
+
+    /**
+     * Message fragments that clearly identify a modded-registry / unknown-item
+     * decode, e.g. "Unknown registry key ...", "No item type mapped...",
+     * "Can't resolve #1539 (V_26_2) in 'minecraft:item'", "empty item stack
+     * template". Bare NPE/IAE messages never match.
+     *
+     * <p>The {@code resolve #} entry is the exact S2.8 shape.
+     * {@code PacketWrapper.readMappedEntity} routes through
+     * {@code IRegistry.apply}, which calls {@code getByIdOrThrow} and throws
+     * {@code IllegalArgumentException("Can't resolve #<id> (<version>) in
+     * '<registry>'")} for a modded item id. That message contains neither
+     * "unknown" nor "mapped", so it used to escape the guard, reach
+     * {@code PacketEncoder.exceptionCaught} and kick the player with
+     * "Invalid packet". The registry-key tokens keep the check tied to a
+     * registry lookup while covering every modded registry (item, block,
+     * entity type, particle type, data component type).</p>
+     */
+    private static final String[] MODDED_DECODE_TOKENS = {
+            "registry",
+            "unknown",
+            "mapped",
+            "resolve #",                 // IRegistry.getByIdOrThrow: "Can't resolve #<id> (<ver>) in '<registry>'"
+            "in 'minecraft:item'",
+            "in 'minecraft:block'",
+            "in 'minecraft:entity_type'",
+            "in 'minecraft:enchantment'",
+            "in 'minecraft:particle_type'",
+            "in 'minecraft:data_component_type'",
+            "in 'minecraft:worldgen/biome'",
+            "in 'minecraft:mob_effect'",
+            "in 'minecraft:sound_event'",
+            "in 'minecraft:painting_variant'",
+            "failed to encode itemstack", // GrimAC Fabric*ConversionUtil
+            "itemtype",
+            "statetype",
+            "particlestype",
+            "particle_type",
+            "missing",
+            "empty item stack template"
+    };
+
+    /**
+     * Registry-resolution prefixes emitted by {@code IRegistry}'s
+     * {@code getByIdOrThrow} / {@code getByNameOrThrow}. Kept separate from
+     * {@link #MODDED_DECODE_TOKENS} so the check is explicit about the
+     * "Can't resolve ... in '&lt;registry&gt;'" shape used by PacketEvents 2.15+
+     * (both the numeric {@code #id} form and the named form).
+     */
+    private static final String[] UNRESOLVED_REGISTRY_PREFIXES = {
+            "can't resolve #",
+            "cannot resolve #",
+            "unable to resolve #",
+            "can't resolve '",
+            "cannot resolve '",
+            "unable to resolve '"
+    };
+
+    /**
+     * Real {@code PacketType.Play.Server} / {@code PacketType.Configuration.Server}
+     * names that carry modded item, block-state, registry, recipe, tag or
+     * advancement data. These are the exact values returned by
+     * {@code event.getPacketType().getName()} (which is {@code Enum.name()}).
+     *
+     * <p>This set is used for tests and log classification only. Outbound
+     * failures are forwarded for <em>every</em> packet type because outbound
+     * data never feeds GrimAC's movement verdicts; a future PacketEvents packet
+     * type must not be able to reconnect the silent-close bug.</p>
+     */
+    public static final Set<String> KNOWN_MODDED_OUTBOUND_PACKETS = Set.of(
+            // configuration state
+            "REGISTRY_DATA",
+            "CONFIGURATION_END",
+            "UPDATE_TAGS",
+            "DECLARE_COMMANDS",
+            "UPDATE_ENABLED_FEATURES",
+            "RESOURCE_PACK_SEND",
+            "SELECT_KNOWN_PACKS",
+            "SERVER_LINKS",
+            "SHOW_DIALOG",
+            // play state
+            "WINDOW_ITEMS",
+            "SET_SLOT",
+            "INVENTORY",
+            "OPEN_WINDOW",
+            "MERCHANT_OFFERS",
+            "SET_COOLDOWN",
+            "ENTITY_EQUIPMENT",
+            "ENTITY_METADATA",
+            "ENTITY_PROPERTIES",
+            "SPAWN_ENTITY",
+            "SPAWN_LIVING_ENTITY",
+            "SPAWN_PLAYER",
+            "SPAWN_EXPERIENCE_ORB",
+            "CHUNK_DATA",
+            "MAP_CHUNK_BULK",
+            "TAGS",
+            "DECLARE_RECIPES",
+            "UPDATE_RECIPES",
+            "UPDATE_ADVANCEMENTS",
+            "JOIN_GAME",
+            "RESPAWN",
+            "BLOCK_ENTITY_DATA",
+            "BLOCK_ENTITY",
+            "MAP_DATA",
+            "PARTICLE",
+            "UPDATE_ATTRIBUTES",
+            "PLAYER_INFO",
+            "PLAYER_INFO_UPDATE",
+            "PLAYER_INFO_REMOVE",
+            "BOSS_BAR",
+            "SCOREBOARD_OBJECTIVE",
+            "TEAMS",
+            "SET_TITLE_TEXT",
+            "SET_TITLE_SUBTITLE",
+            "ACTION_BAR",
+            "SYSTEM_CHAT",
+            "CHAT_MESSAGE"
+    );
+
+    /**
+     * Inbound packet types that can carry an item stack or inventory payload.
+     * Movement/attack/position/keep-alive packets are intentionally absent so
+     * GrimAC's anti-cheat checks are never weakened.
+     */
+    public static final Set<String> GUARDED_INBOUND_PACKETS = Set.of(
+            "CLICK_WINDOW",
+            "CLICK_WINDOW_BUTTON",
+            "CREATIVE_INVENTORY_ACTION",
+            "HELD_ITEM_CHANGE",
+            "PLAYER_BLOCK_PLACEMENT",
+            "USE_ITEM",
+            "USE_ITEM_ON",
+            "PLAYER_DIGGING",
+            "SET_BEACON_EFFECT",
+            "EDIT_BOOK",
+            "PICK_ITEM",
+            "PICK_ITEM_FROM_BLOCK",
+            "PICK_ITEM_FROM_ENTITY",
+            "NAME_ITEM",
+            "SELECT_TRADE",
+            "SET_DISPLAYED_RECIPE",
+            "RECIPE_BOOK_DATA",
+            "SET_RECIPE_BOOK_STATE",
+            "ADVANCEMENT_TAB",
+            "INTERACT_ENTITY",
+            "QUERY_BLOCK_NBT",
+            "QUERY_ENTITY_NBT",
+            "SLOT_STATE_CHANGE",
+            "SELECT_BUNDLE_ITEM",
+            "CUSTOM_CLICK_ACTION"
+    );
+
+    private static final ConcurrentHashMap<Class<?>, Method> GET_PACKET_TYPE_METHODS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, Method> GET_PACKET_TYPE_NAME_METHODS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, Method> GET_BYTE_BUF_METHODS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, Method> READER_INDEX_GETTERS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, Method> READER_INDEX_SETTERS = new ConcurrentHashMap<>();
+    private static final Set<String> LOGGED_FAILURES = ConcurrentHashMap.newKeySet();
+
+    private GrimPacketEventsGuardRules() {
+    }
+
+    /**
+     * Outbound failures are always safe to forward. Inbound failures are only
+     * forwarded for item/inventory/entity-metadata packets and a decode failure
+     * that names modded registry/NBT data.
+     */
+    public static boolean shouldForwardFailure(boolean outbound, String packetType, Throwable failure) {
+        if (outbound) {
+            return true;
+        }
+        return isGuardedInboundPacket(packetType) && isModdedInboundDecodeFailure(failure);
+    }
+
+    public static boolean isGuardedInboundPacket(String packetType) {
+        return packetType != null && GUARDED_INBOUND_PACKETS.contains(packetType);
+    }
+
+    /** True when the name is a real PacketType name known to carry modded data. */
+    public static boolean isKnownModdedOutboundPacket(String packetType) {
+        return packetType != null && KNOWN_MODDED_OUTBOUND_PACKETS.contains(packetType);
+    }
+
+    /**
+     * Resolves the exact {@code PacketType.getName()} value (the enum constant
+     * name), not a wrapper/listener class name. {@code getName()} is a default
+     * method on {@code PacketTypeCommon}; {@code String.valueOf()} is only the
+     * fallback for older PacketEvents builds.
+     */
+    public static String resolvePacketTypeName(Object event) {
+        Object type = getPacketType(event);
+        if (type == null) {
+            return "UNKNOWN";
+        }
+        try {
+            Method method = GET_PACKET_TYPE_NAME_METHODS.computeIfAbsent(type.getClass(),
+                    candidate -> findMethod(candidate, "getName", 0));
+            Object name = method.invoke(type);
+            if (name != null) {
+                return String.valueOf(name);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            // Fall back to the enum toString() below.
+        }
+        return String.valueOf(type);
+    }
+
+    /**
+     * Returns the raw Netty {@code ByteBuf} carried by a PacketEvents protocol
+     * event, or {@code null} when this event/build has no buffer. Never throws:
+     * the guard has to keep working on older PacketEvents builds.
+     */
+    public static Object eventBuffer(Object event) {
+        if (event == null) return null;
+        try {
+            Method method = GET_BYTE_BUF_METHODS.computeIfAbsent(event.getClass(),
+                    type -> findMethod(type, "getByteBuf", 0));
+            return method.invoke(event);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Snapshot {@code ByteBuf.readerIndex()} so it can be restored after a
+     * failed decode. Returns {@code -1} when unavailable.
+     */
+    public static int captureReaderIndex(Object buffer) {
+        if (buffer == null) return -1;
+        try {
+            Method getter = READER_INDEX_GETTERS.computeIfAbsent(buffer.getClass(),
+                    type -> findMethod(type, "readerIndex", 0));
+            Object value = getter.invoke(buffer);
+            return value instanceof Integer index ? index : -1;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /**
+     * Restore {@code ByteBuf.readerIndex(int)} to a previously captured value.
+     * This is what keeps the original vanilla/Fabric packet bytes intact when
+     * PacketEvents has advanced the reader over a modded item id before failing.
+     *
+     * @return true when the index was restored
+     */
+    public static boolean restoreReaderIndex(Object buffer, int readerIndex) {
+        if (buffer == null || readerIndex < 0) return false;
+        try {
+            Method setter = READER_INDEX_SETTERS.computeIfAbsent(buffer.getClass(),
+                    type -> findMethod(type, "readerIndex", 1));
+            setter.invoke(buffer, readerIndex);
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static Object getPacketType(Object event) {
+        try {
+            Method method = GET_PACKET_TYPE_METHODS.computeIfAbsent(event.getClass(),
+                    type -> findMethod(type, "getPacketType", 0));
+            return method.invoke(event);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Method findMethod(Class<?> type, String name, int parameterCount) {
+        for (Method method : type.getMethods()) {
+            if (method.getName().equals(name)
+                    && method.getParameterCount() == parameterCount) {
+                return method;
+            }
+        }
+        throw new IllegalStateException(
+                "relicbound: PacketEvents method " + name + "(" + parameterCount
+                        + " args) not found on " + type.getName());
+    }
+
+    /**
+     * Inbound failures are only a known modded-registry decode when the NBT
+     * codec itself failed, or the exception chain's message names the missing
+     * registry / item type / template. A plain failed cast or NPE is rethrown.
+     */
+    public static boolean isModdedInboundDecodeFailure(Throwable failure) {
+        if (containsAny(failure, NBT_DECODE_FAILURES)) {
+            return true;
+        }
+        return matchesModdedDecodeText(throwableChainText(failure));
+    }
+
+    private static boolean matchesModdedDecodeText(String combined) {
+        // Exact PacketEvents IRegistry shape first: "Can't resolve #1539
+        // (V_26_2) in 'minecraft:item'" or "Can't resolve 'mod:id' in
+        // 'minecraft:item'". These are always modded client/server registry
+        // mismatches, never genuine protocol corruption.
+        for (String prefix : UNRESOLVED_REGISTRY_PREFIXES) {
+            if (combined.contains(prefix)) return true;
+        }
+        for (String token : MODDED_DECODE_TOKENS) {
+            if (combined.contains(token)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Safety net used by {@link PacketEventsEncoderGuardMixin}. Only a
+     * {@code PacketProcessException} whose chain names modded registry, item,
+     * block-state or particle data is safe to suppress; every other encoder
+     * fault keeps PacketEvents' normal close/kick behaviour.
+     *
+     * <p>This is the second half of the S2.8 fix: even if the inbound dispatch
+     * guard cannot forward a wrapper failure (e.g. a future PacketEvents build
+     * changes the call shape), a modded-item
+     * {@code "Can't resolve #<id> ... in 'minecraft:item'"} failure must never
+     * reach PacketEvents' {@code "Invalid packet"} disconnect.</p>
+     */
+    public static boolean shouldSuppressEncoderClose(Throwable throwable) {
+        if (throwable == null || containsAny(throwable, PROTECTED_FAILURES)) {
+            return false;
+        }
+        if (!containsAny(throwable, Set.of("PacketProcessException"))) {
+            return false;
+        }
+        if (containsAny(throwable, NBT_DECODE_FAILURES)) {
+            return true;
+        }
+        return matchesModdedDecodeText(throwableChainText(throwable));
+    }
+
+    private static String throwableChainText(Throwable failure) {
+        StringBuilder text = new StringBuilder();
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth++ < 32) {
+            text.append(current.getClass().getSimpleName()).append(' ');
+            String message = current.getMessage();
+            if (message != null) text.append(message).append(' ');
+            Throwable cause = current.getCause();
+            if (cause == current) break;
+            current = cause;
+        }
+        return text.toString().toLowerCase(Locale.ROOT);
+    }
+
+    public static boolean containsAny(Throwable throwable, Set<String> simpleNames) {
+        Throwable current = throwable;
+        int depth = 0;
+        while (current != null && depth++ < 32) {
+            if (simpleNames.contains(current.getClass().getSimpleName())) {
+                return true;
+            }
+            Throwable cause = current.getCause();
+            if (cause == current) break;
+            current = cause;
+        }
+        return false;
+    }
+
+    public static void logOnce(boolean outbound, String packetType, Throwable failure) {
+        logOnceThrottled(outbound ? "outbound" : "inbound", packetType, failure);
+    }
+
+    static void logOnceThrottled(String direction, String packetType, Throwable failure) {
+        String key = direction + ":" + packetType;
+        if (!LOGGED_FAILURES.add(key)) {
+            return;
+        }
+        String detail = isKnownModdedOutboundPacket(packetType)
+                ? "modded data" : "a packet process failure";
+        LOGGER.log(Level.INFO,
+                "relicbound: GrimAC/PacketEvents could not decode " + detail
+                        + " on " + direction + " packet " + packetType
+                        + "; forwarding the raw packet unchanged. Further reports for this"
+                        + " packet type are suppressed. (" + failure.getClass().getSimpleName() + ")");
+    }
+
+    public static void logSuppressedEncoderClose(Throwable throwable) {
+        String key = "encoder-close:" + throwable.getClass().getSimpleName();
+        if (!LOGGED_FAILURES.add(key)) {
+            return;
+        }
+        LOGGER.log(Level.WARNING,
+                "relicbound: suppressed a PacketEvents encoder channel close caused by a"
+                        + " modded-registry decode failure; the connection stays open."
+                        + " Further reports for this failure type are suppressed."
+                        + " (" + throwable.getClass().getSimpleName() + ")");
+    }
+}

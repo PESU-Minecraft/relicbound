@@ -1,0 +1,119 @@
+{
+  "_comment": "Relic Shard injection. chance is per chest open (0..1); min/max are the stack size.",
+  "loot_tables": [
+    {
+      "loot_table": "mes:end_rare",
+      "chance": 0.12,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "mes:end_uncommon",
+      "chance": 0.06,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "mes:bloody_mary_treasure",
+      "chance": 0.12,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "mes:royal_mega_ship_treasure",
+      "chance": 0.15,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "mes:astral_hideaway_chest",
+      "chance": 0.1,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "mes:manuscript_shrine_chest",
+      "chance": 0.1,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "nova_structures:chests/end_castle/greater_loot",
+      "chance": 0.15,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "nova_structures:chests/end_castle/lesser_loot",
+      "chance": 0.06,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "nova_structures:chests/lone_citadel/c_vault_boss",
+      "chance": 0.18,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "nova_structures:chests/lone_citadel/c_vault",
+      "chance": 0.08,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "nova_structures:chests/creeping_crypt/vault_creeping",
+      "chance": 0.12,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "nova_structures:chests/catacomb/catacomb_generic",
+      "chance": 0.04,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "nova_structures:chests/nether_keep/vault_keep",
+      "chance": 0.1,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "nova_structures:chests/illager_hideout_tresure",
+      "chance": 0.06,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "repurposed_structures:chests/cities/nether",
+      "chance": 0.1,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "repurposed_structures:chests/pyramids/end",
+      "chance": 0.12,
+      "min": 1,
+      "max": 2
+    },
+    {
+      "loot_table": "repurposed_structures:chests/strongholds/nether_library",
+      "chance": 0.08,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "repurposed_structures:chests/dungeons/deep",
+      "chance": 0.05,
+      "min": 1,
+      "max": 1
+    },
+    {
+      "loot_table": "repurposed_structures:chests/mansions/jungle",
+      "chance": 0.06,
+      "min": 1,
+      "max": 1
+    }
+  ]
+}

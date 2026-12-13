@@ -1,0 +1,68 @@
+# Build + test every push and pull request.
+#
+# `./gradlew build` depends on `check`, and Fabric Loom wires the `runGameTest`
+# task into `check` (see `fabricApi.configureTests { enableGameTests = true }`
+# in build.gradle). One invocation therefore compiles the mod, runs the JUnit 5
+# suite under src/test/java, and boots the headless Fabric GameTest server for
+# src/gametest/java. A failing test fails this workflow.
+#
+# Reports are always uploaded (even on failure) so CI logs are easy to inspect:
+#   * JUnit HTML  -> build/reports/tests/
+#   * JUnit XML   -> build/test-results/
+#   * GameTest    -> build/run/gameTest/logs/ (+ crash-reports/ when present)
+
+name: build
+
+on: [pull_request, push]
+
+# Least privilege: this workflow only reads the checkout.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build & test (Java 25)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Set up JDK 25 (with Gradle cache)
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+          cache: 'gradle'
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build, run JUnit 5 and Fabric GameTests
+        run: ./gradlew build --console=plain --stacktrace
+
+      - name: Upload test reports (JUnit + GameTest)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            build/reports/tests/
+            build/test-results/
+            build/run/gameTest/logs/
+            build/run/gameTest/crash-reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts
+          path: build/libs/
+          if-no-files-found: ignore
+          retention-days: 14

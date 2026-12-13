@@ -1,0 +1,14 @@
+# ServerCore — optimizations (Relicbound S4)
+# File location: config/servercore/optimizations.yml
+# These settings take effect after a server restart.
+
+# Avoid synchronous chunk loads caused by maps/portals/etc.
+reduce-sync-loads: true
+
+# Cache the ticking-chunk list once per second instead of every tick.
+cache-ticking-chunks: true
+
+# Leave the more behaviour-changing optimizations off for parity with vanilla.
+optimize-command-blocks: false
+fast-biome-lookups: false
+cancel-duplicate-fluid-ticks: false

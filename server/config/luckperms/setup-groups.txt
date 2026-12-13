@@ -1,0 +1,132 @@
+# ===========================================================================
+#  LuckPerms 5.5.85 — PESU MC S4 group template (Mode B public launch)
+#
+#  HOW TO USE
+#  1. Start the server once so LuckPerms creates its storage.
+#  2. Paste these lines into the SERVER CONSOLE (not in-game chat) in order.
+#     Console accepts `/lp ...`; the leading slash is optional.
+#  3. Replace <moderator> / <admin> with real usernames only in your private
+#     deployment shell history, never in this committed file.
+#  4. The `default` group already exists in a fresh LuckPerms install;
+#     `creategroup default` is harmless and keeps this file idempotent.
+#
+#  HONEST NOTE ABOUT VANILLA COMMAND LEVELS (MC 26.2)
+#  Minecraft 26.2 gates `/relic` (including `/relic start tourney_*` and
+#  `/relic stop`), `/whitelist`, `/op`, `/gamemode`, etc. behind permission
+#  levels (`Permissions.COMMANDS_GAMEMASTER` / `COMMANDS_ADMIN`), not string
+#  permission nodes. LuckPerms can grant the string nodes below, but it cannot
+#  raise a player's vanilla command level. Staff who need those commands must
+#  ALSO be opped (permission level 3):
+#      op <moderator>
+#      op <admin>
+#  The codebase has no `/tourney start|stop` root: players use
+#  `/tourney join|leave|vote`, and staff start/stop a tournament with
+#  `/relic start tourney_pvp|tourney_bracket|tourney_ffa|tourney_parkour|tourney_build`
+#  followed by `/relic stop`. `deop` when a moderator leaves the team. Keep
+#  `ops.json` small and curated; do not give every moderator level 4.
+#
+#  The mod commands themselves (`/duel`, `/queue`, `/kit`, `/party`, `/spec`,
+#  `/tourney join|leave|vote`, `/quests`, `/relics`, `/sit`) are open to all
+#  players and need no LuckPerms node. Only the kit-use permission
+#  `relicbound.duel` is checked for restricted duel kits.
+# ===========================================================================
+
+# --- Groups and inheritance ------------------------------------------------
+
+/lp creategroup default
+/lp creategroup mod
+/lp creategroup admin
+
+/lp group default setweight 0
+/lp group mod setweight 50
+/lp group admin setweight 100
+/lp group mod parent add default
+/lp group admin parent add mod
+
+# --- default: every whitelisted student -----------------------------------
+
+# EasyAuth: register once, login each session, logout/change password.
+/lp group default permission set easyauth.commands.register true
+/lp group default permission set easyauth.commands.login true
+/lp group default permission set easyauth.commands.logout true
+/lp group default permission set easyauth.commands.account.root true
+/lp group default permission set easyauth.commands.account.changePassword true
+
+# Relicbound duel kits that declare `relicbound.duel` as usePermission.
+/lp group default permission set relicbound.duel true
+
+# Simple Voice Chat: listen, speak and create/join groups.
+/lp group default permission set voicechat.listen true
+/lp group default permission set voicechat.speak true
+/lp group default permission set voicechat.groups true
+
+# --- mod: Day-1 staff (alerts, rollback, inventory restore, pre-gen) ------
+
+# GrimAC: receive in-game alerts and inspect flags. Do NOT grant
+# grim.exempt / grim.nosetback / grim.nomodifypacket to staff.
+/lp group mod permission set grim.alerts true
+/lp group mod permission set grim.verbose true
+/lp group mod permission set grim.history true
+/lp group mod permission set grim.history.copy true
+/lp group mod permission set grim.log true
+/lp group mod permission set grim.profile true
+/lp group mod permission set grim.performance true
+/lp group mod permission set grim.spectate true
+/lp group mod permission set grim.version true
+
+# Ledger: inspect, search, rollback/restore and preview block/container edits.
+/lp group mod permission set ledger.commands.root true
+/lp group mod permission set ledger.commands.inspect true
+/lp group mod permission set ledger.commands.search true
+/lp group mod permission set ledger.commands.player true
+/lp group mod permission set ledger.commands.preview true
+/lp group mod permission set ledger.commands.rollback true
+/lp group mod permission set ledger.commands.purge true
+/lp group mod permission set ledger.commands.status true
+/lp group mod permission set ledger.commands.tp true
+/lp group mod permission set ledger.networking true
+
+# InvRestore: list and restore player snapshots.
+/lp group mod permission set invrestore true
+/lp group mod permission set invrestore.list true
+
+# Chunky: pre-generation control (chunky.command is the actual node).
+/lp group mod permission set chunky.command true
+
+# Voice chat moderation.
+/lp group mod permission set voicechat.admin true
+
+# --- admin: event leads / server owners -----------------------------------
+
+# LuckPerms self-management. Keep this to admin, never default/mod.
+/lp group admin permission set luckperms.* true
+
+# Relicbound admin kits and restricted duel-kit editing.
+/lp group admin permission set relicbound.admin true
+
+# GrimAC operational commands (reload, history migration, webhook test).
+/lp group admin permission set grim.reload true
+/lp group admin permission set grim.history.migrate true
+/lp group admin permission set grim.history.repair true
+/lp group admin permission set grim.sendalert true
+/lp group admin permission set grim.testwebhook true
+
+# InvRestore reload (config changes).
+/lp group admin permission set invrestore.reload true
+
+# ===========================================================================
+#  AFTER PASTING
+#  * `lp group default permission list`
+#  * `lp group mod permission list`
+#  * `lp group admin permission list`
+#  * `lp user <name> parent set default` for a student
+#  * `lp user <name> parent add mod` for a moderator
+#  * `lp user <name> parent add admin` for an event lead
+#  * `lp sync` (or `lp networksync`) if you run a proxy/network later
+#
+#  For `/relic` (event/tournament start-stop) and `/whitelist`, also run in
+#  console:
+#      op <moderator>
+#      op <admin>
+#  and keep `server/ops.json` curated. See docs/LAUNCH_CHECKLIST.md.
+# ===========================================================================

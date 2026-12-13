@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:axes",
+    "#minecraft:pickaxes",
+    "#minecraft:shovels",
+    "#minecraft:hoes",
+    "relicbound:stormcaller_axe",
+    "relicbound:mythic_arcanite_reaper",
+    "relicbound:forgeheart"
+  ]
+}

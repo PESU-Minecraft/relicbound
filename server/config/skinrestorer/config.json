@@ -1,0 +1,18 @@
+{
+  "language": "en_us",
+  "join": {
+    "refreshSkin": true,
+    "skipRefreshProviders": [],
+    "applyDelay": 0,
+    "autoFetch": {
+      "enabled": true,
+      "overrideExisting": false,
+      "providers": ["mojang"]
+    }
+  },
+  "providers": {
+    "mineskin": {
+      "apiKey": ""
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "bettercombat:bow_two_handed_heavy",
+  "attributes": {
+    "two_handed": true
+  }
+}

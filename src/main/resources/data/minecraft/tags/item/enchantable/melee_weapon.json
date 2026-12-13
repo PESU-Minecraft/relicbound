@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:swords",
+    "#minecraft:spears",
+    "relicbound:phantom_blade",
+    "relicbound:mythic_phantom_blade",
+    "relicbound:dawnbreaker",
+    "relicbound:whisperwind",
+    "relicbound:blight_scythe"
+  ]
+}

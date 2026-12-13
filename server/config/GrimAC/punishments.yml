@@ -1,0 +1,140 @@
+# ===========================================================================
+#  GrimAC punishments — Day-1 campus / high-jitter template
+#
+#  Schema verified against the bundled GrimAC 2.3.75 default
+#  (META-INF/jars/common-2.3.75-078259b.jar -> punishments/en.yml):
+#    Punishments:
+#      <Group>:
+#        remove-violations-after: <seconds>
+#        checks: [<check name>, "!<excluded check>", ...]
+#        commands: ["<threshold>:<interval> <command>", ...]
+#
+#  Only these command sentinels are interpreted by GrimAC:
+#    [alert]    broadcast a staff alert (requires grim.alerts)
+#    [log]      write the flag to the server log
+#    [webhook]  Discord webhook (only if discord.yml is configured)
+#    [proxy]    forward to a proxy (unused on a standalone Fabric server)
+#  Anything else is dispatched as a normal server command, e.g.
+#    "120:40 kick %player% [Grim] sustained movement violations (%vl%)"
+#
+#  DAY-1 POLICY
+#  * Alert staff early, but do not spam: the first number is the active
+#    violation count, the second is the repeat interval (0 = once).
+#  * No bans, no tempbans, no mutes. A human reviews the alert/log line and
+#    runs /grim history or Ledger before acting.
+#  * Kicks are deliberately high-VL and sustained-only. Campus Wi-Fi jitter,
+#    packet loss, Better Combat reach animations, Hang Glider movement and
+#    Waystones teleports are all expected to produce occasional flags.
+#  * Grim's automatic setbacks are NOT configured here. They live in
+#    config/GrimAC/config.yml (Simulation.setback-violation-threshold,
+#    max-advantage, max-ceiling) and already ship at Grim's conservative
+#    defaults. Leave them alone for Day 1; raising them hides real cheats.
+#  * If a check floods alerts, raise the first number or add the check to a
+#    [log]-only group before considering a kick.
+# ===========================================================================
+
+Punishments:
+  # Prediction / movement: the noisiest group on a lossy campus network.
+  Simulation:
+    remove-violations-after: 300
+    checks:
+      - "Simulation"
+      - "GroundSpoof"
+      - "Timer"
+      - "TimerLimit"
+      - "NoFall"
+    commands:
+      - "15:15 [alert]"
+      - "1:1 [log]"
+      - "150:50 kick %player% [Grim] sustained movement violations (%vl%) - reconnect and report if this repeats"
+
+  # Knockback/explosion prediction is very ping-sensitive. Alert only.
+  Knockback:
+    remove-violations-after: 300
+    checks:
+      - "Knockback"
+      - "Explosion"
+    commands:
+      - "10:10 [alert]"
+      - "1:1 [log]"
+
+  # Post/transaction ordering flags are usually lag, not cheating. Alert only.
+  Post:
+    remove-violations-after: 300
+    checks:
+      - "Post"
+    commands:
+      - "20:20 [alert]"
+      - "1:1 [log]"
+
+  # Protocol abuse, crash attempts and impossible packet order. These are
+  # stronger signals, but still require sustained flags before a kick.
+  BadPackets:
+    remove-violations-after: 300
+    checks:
+      - "BadPackets"
+      - "PacketOrder"
+      - "Crash"
+    commands:
+      - "10:10 [alert]"
+      - "1:1 [log]"
+      - "80:40 kick %player% [Grim] sustained bad-packet violations (%vl%)"
+
+  # Reach/hitbox: high-VL only. Do not kick a first flag on a laggy client.
+  Reach:
+    remove-violations-after: 300
+    checks:
+      - "Reach"
+    commands:
+      - "5:5 [alert]"
+      - "1:1 [log]"
+      - "40:20 kick %player% [Grim] sustained reach violations (%vl%)"
+
+  Hitboxes:
+    remove-violations-after: 300
+    checks:
+      - "Hitboxes"
+    commands:
+      - "10:5 [alert]"
+      - "1:1 [log]"
+      - "60:30 kick %player% [Grim] sustained hitbox violations (%vl%)"
+
+  # Misc covers placement, break, elytra, chat and vehicle checks. Alert
+  # first; only a sustained high-VL run should kick.
+  Misc:
+    remove-violations-after: 300
+    checks:
+      - "Vehicle"
+      - "NoSlow"
+      - "Sprint"
+      - "MultiActions"
+      - "Place"
+      - "Baritone"
+      - "Break"
+      - "TransactionOrder"
+      - "Elytra"
+      - "Chat"
+      - "Exploit"
+    commands:
+      - "15:10 [alert]"
+      - "1:1 [log]"
+      - "120:60 kick %player% [Grim] sustained misc violations (%vl%)"
+
+  # Combat aim/interact is intentionally alert-only on Day 1.
+  Combat:
+    remove-violations-after: 300
+    checks:
+      - "Interact"
+      - "Aim"
+    commands:
+      - "20:20 [alert]"
+      - "1:1 [log]"
+
+  # Placeholder group in the upstream schema; no AutoClicker checks exist yet.
+  Autoclicker:
+    remove-violations-after: 300
+    checks:
+      - "Autoclicker"
+    commands:
+      - "20:20 [alert]"
+      - "1:1 [log]"

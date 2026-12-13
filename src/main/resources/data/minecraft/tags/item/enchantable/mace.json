@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:mace",
+    "relicbound:bloodfang_mace",
+    "relicbound:mythic_blackhand"
+  ]
+}

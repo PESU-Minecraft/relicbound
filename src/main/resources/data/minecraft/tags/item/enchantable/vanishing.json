@@ -1,0 +1,22 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:enchantable/durability",
+    "minecraft:compass",
+    "minecraft:carved_pumpkin",
+    "#minecraft:skulls",
+    "relicbound:phantom_blade",
+    "relicbound:mythic_phantom_blade",
+    "relicbound:dawnbreaker",
+    "relicbound:whisperwind",
+    "relicbound:blight_scythe",
+    "relicbound:stormcaller_axe",
+    "relicbound:mythic_arcanite_reaper",
+    "relicbound:bloodfang_mace",
+    "relicbound:mythic_blackhand",
+    "relicbound:soulreaper_bow",
+    "relicbound:mythic_soulreaper_bow",
+    "relicbound:forgeheart",
+    "relicbound:zephyr_boots"
+  ]
+}
