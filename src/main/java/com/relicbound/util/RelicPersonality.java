@@ -53,13 +53,13 @@ public final class RelicPersonality {
             case PHANTOM_BLADE -> name.equals("yamato")
                     ? new ReskinMatch("yamato", "now im a little motivated.") : null;
             case STORMCALLER_AXE -> name.equals("gorehowl")
-                    ? new ReskinMatch("gorehowl", "Let's dance, boys!") : null;
+                    ? new ReskinMatch("gorehowl", "Heavy is the axe.") : null;
             case BLOODFANG_MACE -> name.equals("sulfuras")
                     ? new ReskinMatch("sulfuras", "I'm not gonna sugarcoat it.") : null;
             case SOULREAPER_BOW -> name.equals("ginrei kojaku") || name.equals("ginreikojaku")
-                    ? new ReskinMatch("ginrei_kojaku", "Heilig Pfeil.") : null;
+                    ? new ReskinMatch("ginrei_kojaku", "A Quincy's only weapons are bows and arrows.") : null;
             case WHISPERWIND -> name.equals("gae bolg") || name.equals("gaebolg")
-                    ? new ReskinMatch("gae_bolg", "No refund on missed throws.") : null;
+                    ? new ReskinMatch("gae_bolg", "Lancer's luck not included.") : null;
             case ARCHITECT_SCEPTER -> name.equals("//wand") || name.equals("wand")
                     ? new ReskinMatch("worldedit_wand", "First position set.") : null;
             case FORGEHEART -> name.equals("deep silk") || name.equals("deepsilk")
@@ -69,7 +69,7 @@ public final class RelicPersonality {
             case BLIGHT_SCYTHE -> name.equals("crescent rose") || name.equals("crescentrose")
                     ? new ReskinMatch("crescent_rose", "It's also a gun.") : null;
             case DAWNBREAKER -> name.equals("radiance") || name.equals("absolute radiance")
-                    ? new ReskinMatch("radiance", "Praise the sun.") : null;
+                    ? new ReskinMatch("radiance", "What, am I gonna fight the sun?") : null;
         };
         if (sister != null) return sister;
 

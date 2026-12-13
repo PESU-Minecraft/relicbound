@@ -14,7 +14,7 @@ public enum RelicType {
     STORMCALLER_AXE(
             "stormcaller_axe",
             "Arcanite Reaper",
-            "Forged in the GJB canteen rush.",
+            "Standing next to your teammate is optional.",
             "Every 3rd hit: 5.5 Arcane Crescent Wave (10b) | Press R: Chain Tempest (4 targets, 6.5)",
             () -> RelicboundItems.STORMCALLER_AXE,
             ChatFormatting.DARK_AQUA,
@@ -40,7 +40,7 @@ public enum RelicType {
     BLOODFANG_MACE(
             "bloodfang_mace",
             "Blackhand",
-            "There is no relative grading. Only impact.",
+            "Hits harder than ISA-1 results.",
             "3-hit Cinder explosion (5.0) | Press R: Launch skyward -> Seismic Crater Slam (5.5, 4.5b fall cap) + Fissure",
             () -> RelicboundItems.BLOODFANG_MACE,
             ChatFormatting.GOLD,
@@ -53,7 +53,7 @@ public enum RelicType {
     SOULREAPER_BOW(
             "soulreaper_bow",
             "Soulreaper Bow",
-            "Stand proud, you're strong.",
+            "Goes through walls better than PESU Wi-Fi.",
             "Arrows Soul Mark & ricochet | Press R: Thick Soul Piercer beam pierces walls & enemies (detonates Marks)",
             () -> RelicboundItems.SOULREAPER_BOW,
             ChatFormatting.LIGHT_PURPLE,
@@ -79,7 +79,7 @@ public enum RelicType {
     WHISPERWIND(
             "whisperwind",
             "Whisperwind",
-            "I can't stop...",
+            "Throw first, catch up later.",
             "Momentum wind dmg | Press R: Throw 3D Javelin (18b) -> Press R again to zip to it",
             () -> RelicboundItems.WHISPERWIND,
             ChatFormatting.AQUA,
@@ -92,7 +92,7 @@ public enum RelicType {
     BLIGHT_SCYTHE(
             "blight_scythe",
             "Blight Scythe",
-            "No grace marks below 25%.",
+            "Don't forget it comes back.",
             "Execute <25% HP | Press R: Throw spinning 3D Boomerang Scythe (slices both ways + heals)",
             () -> RelicboundItems.BLIGHT_SCYTHE,
             ChatFormatting.DARK_GREEN,
@@ -105,7 +105,7 @@ public enum RelicType {
     FORGEHEART(
             "forgeheart",
             "Forgeheart",
-            "Holidays are a myth. Back to the grind.",
+            "Furnace sold separately.",
             "Axe: fells up to 32 logs | Pickaxe: auto-smelts iron/copper/gold | Sneak: mine normally",
             () -> RelicboundItems.FORGEHEART,
             ChatFormatting.YELLOW,
@@ -131,7 +131,7 @@ public enum RelicType {
     ZEPHYR_BOOTS(
             "zephyr_boots",
             "Zephyr Boots",
-            "Faster than waiting for the BE Block lift.",
+            "Mind the low ceilings.",
             "Speed I + No Fall Damage | Double-Jump: Wind Dash | Shift+R (or R): Updraft",
             () -> RelicboundItems.ZEPHYR_BOOTS,
             ChatFormatting.GREEN,

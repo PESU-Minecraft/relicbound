@@ -9,7 +9,9 @@ readable PNG, display translations stay within one block (|t| <= 16), and
 ``assets/relicbound`` is decoded as well.
 
 Equipment assets are checked against the MC 26.2 64x32 humanoid boot UV
-islands, and the Ginrei Kojaku atlas is checked for black-rim alpha bleed.
+islands, the Ginrei Kojaku atlas is checked as a bright 64x64 opaque energy
+atlas, and the warhammers are guarded against the perpendicular-cross
+(``abs(rotation[1]) == 90``) hand regression.
 
 Usage: python3 tools/validate_assets.py
 Exit code 0 = clean, 1 = errors (warnings alone do not fail the run).
@@ -41,6 +43,10 @@ BOOT_SIDE_Y = range(26, 32)
 BOOT_SOLE_X = range(8, 12)
 BOOT_SOLE_Y = range(16, 20)
 GINREI_TEXTURE = ASSETS / "textures/item/reskin_ginrei_kojaku.png"
+GINREI_PULLING_2 = ASSETS / "models/item/reskin_ginrei_kojaku_pulling_2.json"
+WARHAMMER_MODELS = {"bloodfang_mace", "mythic_blackhand", "reskin_sulfuras"}
+HAND_SLOTS = {"thirdperson_righthand", "thirdperson_lefthand",
+              "firstperson_righthand", "firstperson_lefthand"}
 
 errors: list[str] = []
 warnings: list[str] = []
@@ -137,6 +143,19 @@ def validate_model(path: Path, data: dict):
                     err(path, f"display.{slot}.translation[{axis}]={value} exceeds "
                               f"|{MAX_TRANSLATION:g}| (broken grip/hand placement)")
 
+        if path.stem in WARHAMMER_MODELS:
+            # Regression guard: the Z-aligned hammer head must never be yawed
+            # 90 degrees across X in hand, which produced the perpendicular
+            # "cross" silhouette instead of a forward-striking warhammer.
+            for slot in HAND_SLOTS:
+                transform = display.get(slot, {})
+                rotation = transform.get("rotation", [0, 0, 0])
+                if (isinstance(rotation, list) and len(rotation) == 3
+                        and abs(rotation[1]) == 90):
+                    err(path, f"display.{slot}.rotation[1]={rotation[1]} "
+                              f"yaws the hammer head 90 degrees across X "
+                              f"(perpendicular-cross regression)")
+
     for group in data.get("groups", []):
         if not isinstance(group, dict):
             continue
@@ -200,7 +219,7 @@ def validate_equipment(path: Path, data: dict) -> None:
 
 
 def validate_ginrei_texture(path: Path) -> None:
-    """Every visible Ginrei Kojaku texel must stay bright (no black rim bleed)."""
+    """The Ginrei atlas must be a 64x64, 100% opaque, bright energy palette."""
     if not path.exists():
         err(path, "missing Ginrei Kojaku texture")
         return
@@ -211,20 +230,53 @@ def validate_ginrei_texture(path: Path) -> None:
     except Exception as exc:  # noqa: BLE001
         err(path, f"invalid Ginrei Kojaku texture: {exc}")
         return
+    if rgba.size != (64, 64):
+        err(path, f"Ginrei Kojaku energy atlas must be 64x64, got {rgba.width}x{rgba.height}")
     px = rgba.load()
     dark = 0
+    clear = 0
     worst = 255
     for y in range(rgba.height):
         for x in range(rgba.width):
             r, g, b, a = px[x, y]
-            if a > 0:
-                peak = max(r, g, b)
-                worst = min(worst, peak)
-                if peak < 150:
-                    dark += 1
+            if a != 255:
+                clear += 1
+            peak = max(r, g, b)
+            worst = min(worst, peak)
+            if a and peak < 150:
+                dark += 1
+    if clear:
+        err(path, f"{clear} non-opaque pixels; the energy atlas must be fully opaque")
     if dark:
         err(path, f"{dark} visible pixels have max(R,G,B) < 150 (worst {worst}); "
-                  f"black-rim alpha bleed")
+                  f"dark/muddy energy texel")
+
+
+def validate_ginrei_geometry(path: Path) -> None:
+    """Pulling-II must be a deep 3D voxel bow, not a stack of flat PNG planes."""
+    if not path.exists():
+        err(path, "missing Ginrei Kojaku pulling_2 model")
+        return
+    try:
+        data = json.loads(path.read_text())
+    except Exception as exc:  # noqa: BLE001
+        err(path, f"invalid Ginrei Kojaku pulling_2 JSON: {exc}")
+        return
+    elements = data.get("elements", [])
+    if len(elements) <= 40:
+        err(path, f"pulling_2 has only {len(elements)} cuboid elements; "
+                  f"expected > 40 for the 3D voxel bow")
+    zs = []
+    for element in elements:
+        try:
+            frm, to = element["from"], element["to"]
+        except (KeyError, TypeError):
+            continue
+        zs.extend((frm[2], to[2]))
+    span = (max(zs) - min(zs)) if zs else 0.0
+    if span < 5.0:
+        err(path, f"pulling_2 depth span is {span:.2f} px; the drawn hub/arrow "
+                  f"must sit at least 5 px behind the anchored tips")
 
 
 def main() -> int:
@@ -258,6 +310,7 @@ def main() -> int:
             err(path, f"invalid PNG: {exc}")
 
     validate_ginrei_texture(GINREI_TEXTURE)
+    validate_ginrei_geometry(GINREI_PULLING_2)
 
     print(f"validated {json_count} JSON files, {png_count} PNG files")
     for line in warnings:

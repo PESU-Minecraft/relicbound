@@ -1963,123 +1963,39 @@
 	"gui_light": "front",
 	"display": {
 		"thirdperson_righthand": {
-			"rotation": [
-				0,
-				-90,
-				55
-			],
-			"translation": [
-				0,
-				2.32,
-				-3.25
-			],
-			"scale": [
-				0.9,
-				0.9,
-				0.9
-			]
+			"rotation": [-15, 0, 0],
+			"translation": [0, 1.377, -0.369],
+			"scale": [0.95, 0.95, 0.95]
 		},
 		"thirdperson_lefthand": {
-			"rotation": [
-				0,
-				90,
-				-55
-			],
-			"translation": [
-				0,
-				2.32,
-				-3.25
-			],
-			"scale": [
-				0.9,
-				0.9,
-				0.9
-			]
+			"rotation": [-15, 0, 0],
+			"translation": [0, 1.377, -0.369],
+			"scale": [0.95, 0.95, 0.95]
 		},
 		"firstperson_righthand": {
-			"rotation": [
-				0,
-				-90,
-				25
-			],
-			"translation": [
-				0,
-				3.66,
-				-1.69
-			],
-			"scale": [
-				0.9,
-				0.9,
-				0.9
-			]
+			"rotation": [-12, 0, 0],
+			"translation": [2.0, 2.0, -1.0],
+			"scale": [0.75, 0.75, 0.75]
 		},
 		"firstperson_lefthand": {
-			"rotation": [
-				0,
-				90,
-				-25
-			],
-			"translation": [
-				0,
-				3.66,
-				-1.69
-			],
-			"scale": [
-				0.9,
-				0.9,
-				0.9
-			]
+			"rotation": [-12, 0, 0],
+			"translation": [2.0, 2.0, -1.0],
+			"scale": [0.75, 0.75, 0.75]
 		},
 		"ground": {
-			"rotation": [
-				45,
-				0,
-				0
-			],
-			"translation": [
-				0,
-				1.25,
-				0
-			],
-			"scale": [
-				0.6,
-				0.6,
-				0.6
-			]
+			"rotation": [0, 0, 0],
+			"translation": [0, 0, 0],
+			"scale": [0.55, 0.55, 0.55]
 		},
 		"gui": {
-			"rotation": [
-				90,
-				-135,
-				90
-			],
-			"translation": [
-				-2.36,
-				-2.36,
-				0
-			],
-			"scale": [
-				0.8,
-				0.8,
-				0.8
-			]
+			"rotation": [0, 90, 0],
+			"translation": [0, -3.5, 0],
+			"scale": [0.7, 0.7, 0.7]
 		},
 		"fixed": {
-			"rotation": [
-				90,
-				-45,
-				90
-			],
-			"translation": [
-				2.95,
-				-2.95,
-				0
-			],
-			"scale": [
-				1,
-				1,
-				1
-			]
+			"rotation": [0, 90, 0],
+			"translation": [0, -3.5, 0],
+			"scale": [0.7, 0.7, 0.7]
 		}
 	},
 	"groups": [

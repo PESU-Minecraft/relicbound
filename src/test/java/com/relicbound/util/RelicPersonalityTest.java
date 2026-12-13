@@ -23,26 +23,26 @@ class RelicPersonalityTest {
     @Test
     void sisterReskinsMatchTheirOwningRelic() {
         assertReskin("phantom_blade", "yamato", "yamato", "now im a little motivated.");
-        assertReskin("stormcaller_axe", "gorehowl", "gorehowl", "Let's dance, boys!");
+        assertReskin("stormcaller_axe", "gorehowl", "gorehowl", "Heavy is the axe.");
         assertReskin("bloodfang_mace", "sulfuras", "sulfuras", "I'm not gonna sugarcoat it.");
-        assertReskin("soulreaper_bow", "ginrei kojaku", "ginrei_kojaku", "Heilig Pfeil.");
-        assertReskin("whisperwind", "gae bolg", "gae_bolg", "No refund on missed throws.");
+        assertReskin("soulreaper_bow", "ginrei kojaku", "ginrei_kojaku", "A Quincy's only weapons are bows and arrows.");
+        assertReskin("whisperwind", "gae bolg", "gae_bolg", "Lancer's luck not included.");
         assertReskin("architect_scepter", "//wand", "worldedit_wand", "First position set.");
         assertReskin("forgeheart", "deep silk", "deep_silk", "Mine faster, think later.");
         assertReskin("zephyr_boots", "terraspark", "terraspark", "Walk on water. Sprint on air.");
         assertReskin("blight_scythe", "crescent rose", "crescent_rose", "It's also a gun.");
-        assertReskin("dawnbreaker", "radiance", "radiance", "Praise the sun.");
+        assertReskin("dawnbreaker", "radiance", "radiance", "What, am I gonna fight the sun?");
     }
 
     @Test
     void aliasesWhitespaceAndCaseAreNormalized() {
-        assertReskin("soulreaper_bow", "GinreiKojaku", "ginrei_kojaku", "Heilig Pfeil.");
-        assertReskin("whisperwind", "  GAE   BOLG  ", "gae_bolg", "No refund on missed throws.");
+        assertReskin("soulreaper_bow", "GinreiKojaku", "ginrei_kojaku", "A Quincy's only weapons are bows and arrows.");
+        assertReskin("whisperwind", "  GAE   BOLG  ", "gae_bolg", "Lancer's luck not included.");
         assertReskin("architect_scepter", "WAND", "worldedit_wand", "First position set.");
         assertReskin("forgeheart", "DeepSilk", "deep_silk", "Mine faster, think later.");
         assertReskin("zephyr_boots", "Terraspark Boots", "terraspark", "Walk on water. Sprint on air.");
         assertReskin("blight_scythe", "CrescentRose", "crescent_rose", "It's also a gun.");
-        assertReskin("dawnbreaker", "Absolute Radiance", "radiance", "Praise the sun.");
+        assertReskin("dawnbreaker", "Absolute Radiance", "radiance", "What, am I gonna fight the sun?");
     }
 
     @Test
@@ -92,15 +92,16 @@ class RelicPersonalityTest {
 
     @Test
     void baseRelicQuotesMatchTheApprovedScript() {
-        assertEquals("Stand proud, you're strong.", RelicType.SOULREAPER_BOW.flavor);
-        assertEquals("I can't stop...", RelicType.WHISPERWIND.flavor);
-        // The other six PESU base quotes are intentionally unchanged.
-        assertEquals("Forged in the GJB canteen rush.", RelicType.STORMCALLER_AXE.flavor);
+        assertEquals("Standing next to your teammate is optional.", RelicType.STORMCALLER_AXE.flavor);
         assertEquals("Marked present. Nowhere to be seen.", RelicType.PHANTOM_BLADE.flavor);
-        assertEquals("There is no relative grading. Only impact.", RelicType.BLOODFANG_MACE.flavor);
+        assertEquals("Hits harder than ISA-1 results.", RelicType.BLOODFANG_MACE.flavor);
+        assertEquals("Goes through walls better than PESU Wi-Fi.", RelicType.SOULREAPER_BOW.flavor);
         assertEquals("No ID card. No entry.", RelicType.DAWNBREAKER.flavor);
-        assertEquals("No grace marks below 25%.", RelicType.BLIGHT_SCYTHE.flavor);
-        assertEquals("Holidays are a myth. Back to the grind.", RelicType.FORGEHEART.flavor);
+        assertEquals("Throw first, catch up later.", RelicType.WHISPERWIND.flavor);
+        assertEquals("Don't forget it comes back.", RelicType.BLIGHT_SCYTHE.flavor);
+        assertEquals("Furnace sold separately.", RelicType.FORGEHEART.flavor);
+        assertEquals("CTRL+Z. (Doesn't work on ISA-1.)", RelicType.ARCHITECT_SCEPTER.flavor);
+        assertEquals("Mind the low ceilings.", RelicType.ZEPHYR_BOOTS.flavor);
     }
 
     @Test

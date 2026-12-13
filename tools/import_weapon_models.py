@@ -20,8 +20,10 @@ Every reskin color transform lives in ``RECOLORS`` below and every extra
 geometry pass in ``REFINEMENTS``, so the whole set is reproducible from the
 upstream pack and the local relicbound base textures:
 
-* Ginrei Kojaku is a fully generated face-on 8-spoke reishi spiderweb bow
-  (crisp atlas + three stacked X-Y planes + optional 3D Heilig Pfeil arrow).
+* Ginrei Kojaku is a fully generated true-3D voxel reishi bow: a 64x64 opaque
+  glowing energy atlas, a 3D cross hub, an octagonal inner ring, four long
+  cardinal lances, four shorter diagonal spokes and eight concave web arcs,
+  plus a 3D Heilig Pfeil arrow on the pulling states.
 * Radiance is imported from ``swords/excalibur`` with five sun-crown rays.
 * Sulfuras gets five tapered 3D molten spikes.
 * Gorehowl is pruned to a single-sided crescent with howling holes and an
@@ -803,205 +805,262 @@ def _find_texel(img: Image.Image, predicate):
     return _uv_px(img.width // 2, img.height // 2, 1, 1, img.width)
 
 
-# --- Ginrei Kojaku: face-on 8-spoke reishi spiderweb bow -------------------
+# --- Ginrei Kojaku: true 3D cuboid reishi bow ------------------------------
 
 GINREI_NAME = "reskin_ginrei_kojaku"
-GINREI_HUB_UV = [7.9, 7.9, 8.1, 8.1]  # guaranteed bright pixels in the hub cross
+GINREI_R_OUTER = 13.5
+GINREI_PULL_DEPTHS = {"": 0.0, "_pulling_0": 2.2,
+                      "_pulling_1": 4.8, "_pulling_2": 7.5}
 
-
-def _ginrei_bezier(p0, c, p2, steps=64):
-    points = []
-    for i in range(steps + 1):
-        t = i / steps
-        u = 1 - t
-        points.append((u * u * p0[0] + 2 * u * t * c[0] + t * t * p2[0],
-                       u * u * p0[1] + 2 * u * t * c[1] + t * t * p2[1]))
-    return points
-
-
-GINREI_OUTER = (0, 232, 255)      # #00e8ff electric cyan
-GINREI_MID = (76, 246, 255)       # #4cf6ff neon ice
-GINREI_CORE = (255, 255, 255)     # #ffffff core
+# 64x64 fully opaque energy atlas: four 32x32 quadrants, each a 2x2 block of
+# crisp 16x16 tiles.  The UV rects below sample the flat interior of a tile.
+GINREI_CORE_UV = [1.0, 1.0, 7.0, 7.0]      # #ffffff / #c8fdff white-hot core
+GINREI_ICE_UV = [9.0, 1.0, 15.0, 7.0]      # #66f8ff ice-cyan beam
+GINREI_GLOW_UV = [1.0, 9.0, 7.0, 15.0]     # #00dcff electric-cyan glow
+GINREI_BEVEL_UV = [9.0, 9.0, 15.0, 15.0]   # #00a8ff bevel accent
 
 
 def ginrei_kojaku_texture(path: Path):
-    """Crisp 256x256 face-on Ginrei Kojaku: 8-spoke web, electric cyan on reishi.
+    """Build a 64x64, 100% opaque glowing-energy atlas (no alpha, no dark rim).
 
-    Only single-channel grayscale masks are blurred and downsampled; colour is
-    synthesized afterwards.  This is deliberate: compositing a blurred RGBA
-    layer over ``(0, 0, 0, 0)`` produced thousands of near-black semi-transparent
-    pixels, and mipmapping then smeared that mud into the glowing web.  Here
-    every pixel with ``alpha > 0`` is pure cyan/ice-white, and transparent
-    texels carry ``(0, 232, 255, 0)`` so filtering never darkens toward black.
+    Four bright quadrants keep the palette vivid under mipmapping: white-hot
+    core, ice-cyan beam, electric-cyan glow and a saturated bevel accent.  The
+    centre of every 16x16 tile carries a crisp diamond highlight, so the 3D
+    cuboids read as faceted reishi energy rather than flat colour.
     """
-    s = 512
-    cx = cy = s // 2
+    size = 64
+    img = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    quads = (
+        ((0, 0), (255, 255, 255), (200, 253, 255)),   # white-hot + ice border
+        ((32, 0), (102, 248, 255), (255, 255, 255)),  # #66f8ff beam
+        ((0, 32), (0, 220, 255), (102, 248, 255)),    # #00dcff glow
+        ((32, 32), (0, 168, 255), (0, 220, 255)),     # #00a8ff bevel
+    )
+    for (ox, oy), base, edge in quads:
+        for ty in range(2):
+            for tx in range(2):
+                x0, y0 = ox + tx * 16, oy + ty * 16
+                tile = base if (tx + ty) % 2 == 0 else edge
+                inner = edge if tile == base else base
+                draw.rectangle([x0, y0, x0 + 15, y0 + 15], fill=(*tile, 255))
+                draw.rectangle([x0, y0, x0 + 15, y0 + 1], fill=(*edge, 255))
+                draw.rectangle([x0, y0, x0 + 1, y0 + 15], fill=(*edge, 255))
+                draw.polygon([(x0 + 8, y0 + 3), (x0 + 13, y0 + 8),
+                              (x0 + 8, y0 + 13), (x0 + 3, y0 + 8)],
+                             fill=(*inner, 255))
 
-    def spike_points(ang, r0, r1, w0, wm, rm):
-        a = math.radians(ang)
-        ca, sa = math.cos(a), math.sin(a)
-        px, py = -sa, ca
-
-        def at(r, off):
-            return (cx + ca * r + px * off, cy + sa * r + py * off)
-
-        return [at(r0, w0), at(rm, wm), at(r1, 0), at(rm, -wm), at(r0, -w0)]
-
-    def spike(draw, ang, r0, r1, w0, wm, rm, fill, wscale=1.0, lscale=1.0):
-        end = r0 + (r1 - r0) * lscale
-        draw.polygon(spike_points(ang, r0, end, w0 * wscale, wm * wscale, rm), fill=fill)
-
-    def web(draw, r_web, r_ctrl, width, fill):
-        """Eight inward-bowed quadratic arcs: the concave spiderweb ring."""
-        for k in range(8):
-            a0, a1 = k * 45.0, k * 45.0 + 45.0
-            am = a0 + 22.5
-            p0 = (cx + math.cos(math.radians(a0)) * r_web,
-                  cy + math.sin(math.radians(a0)) * r_web)
-            p2 = (cx + math.cos(math.radians(a1)) * r_web,
-                  cy + math.sin(math.radians(a1)) * r_web)
-            ctrl = (cx + math.cos(math.radians(am)) * r_ctrl,
-                    cy + math.sin(math.radians(am)) * r_ctrl)
-            draw.line(_ginrei_bezier(p0, ctrl, p2), fill=fill, width=width, joint="curve")
-
-    # Three single-channel masks.  The glow mask is blurred at 512 and every
-    # mask is LANCZOS-downsampled as grayscale, never as RGBA over black.
-    glow = Image.new("L", (s, s), 0)
-    mid = Image.new("L", (s, s), 0)
-    core = Image.new("L", (s, s), 0)
-
-    gd = ImageDraw.Draw(glow)
-    for ang in range(0, 360, 45):
-        if ang % 90:
-            spike(gd, ang, 36, 200, 6.0, 7.0, 110, 150, 3.6)
-        else:
-            bold = 1.18 if ang % 180 else 1.0
-            spike(gd, ang, 36, 250, 8.0 * bold, 10.0 * bold, 110, 150, 3.4)
-    web(gd, 148, 116, 30, 150)
-    gd.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=165, width=28)
-    glow = glow.filter(ImageFilter.GaussianBlur(10))
-    glow = glow.resize((256, 256), Image.LANCZOS)
-
-    md = ImageDraw.Draw(mid)
-    cardinals = []
-    for ang in (0, 90, 180, 270):
-        bold = 1.18 if ang % 180 else 1.0
-        cardinals.append((ang, 34, 250, 7.0 * bold, 9.5 * bold, 112))
-    diagonals = [(ang, 34, 200, 5.6, 6.6, 112) for ang in (45, 135, 225, 315)]
-    spikes = cardinals + diagonals
-    for args in spikes:  # electric cyan outer stroke
-        spike(md, *args, 255, 1.0, 1.0)
-    web(md, 148, 116, 20, 255)
-    md.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=255, width=22)
-
-    cd = ImageDraw.Draw(core)
-    for args in spikes:  # luminous ice-white core
-        spike(cd, *args, 255, 0.42, 0.995)
-    web(cd, 148, 116, 6, 255)
-    cd.ellipse([cx - 54, cy - 54, cx + 54, cy + 54], outline=255, width=6)
-
-    # Bright glowing cross junction at the open ring's hub.
-    md.rectangle([cx - 11, cy - 34, cx + 11, cy + 34], fill=255)
-    md.rectangle([cx - 34, cy - 11, cx + 34, cy + 11], fill=255)
-    cd.rectangle([cx - 5, cy - 26, cx + 5, cy + 26], fill=255)
-    cd.rectangle([cx - 26, cy - 5, cx + 26, cy + 5], fill=255)
-    cd.polygon([(cx, cy - 10), (cx + 10, cy), (cx, cy + 10), (cx - 10, cy)],
-               fill=255)
-
-    mid = mid.resize((256, 256), Image.LANCZOS)
-    core = core.resize((256, 256), Image.LANCZOS)
-
-    gpx, mpx, cpx = glow.load(), mid.load(), core.load()
-    out = Image.new("RGBA", (256, 256), (*GINREI_OUTER, 0))
-    op = out.load()
-    for y in range(256):
-        for x in range(256):
-            g, m, c = gpx[x, y], mpx[x, y], cpx[x, y]
-            alpha = max(g, m, c)
-            if alpha == 0:
-                continue
-            if c:
-                color = _mix(GINREI_MID, GINREI_CORE, c / 255.0)
-            elif m:
-                color = _mix(GINREI_OUTER, GINREI_MID, m / 255.0)
-            else:
-                color = GINREI_OUTER
-            op[x, y] = (*color, alpha)
-
-    bad = [(x, y) for y in range(256) for x in range(256)
-           if op[x, y][3] > 0 and max(op[x, y][:3]) < 180]
-    assert not bad, f"{len(bad)} dark / muddy semi-transparent texels in {path.name}"
-    out.save(path)
+    px = img.load()
+    for y in range(size):
+        for x in range(size):
+            r, g, b, a = px[x, y]
+            assert a == 255, f"non-opaque texel at {x},{y}"
+            assert max(r, g, b) >= 168, f"dark texel at {x},{y}: {(r, g, b)}"
+    img.save(path)
 
 
-def _ginrei_plane(frm, to, name):
-    """Thin X-Y reishi plane: north/south only, so no edge streaks appear."""
-    return {
-        "name": name,
-        "from": frm,
-        "to": to,
-        "shade": False,
-        "light_emission": 15,
-        "faces": {
-            "north": {"uv": [16, 0, 0, 16], "texture": "#0", "shade": False},
-            "south": {"uv": [0, 0, 16, 16], "texture": "#0", "shade": False},
-        },
-    }
+def _ginrei_z(r_outer: float, pull: float) -> float:
+    """Elastic bowstring funnel: 0 at the anchored tips, ``pull`` at the hub."""
+    t = max(0.0, min(1.0, r_outer / GINREI_R_OUTER))
+    return 8.0 + pull * (1.0 - t) ** 1.35
 
 
-def _ginrei_box(frm, to, name):
-    box = _box(frm, to, GINREI_HUB_UV, shade=False, name=name)
+def _ginrei_cuboid(frm, to, uv, name, rotation=None):
+    box = _box(frm, to, uv, shade=False, name=name)
     box["shade"] = False
     box["light_emission"] = 15
+    if rotation is not None:
+        origin, angle = rotation
+        box["rotation"] = {"origin": list(origin), "angle": angle, "axis": "z"}
     return box
 
 
-def _heilig_pfeil(shaft_z0, shaft_z1, tip_z0):
-    """Slender glowing reishi arrow down local -Z, with a tapered spearhead."""
-    boxes = [_ginrei_box([7.86, 7.86, shaft_z0], [8.14, 8.14, shaft_z1],
-                         "heilig_pfeil_shaft")]
-    steps = max(3, min(7, round(abs(shaft_z0 - tip_z0) / 0.6)))
-    for i in range(steps):
-        t0 = tip_z0 + (shaft_z0 - tip_z0) * i / steps
-        t1 = tip_z0 + (shaft_z0 - tip_z0) * (i + 1) / steps
-        half = 0.02 + 0.125 * (i / steps)
-        boxes.append(_ginrei_box([8.0 - half, 8.0 - half, t0],
-                                 [8.0 + half, 8.0 + half, t1],
-                                 "heilig_pfeil_tip"))
+def _ginrei_pair(cx, cy, zmid, half_w, half_h, name, rotation=None, z_half=0.32):
+    """Electric-cyan glow prism with a white-hot core slab proud of the front."""
+    glow = _ginrei_cuboid(
+        [cx - half_w - 0.18, cy - half_h - 0.18, zmid - z_half],
+        [cx + half_w + 0.18, cy + half_h + 0.18, zmid + z_half],
+        GINREI_GLOW_UV, name + "_glow", rotation)
+    core = _ginrei_cuboid(
+        [cx - half_w, cy - half_h, zmid - z_half - 0.16],
+        [cx + half_w, cy + half_h, zmid + z_half - 0.08],
+        GINREI_CORE_UV, name + "_core", rotation)
+    return [glow, core]
+
+
+def _ginrei_hub(pull: float):
+    """White-hot 3D cross hub at (8, 8), the anchor of the whole web."""
+    z = _ginrei_z(0.0, pull)
+    out = _ginrei_pair(8, 8, z, 2.15, 0.44, "hub_horizontal")
+    out += _ginrei_pair(8, 8, z, 0.44, 2.15, "hub_vertical")
+    out += _ginrei_pair(8, 8, z, 0.92, 0.92, "hub_center")
+    for k in range(4):
+        a = math.radians(45 + k * 90)
+        out += _ginrei_pair(8 + 1.45 * math.cos(a), 8 + 1.45 * math.sin(a),
+                            z, 0.38, 0.38, f"hub_stud_{k}")
+    return out
+
+
+def _ginrei_inner_ring(pull: float):
+    """Hollow octagonal 3D ring, radius ~3.2 px, made of 8 glowing bars."""
+    out = []
+    radius = 3.2
+    length = 2.35
+    r_outer = math.hypot(radius + 0.46, length * 0.5)
+    z = _ginrei_z(r_outer, pull)
+    for k in range(8):
+        a = math.radians(k * 45.0)
+        cx = 8 + radius * math.cos(a)
+        cy = 8 + radius * math.sin(a)
+        rot = ((cx, cy, z), k * 45.0 + 90.0)
+        out += _ginrei_pair(cx, cy, z, length * 0.5, 0.27,
+                            f"inner_ring_{k}", rotation=rot)
+    return out
+
+
+CARDINAL_SEGMENTS = (
+    (3.4, 6.2, 0.72, "spoke_inner"),
+    (6.2, 8.8, 0.60, "spoke_inner"),
+    (8.8, 11.4, 0.48, "spoke_mid"),
+    (11.4, 12.8, 0.34, "lance_tip"),
+    (12.8, 13.5, 0.17, "lance_tip"),
+)
+DIAGONAL_SEGMENTS = (
+    (3.6, 5.4, 0.64, "spoke_inner"),
+    (5.4, 7.1, 0.53, "spoke_inner"),
+    (7.1, 8.7, 0.42, "spoke_mid"),
+    (8.7, 9.7, 0.30, "lance_tip"),
+    (9.7, 10.0, 0.15, "lance_tip"),
+)
+
+
+def _ginrei_cardinal(pull: float):
+    """Four long cardinal lances: +Y, +X, -Y, -X (each four stepped beams)."""
+    out = []
+    for k in range(4):
+        along_y = (k % 2 == 0)
+        sign = 1 if k in (0, 1) else -1
+        for r0, r1, half, group in CARDINAL_SEGMENTS:
+            mid = sign * (r0 + r1) * 0.5
+            span = (r1 - r0) * 0.5 + 0.06
+            cx = 8 if along_y else 8 + mid
+            cy = 8 + mid if along_y else 8
+            hx, hy = (half, span) if along_y else (span, half)
+            z = _ginrei_z(r1, pull)
+            out += _ginrei_pair(cx, cy, z, hx, hy,
+                                f"cardinal_{k}_{group}")
+    return out
+
+
+def _ginrei_diagonals(pull: float):
+    """Four shorter 45-degree lances built from stepped voxel beams."""
+    out = []
+    for k in range(4):
+        a = math.radians(45 + k * 90)
+        ca, sa = math.cos(a), math.sin(a)
+        for r0, r1, half, group in DIAGONAL_SEGMENTS:
+            mid = (r0 + r1) * 0.5
+            z = _ginrei_z(r1, pull)
+            out += _ginrei_pair(8 + ca * mid, 8 + sa * mid, z,
+                                half, half, f"diagonal_{k}_{group}")
+    return out
+
+
+WEB_SAMPLES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+
+
+def _ginrei_web(pull: float):
+    """Eight concave spiderweb arcs, dipping to r~6.5 between the spokes."""
+    out = []
+    r_card, r_diag, r_dip = 8.5, 7.2, 6.5
+    a_mid = math.radians(22.5)
+    ctrl_r = (r_dip - 0.25 * (r_card + r_diag) * math.cos(a_mid)) / 0.5
+    shrink = 1.0 - 0.05 * (pull / GINREI_PULL_DEPTHS["_pulling_2"])
+    for k in range(8):
+        a0 = math.radians(k * 45.0)
+        a1 = math.radians(k * 45.0 + 45.0)
+        r_start, r_end = (r_card, r_diag) if k % 2 == 0 else (r_diag, r_card)
+        p0 = (r_start * math.cos(a0), r_start * math.sin(a0))
+        p2 = (r_end * math.cos(a1), r_end * math.sin(a1))
+        ctrl = (ctrl_r * math.cos(a_mid + a0), ctrl_r * math.sin(a_mid + a0))
+        for i in range(len(WEB_SAMPLES) - 1):
+            t0, t1 = WEB_SAMPLES[i], WEB_SAMPLES[i + 1]
+            p = _ginrei_bezier_xy(p0, ctrl, p2, t0)
+            q = _ginrei_bezier_xy(p0, ctrl, p2, t1)
+            p = (p[0] * shrink, p[1] * shrink)
+            q = (q[0] * shrink, q[1] * shrink)
+            mx, my = (p[0] + q[0]) * 0.5 + 8, (p[1] + q[1]) * 0.5 + 8
+            length = math.hypot(q[0] - p[0], q[1] - p[1])
+            angle = math.degrees(math.atan2(q[1] - p[1], q[0] - p[0]))
+            r_outer = max(math.hypot(*p), math.hypot(*q))
+            z = _ginrei_z(r_outer, pull)
+            out += _ginrei_pair(mx, my, z, length * 0.5 + 0.12, 0.30,
+                                f"web_{k}_{i}", rotation=((mx, my, z), angle))
+    return out
+
+
+def _ginrei_bezier_xy(p0, c, p2, t):
+    u = 1.0 - t
+    return (u * u * p0[0] + 2 * u * t * c[0] + t * t * p2[0],
+            u * u * p0[1] + 2 * u * t * c[1] + t * t * p2[1])
+
+
+def _heilig_pfeil(pull: float, full_draw: bool):
+    """3D Heilig Pfeil: white-hot core shaft, cyan prisms, stepped arrowhead."""
+    z_start = 8.0 + pull          # nocked at the pulled-back hub
+    z_tip = -7.5                  # projects straight out the front (-Z)
+    z_neck = z_tip + 2.6
+    boxes = [
+        _ginrei_cuboid([7.82, 7.82, z_neck], [8.18, 8.18, z_start],
+                       GINREI_CORE_UV, "heilig_pfeil_shaft"),
+    ]
+    for name, frm, to in (
+        ("west", [7.54, 7.82, z_neck + 0.5], [7.80, 8.18, z_start]),
+        ("east", [8.20, 7.82, z_neck + 0.5], [8.46, 8.18, z_start]),
+        ("down", [7.82, 7.54, z_neck + 0.5], [8.18, 7.80, z_start]),
+        ("up", [7.82, 8.20, z_neck + 0.5], [8.18, 8.46, z_start]),
+    ):
+        boxes.append(_ginrei_cuboid(frm, to, GINREI_GLOW_UV,
+                                    "heilig_pfeil_prism_" + name))
+    # Tapered 3D arrowhead, built from shrinking cuboid steps.
+    for i, half in enumerate((0.62, 0.46, 0.30, 0.15)):
+        t0 = z_tip + (z_neck - z_tip) * i / 4.0
+        t1 = z_tip + (z_neck - z_tip) * (i + 1) / 4.0
+        boxes.append(_ginrei_cuboid([8.0 - half, 8.0 - half, t0],
+                                   [8.0 + half, 8.0 + half, t1],
+                                   GINREI_CORE_UV if i % 2 == 0 else GINREI_ICE_UV,
+                                   f"heilig_pfeil_head_{i}"))
+    if full_draw:
+        for name, frm, to in (
+            ("up", [7.92, 8.18, z_start - 1.25], [8.08, 8.78, z_start - 0.15]),
+            ("down", [7.92, 7.22, z_start - 1.25], [8.08, 7.82, z_start - 0.15]),
+            ("east", [8.18, 7.92, z_start - 1.25], [8.78, 8.08, z_start - 0.15]),
+            ("west", [7.22, 7.92, z_start - 1.25], [7.82, 8.08, z_start - 0.15]),
+        ):
+            boxes.append(_ginrei_cuboid(frm, to, GINREI_GLOW_UV,
+                                        "heilig_pfeil_fletching_" + name))
     return boxes
-
-
-def _heilig_fletching():
-    """Four tiny glowing fins at the rear (+Z) of the fully drawn arrow."""
-    fins = (
-        ([7.97, 7.30, 13.4], [8.03, 7.86, 14.3]),
-        ([7.97, 8.14, 13.4], [8.03, 8.70, 14.3]),
-        ([7.30, 7.97, 13.4], [7.86, 8.03, 14.3]),
-        ([8.14, 7.97, 13.4], [8.70, 8.03, 14.3]),
-    )
-    return [_ginrei_box(list(frm), list(to), "heilig_pfeil_fletching")
-            for frm, to in fins]
 
 
 GINREI_DISPLAY = {
     "thirdperson_righthand": {
         "rotation": [0, 0, 0],
-        "translation": [0, 0.5, -2.5],
-        "scale": [1.5, 1.5, 1.5],
+        "translation": [0, 0, 0],
+        "scale": [1.15, 1.15, 1.15],
     },
     "thirdperson_lefthand": {
         "rotation": [0, 0, 0],
-        "translation": [0, 0.5, -2.5],
-        "scale": [1.5, 1.5, 1.5],
+        "translation": [0, 0, 0],
+        "scale": [1.15, 1.15, 1.15],
     },
     "firstperson_righthand": {
-        "rotation": [5, 12, 0],
-        "translation": [2.5, 1.5, -2.5],
+        "rotation": [0, 0, 0],
+        "translation": [0, -1.5, -3.0],
         "scale": [0.85, 0.85, 0.85],
     },
     "firstperson_lefthand": {
-        "rotation": [5, -12, 0],
-        "translation": [2.5, 1.5, -2.5],
+        "rotation": [0, 0, 0],
+        "translation": [0, -1.5, -3.0],
         "scale": [0.85, 0.85, 0.85],
     },
     "gui": {
@@ -1010,45 +1069,31 @@ GINREI_DISPLAY = {
         "scale": [0.95, 0.95, 0.95],
     },
     "ground": {
-        "translation": [0, 5, 0],
-        "scale": [0.85, 0.85, 0.85],
+        "rotation": [0, 0, 0],
+        "translation": [0, 0, 0],
+        "scale": [0.80, 0.80, 0.80],
     },
     "fixed": {
-        "rotation": [0, 180, 0],
-        "scale": [1.0, 1.0, 1.0],
+        "rotation": [0, 0, 0],
+        "translation": [0, 0, 0],
+        "scale": [0.95, 0.95, 0.95],
     },
 }
 
-# Every draw state keeps the exact same 8-spoke web/frame geometry.  Only the
-# 3D Heilig Pfeil arrow (charged down local -Z) changes between states.
-GINREI_VARIANTS = (
-    ("", 1.0, None),
-    ("_pulling_0", 1.0, (3.5, 10.5, 1.5)),
-    ("_pulling_1", 1.0, (0.5, 12.5, -2.0)),
-    ("_pulling_2", 1.0, (-3.0, 14.5, -6.5)),
-)
-
 
 def build_ginrei_kojaku():
-    """Regenerate the whole face-on Ginrei Kojaku set from scratch (idempotent)."""
-    # Earlier revisions shipped a separate emblem atlas and pulling atlases.
+    """Regenerate the whole 3D Ginrei Kojaku set from scratch (idempotent)."""
+    # Earlier revisions shipped separate pulling atlases; this build uses one.
     for stale in TEXTURES.glob(GINREI_NAME + "_*.png"):
         stale.unlink()
     ginrei_kojaku_texture(TEXTURES / (GINREI_NAME + ".png"))
 
-    for suffix, spread, arrow in GINREI_VARIANTS:
-        lo, hi = -spread, 16.0 + spread
-        elements = [
-            _ginrei_plane([lo, lo, 7.84], [hi, hi, 7.88], "reishi_web_back"),
-            _ginrei_plane([lo, lo, 7.98], [hi, hi, 8.02], "reishi_web_mid"),
-            _ginrei_plane([lo, lo, 8.12], [hi, hi, 8.16], "reishi_web_front"),
-            _ginrei_box([7.8, 0.0, 7.75], [8.2, 16.0, 8.25], "hub_cross_vertical"),
-            _ginrei_box([0.0, 7.8, 7.75], [16.0, 8.2, 8.25], "hub_cross_horizontal"),
-        ]
-        if arrow:
-            elements.extend(_heilig_pfeil(*arrow))
-            if suffix == "_pulling_2":
-                elements.extend(_heilig_fletching())
+    for suffix, pull in GINREI_PULL_DEPTHS.items():
+        elements = (_ginrei_hub(pull) + _ginrei_inner_ring(pull)
+                    + _ginrei_cardinal(pull) + _ginrei_diagonals(pull)
+                    + _ginrei_web(pull))
+        if suffix:
+            elements += _heilig_pfeil(pull, full_draw=(suffix == "_pulling_2"))
         data = {
             "textures": {
                 "0": "relicbound:item/" + GINREI_NAME,
