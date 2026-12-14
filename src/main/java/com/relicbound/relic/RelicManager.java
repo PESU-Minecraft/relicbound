@@ -2,6 +2,7 @@ package com.relicbound.relic;
 import com.relicbound.RelicboundMod;
 import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.CooldownMath;
+import com.relicbound.util.DiscordEventWebhook;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.util.LoadoutRules;
 import com.relicbound.util.OpacPartyCompat;
@@ -129,6 +130,18 @@ public class RelicManager {
     private final Map<UUID, Long> lastPassiveProcTick = new HashMap<>();
     /** Throttles the "kit does not allow relics" action-bar hint. */
     private final Map<UUID, Long> lastContextMessage = new ConcurrentHashMap<>();
+    /** Throttles the invalid-loadout action-bar warning (3000 ms per player). */
+    private final Map<UUID, Long> lastLoadoutWarning = new ConcurrentHashMap<>();
+    /** ~200 ms coalescing window for action-bar combat feedback. */
+    private static final long COMBAT_FEEDBACK_WINDOW_MS = 200L;
+    private static final long LOADOUT_WARNING_THROTTLE_MS = 3000L;
+    public static final int FEEDBACK_PRIORITY_PROC = 1;
+    public static final int FEEDBACK_PRIORITY_ABILITY = 2;
+    public static final int FEEDBACK_PRIORITY_ERROR = 3;
+    private final Map<UUID, CombatFeedbackWindow> recentCombatFeedback = new ConcurrentHashMap<>();
+
+    private record CombatFeedbackWindow(Component message, int priority, long windowStartMs) {
+    }
 
     /** Ability hits kept for 2.5s so a lethal blow can be attributed. */
     private static final long ABILITY_HIT_TTL_MS = 2500L;
@@ -614,6 +627,8 @@ public class RelicManager {
                         .append(Component.literal("!").withStyle(ChatFormatting.GOLD)),
                 false
         );
+        DiscordEventWebhook.postMythicHolderChange(base.displayName,
+                winner.getName().getString(), "Claimed");
         return stack;
     }
 
@@ -643,6 +658,10 @@ public class RelicManager {
         ItemStack main = player.getMainHandItem();
         RelicType rt = getRelicType(main);
         if (rt != null) return (isMythicStack(main) ? "MYTHIC " : "") + rt.displayName;
+        ItemStack off = player.getOffhandItem();
+        if (getRelicType(off) == RelicType.SOULREAPER_BOW) {
+            return (isMythicStack(off) ? "MYTHIC " : "") + RelicType.SOULREAPER_BOW.displayName;
+        }
         rt = getPrimaryRelic(player);
         return rt == null ? "" : rt.displayName;
     }
@@ -681,16 +700,29 @@ public class RelicManager {
         return cd.copyTag().getBooleanOr(TAG_IS_TOKEN, false);
     }
 
+    /**
+     * HUD-facing held relic only: main-hand relic, offhand Soulreaper Bow, or
+     * worn Zephyr Boots when the main hand is empty. Stored inventory relics
+     * never advertise fake ability bars.
+     */
     public RelicType getPrimaryRelic(Player player) {
+        if (player == null) return null;
         RelicType main = getRelicType(player.getMainHandItem());
         if (main != null) return main;
-        RelicType boots = getRelicType(player.getItemBySlot(EquipmentSlot.FEET));
-        if (boots != null) return boots;
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            RelicType rt = getRelicType(player.getInventory().getItem(i));
-            if (rt != null) return rt;
+        RelicType off = getRelicType(player.getOffhandItem());
+        if (off == RelicType.SOULREAPER_BOW) return off;
+        if (getRelicType(player.getItemBySlot(EquipmentSlot.FEET)) == RelicType.ZEPHYR_BOOTS
+                && !holdsWeapon(player.getMainHandItem())) {
+            return RelicType.ZEPHYR_BOOTS;
         }
         return null;
+    }
+
+    private static boolean holdsWeapon(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        return stack.has(DataComponents.WEAPON)
+                || stack.has(DataComponents.PIERCING_WEAPON)
+                || stack.has(DataComponents.KINETIC_WEAPON);
     }
 
     public int getCooldownRemainingSec(ServerPlayer player, String ability) {
@@ -702,11 +734,13 @@ public class RelicManager {
 
     /** HUD bar denominator: Mythic variants have shorter cooldowns than the base relic. */
     public int getEffectiveCooldownSec(ServerPlayer player, RelicType rt, boolean ability2) {
-        if (rt == null) return 0;
-        // R abilities only dispatch from the main hand; an offhand or stored
-        // mythic must not make the HUD advertise the mythic cooldown.
+        if (rt == null || player == null) return 0;
         ItemStack main = player.getMainHandItem();
         boolean mythic = getRelicType(main) == rt && isMythicStack(main);
+        if (!mythic && rt == RelicType.SOULREAPER_BOW && getRelicType(main) == null) {
+            ItemStack off = player.getOffhandItem();
+            mythic = getRelicType(off) == rt && isMythicStack(off);
+        }
         return RelicTuning.abilityCooldown(rt.id, ability2 ? 2 : 1, mythic);
     }
 
@@ -814,9 +848,16 @@ public class RelicManager {
     }
 
     public boolean canUseRelic(ServerPlayer player) {
+        if (player == null) return false;
         if (!isLoadoutValid(player)) {
-            player.sendSystemMessage(Component.literal("[Relics] Loadout limit: 1 Weapon + 1 Utility. Store or trade extras to activate abilities.")
-                    .withStyle(ChatFormatting.RED), true);
+            long now = System.currentTimeMillis();
+            Long last = lastLoadoutWarning.get(player.getUUID());
+            if (last == null || now - last >= LOADOUT_WARNING_THROTTLE_MS) {
+                lastLoadoutWarning.put(player.getUUID(), now);
+                sendCombatFeedback(player, Component.literal(
+                                "[Relics] Loadout limit: 1 Weapon + 1 Utility. Store or trade extras to activate abilities.")
+                        .withStyle(ChatFormatting.RED), FEEDBACK_PRIORITY_ERROR);
+            }
             return false;
         }
         if (!isRelicContextAllowed(player)) {
@@ -824,13 +865,43 @@ public class RelicManager {
             Long last = lastContextMessage.get(player.getUUID());
             if (last == null || now - last > 2500L) {
                 lastContextMessage.put(player.getUUID(), now);
-                player.sendSystemMessage(Component.literal(
+                sendCombatFeedback(player, Component.literal(
                                 "[Relics] This duel/tournament kit does not allow relic abilities.")
-                        .withStyle(ChatFormatting.RED), true);
+                        .withStyle(ChatFormatting.RED), FEEDBACK_PRIORITY_ERROR);
             }
             return false;
         }
         return true;
+    }
+
+    /** Side-effect-free variant of {@link #canUseRelic} for damage-pipeline hooks. */
+    public boolean canUseRelicQuietly(ServerPlayer player) {
+        if (player == null) return false;
+        return isLoadoutValid(player) && isRelicContextAllowed(player);
+    }
+
+    /**
+     * Coalesced action-bar combat feedback: within a ~200 ms window only the
+     * highest-priority message (ERROR 3 &gt; ABILITY 2 &gt; PROC 1) is shown.
+     */
+    public void sendCombatFeedback(ServerPlayer sp, Component msg, int priority) {
+        if (sp == null || msg == null) return;
+        long now = System.currentTimeMillis();
+        boolean[] send = {false};
+        recentCombatFeedback.compute(sp.getUUID(), (id, prev) -> {
+            if (prev == null || now - prev.windowStartMs() >= COMBAT_FEEDBACK_WINDOW_MS) {
+                send[0] = true;
+                return new CombatFeedbackWindow(msg, priority, now);
+            }
+            if (priority > prev.priority()) {
+                send[0] = true;
+                return new CombatFeedbackWindow(msg, priority, prev.windowStartMs());
+            }
+            return prev;
+        });
+        if (send[0]) {
+            sp.sendSystemMessage(msg, true);
+        }
     }
 
     /**
@@ -898,15 +969,17 @@ public class RelicManager {
      * {@code floorSecs}. Used by abilities that reward a partial reset without
      * allowing chain-spam.
      */
-    public void refundAbilityToFloor(ServerPlayer player, String ability, double fraction, int floorSecs) {
+    public void refundAbilityToFloor(ServerPlayer player, String ability, double fraction, double floorSecs) {
         if (ability == null || ability.isEmpty()) return;
         String key = player.getUUID() + ":" + ability;
         long now = System.currentTimeMillis();
         Long until = cooldowns.get(key);
         if (until == null || until <= now) return;
         long refunded = CooldownMath.refund(until, now, Math.max(0.0, Math.min(1.0, fraction)));
-        long floorAt = now + Math.max(0, floorSecs) * 1000L;
-        cooldowns.put(key, Math.max(refunded, floorAt));
+        long floorAt = now + (long) (Math.max(0.0, floorSecs) * 1000.0);
+        // Never extend an already-shorter cooldown just because of the floor.
+        long cappedFloor = Math.min(until, floorAt);
+        cooldowns.put(key, Math.max(refunded, cappedFloor));
     }
 
     /** Temporarily blocks an ability (e.g. a stunned/overdrawn weapon window). */
@@ -1347,6 +1420,8 @@ public class RelicManager {
                                     .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD),
                             false
                     );
+                    DiscordEventWebhook.postMythicHolderChange(rt.displayName,
+                            "Mythic pool", "Owner inactivity reclaim");
                 }
             }
         }
@@ -1547,6 +1622,8 @@ public class RelicManager {
                                 .withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD))
                         .append(Component.literal(" you spawned into the server ledger.")
                                 .withStyle(ChatFormatting.GRAY)), false);
+                DiscordEventWebhook.postMythicHolderChange(rt.displayName,
+                        player.getName().getString(), "Adopted");
                 return BackpackSupport.CHANGED;
             }
             if (mrec == null || uid.isEmpty() || !uid.equals(mrec.instanceUid)) {
@@ -1586,6 +1663,9 @@ public class RelicManager {
                                 .append(Component.literal("!").withStyle(ChatFormatting.GOLD)),
                         false
                 );
+                DiscordEventWebhook.postMythicHolderChange(rt.displayName,
+                        player.getName().getString(),
+                        previousOwner.isBlank() ? "Claimed" : "Taken from " + previousOwner);
             } else {
                 if (shouldPersistLastSeen(mrec.lastSeenEpochMs, now)) dirty[0] = true;
                 mrec.lastSeenEpochMs = now;
@@ -1689,8 +1769,6 @@ public class RelicManager {
         // Negative stat curses were removed across the whole relic roster. The
         // modifier keys are still written with 0.0 so players who logged out
         // with an old curse have it stripped cleanly on their next tick.
-        boolean whisperwind = getRelicType(player.getMainHandItem()) == RelicType.WHISPERWIND;
-
         setModifier(player, Attributes.MAX_HEALTH, "reaper", 0.0,
                 AttributeModifier.Operation.ADD_VALUE);
         setModifier(player, Attributes.MOVEMENT_SPEED, "blackhand", 0.0,
@@ -1705,8 +1783,14 @@ public class RelicManager {
                 AttributeModifier.Operation.ADD_VALUE);
         setModifier(player, Attributes.ARMOR, "whisperwind", 0.0,
                 AttributeModifier.Operation.ADD_VALUE);
-        setModifier(player, Attributes.ENTITY_INTERACTION_RANGE, "whisperwind_reach",
-                whisperwind ? 0.25 : 0.0, AttributeModifier.Operation.ADD_VALUE);
+        // Legacy whisperwind_reach (+0.25 ENTITY_INTERACTION_RANGE) stacked on
+        // top of whisperwind.json's range_bonus and made mobs unable to close
+        // in. Always strip it, including any older un-prefixed modifier id.
+        removeModifier(player, Attributes.ENTITY_INTERACTION_RANGE, "whisperwind_reach");
+        AttributeInstance range = player.getAttribute(Attributes.ENTITY_INTERACTION_RANGE);
+        if (range != null) {
+            range.removeModifier(Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "whisperwind_reach"));
+        }
         setModifier(player, Attributes.MAX_HEALTH, "blight", 0.0,
                 AttributeModifier.Operation.ADD_VALUE);
     }
@@ -1783,11 +1867,12 @@ public class RelicManager {
         if (ProgressionGuard.isActionLocked(sp)) return InteractionResult.PASS;
 
         ServerLevel attackLevel = (ServerLevel) level;
-        // A weapon can hard-lock the swing (e.g. a phased/stunned state) even
-        // before the vanilla attack resolves.
+        // Lingering recovery/vault swing locks must never return FAIL: Better
+        // Combat clients interpret that as a ghost-swing / frozen movement.
+        // Pass through so vanilla resolves normally, but skip relic passives.
         if (weapons.isActionLocked(sp, attackLevel)
                 || weapons.shouldCancelMeleeAttack(sp, attackLevel, victim)) {
-            return InteractionResult.FAIL;
+            return InteractionResult.PASS;
         }
 
         // Blackhand fall-damage clamp must happen before BOTH the loadout check
@@ -1815,22 +1900,14 @@ public class RelicManager {
 
         ServerLevel sl = (ServerLevel) level;
         boolean wasInvisible = sp.hasEffect(MobEffects.INVISIBILITY);
-        boolean mythic = isMythicStack(mainHand);
 
-        boolean procGate = beginMeleePassive(sp);
-        boolean bonusHit = false;
-        if (procGate) {
-            // Cinder is part of the Bloodfang handler now, so a single dispatch
-            // covers both its slam and its stack detonation.
-            bonusHit = weapons.onMeleeAttack(sp, sl, victim);
-        }
-
-        // The bonus hit above runs at HEAD of Player.attack, before vanilla resolves
-        // the weapon swing. Clear the invulnerability ONLY when a bonus hit actually
-        // landed, so the full-charge real swing still lands cleanly without letting
-        // spam-clicking stack several passive hits.
-        if (bonusHit && victim.isAlive()) {
-            victim.invulnerableTime = 0;
+        // Only dispatch when the shared passive gate is ready; mark it used
+        // only when the weapon actually triggers a passive (no wasted gate
+        // ticks, no double-hits, no invulnerableTime reset needed).
+        if (isSwingGateReady(sp)) {
+            if (weapons.onMeleeAttack(sp, sl, victim)) {
+                markSwingPassiveUsed(sp);
+            }
         }
 
         // Stealth breaks on attack.
@@ -1841,12 +1918,15 @@ public class RelicManager {
     }
 
     /** Per-attacker 8-tick (400 ms) gate shared by every melee passive. */
-    private boolean beginMeleePassive(ServerPlayer sp) {
+    private boolean isSwingGateReady(ServerPlayer sp) {
         long now = sp.level().getGameTime();
         Long last = lastPassiveProcTick.get(sp.getUUID());
-        if (last != null && now - last < GLOBAL.i("melee_passive_gate_ticks")) return false;
-        lastPassiveProcTick.put(sp.getUUID(), now);
-        return true;
+        return last == null || now - last >= GLOBAL.i("melee_passive_gate_ticks");
+    }
+
+    /** Consumes the shared melee-passive gate after a weapon actually triggered. */
+    private void markSwingPassiveUsed(ServerPlayer sp) {
+        lastPassiveProcTick.put(sp.getUUID(), sp.level().getGameTime());
     }
 
     /**
@@ -2040,6 +2120,9 @@ public class RelicManager {
         redoHistory.remove(uuid);
         buildConfigs.remove(uuid);
         lastPassiveProcTick.remove(uuid);
+        lastContextMessage.remove(uuid);
+        lastLoadoutWarning.remove(uuid);
+        recentCombatFeedback.remove(uuid);
         ceilingBonks.remove(uuid);
         recentAbilityHits.remove(uuid);
         mutedAbilities.entrySet().removeIf(e -> e.getKey().startsWith(uuid + ":"));
@@ -2064,6 +2147,9 @@ public class RelicManager {
         bossTotemCooldowns.clear();
         mutedAbilities.clear();
         lastPassiveProcTick.clear();
+        lastContextMessage.clear();
+        lastLoadoutWarning.clear();
+        recentCombatFeedback.clear();
         ceilingBonks.clear();
         recentAbilityHits.clear();
         pendingDeathCleanup.clear();
@@ -2109,6 +2195,11 @@ public class RelicManager {
     public float modifyIncomingDamage(ServerPlayer victim, ServerLevel sl,
                                       net.minecraft.world.damagesource.DamageSource source, float amount) {
         return weapons.modifyIncomingDamage(victim, sl, source, amount);
+    }
+
+    public float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim,
+                                           ServerLevel sl, float amount) {
+        return weapons.modifyOutgoingMeleeDamage(attacker, victim, sl, amount);
     }
 
     public void onDuelElimination(ServerPlayer killer, ServerPlayer victim) {
@@ -2954,6 +3045,8 @@ public class RelicManager {
             triggerZephyrUpdraft(sp, sl);
             return;
         }
+        // R (not Shift+R) with Soulreaper Bow in the offhand and an empty /
+        // non-combat-relic main hand fires the bow cleanly.
         if (weapons.handleAbility(sp, sl)) return;
         if (getRelicType(sp.getItemBySlot(EquipmentSlot.FEET)) == RelicType.ZEPHYR_BOOTS) {
             triggerZephyrUpdraft(sp, sl);
@@ -3047,8 +3140,11 @@ public class RelicManager {
     // ------------------------------------------------------------------
 
     public String getStatusLine(ServerPlayer sp) {
-        RelicType main = getRelicType(sp.getMainHandItem());
-        boolean mythic = isMythicStack(sp.getMainHandItem());
+        RelicType held = getPrimaryRelic(sp);
+        if (held == null) return "";
+        ItemStack mainStack = sp.getMainHandItem();
+        RelicType main = getRelicType(mainStack);
+        boolean mythic = isMythicStack(mainStack);
 
         if (main == RelicType.ARCHITECT_SCEPTER) {
             BuildConfig c = config(sp);
@@ -3059,8 +3155,12 @@ public class RelicManager {
             // Cinder stacks + vault status are owned by the Bloodfang handler.
             return weapons.statusLine(sp, main, mythic);
         }
-        if (main == RelicType.SOULREAPER_BOW || getRelicType(sp.getOffhandItem()) == RelicType.SOULREAPER_BOW) {
-            return weapons.statusLine(sp, RelicType.SOULREAPER_BOW, mythic);
+        if (main == RelicType.SOULREAPER_BOW
+                || getRelicType(sp.getOffhandItem()) == RelicType.SOULREAPER_BOW) {
+            boolean bowMythic = main == RelicType.SOULREAPER_BOW
+                    ? mythic
+                    : isMythicStack(sp.getOffhandItem());
+            return weapons.statusLine(sp, RelicType.SOULREAPER_BOW, bowMythic);
         }
         if (main == RelicType.FORGEHEART) {
             return sp.isShiftKeyDown() ? "Forgeheart: normal mining" : "Forgeheart: fell + auto-smelt";
@@ -3069,7 +3169,7 @@ public class RelicManager {
             String line = weapons.statusLine(sp, main, mythic);
             if (!line.isEmpty()) return line;
         }
-        if (getRelicType(sp.getItemBySlot(EquipmentSlot.FEET)) == RelicType.ZEPHYR_BOOTS) {
+        if (held == RelicType.ZEPHYR_BOOTS) {
             return "Updraft: ready";
         }
         return "";

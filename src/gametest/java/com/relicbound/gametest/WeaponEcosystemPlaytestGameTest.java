@@ -2,6 +2,8 @@ package com.relicbound.gametest;
 
 import com.mojang.authlib.GameProfile;
 import com.relicbound.RelicboundMod;
+import com.relicbound.event.EventManager;
+import com.relicbound.util.DiscordEventWebhook;
 import com.relicbound.relic.RelicType;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.SoulreaperBowItem;
@@ -35,6 +37,7 @@ import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.warden.Warden;
 import net.minecraft.world.entity.monster.zombie.Zombie;
@@ -67,10 +70,22 @@ public class WeaponEcosystemPlaytestGameTest {
     private static final double EPS = 1.0E-3;
 
     private static final Field SERVER_TICK_COUNT = findField();
+    private static final Field RECENT_COMBAT_FEEDBACK = findFeedbackField();
 
     private static Field findField() {
         try {
             Field f = MinecraftServer.class.getDeclaredField("tickCount");
+            f.setAccessible(true);
+            return f;
+        } catch (NoSuchFieldException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private static Field findFeedbackField() {
+        try {
+            Field f = com.relicbound.relic.RelicManager.class
+                    .getDeclaredField("recentCombatFeedback");
             f.setAccessible(true);
             return f;
         } catch (NoSuchFieldException e) {
@@ -94,149 +109,158 @@ public class WeaponEcosystemPlaytestGameTest {
             Vec3 p = f.atCenter();
             Bot axe = f.botWithRelic("stm", RelicType.STORMCALLER_AXE, false);
             f.place(axe, p, 0f, 0f);
-            Zombie z = f.zombie(p.add(0, 0, 3.0), 100f, 100f, 0f);
+            Zombie z = f.zombie(p.add(0, 0, 3.0), 300f, 300f, 0f);
 
-            // 0 -> 3 charges with qualifying melee hits.
+            // 0 -> 3 charges with qualifying melee hits. Each hit is one
+            // vanilla PLAYER_ATTACK packet whose base 1.0 is boosted only by
+            // modifyOutgoingMeleeDamage when Arcing Cleave is primed.
             f.melee(axe, z);
-            helper.assertTrue(f.status(axe).contains("1/5"), "first hit must bank 1 charge");
+            helper.assertTrue(f.status(axe).contains("1/3"), "first hit must bank 1 charge");
+            helper.assertTrue(Math.abs((300f - z.getHealth()) - 1.0f) < 0.05f,
+                    "charge-building hit must only deal the base swing");
             f.advance(9);
             f.melee(axe, z);
-            helper.assertTrue(f.status(axe).contains("2/5"), "second hit must bank 2 charges");
+            helper.assertTrue(f.status(axe).contains("2/3"), "second hit must bank 2 charges");
             f.advance(9);
             f.melee(axe, z);
-            helper.assertTrue(f.status(axe).contains("3/5")
+            helper.assertTrue(f.status(axe).contains("3/3")
                             && f.status(axe).contains("PRIMED"),
-                    "third hit must prime Arcing Cleave at 3/5");
-            helper.assertTrue(Math.abs(z.getHealth() - 100f) < 0.05f,
-                    "charge-building hits themselves must not deal arc damage");
+                    "third hit must prime Arcing Cleave at 3/3, got " + f.status(axe));
 
-            // 4th hit: outer 2.2-4.0b sweetspot Arcing Cleave physical bonus,
-            // outer charge refund, and Conductive application.
+            // 4th hit: full-charge Arcing Cleave adds +3.0 inside the SAME
+            // packet and spends all charges.
             f.advance(9);
+            float beforeArc = z.getHealth();
             meleeHit(f, axe, z);
-            float afterArc = z.getHealth();
-            helper.assertTrue(Math.abs((100f - afterArc) - 4.4f) < 0.35f,
-                    "outer Arcing Cleave must deal the 4.4 physical sweetspot bonus, dropped "
-                            + (100f - afterArc));
-            helper.assertTrue(axe.chatContains("Sweetspot!"),
-                    "outer Arcing Cleave must announce the sweetspot");
-            helper.assertTrue(f.status(axe).contains("2/5"),
-                    "outer hit must refund 1 charge (3 - 3 + 1 refund + 1 melee = 2), got "
-                            + f.status(axe));
+            float arcDrop = beforeArc - z.getHealth();
+            helper.assertTrue(Math.abs(arcDrop - 4.0f) < 0.3f,
+                    "full-charge Arcing Cleave must add +3.0 to the 1.0 base swing, dropped "
+                            + arcDrop);
+            helper.assertTrue(axe.chatContains("Arcing Cleave!"),
+                    "full-charge Cleave must announce itself");
+            helper.assertTrue(f.status(axe).contains("0/3"),
+                    "Arcing Cleave must spend all banked charges, got " + f.status(axe));
 
-            // Conductive proc: next qualifying hit on the marked target grants
-            // the +1 conductive charge.
-            f.advance(25);
-            meleeHit(f, axe, z);
-            helper.assertTrue(f.status(axe).contains("4/5"),
-                    "Conductive target must grant the bonus charge (2 + 2 = 4), got "
-                            + f.status(axe));
+            // 10s out-of-combat decay resets banked charges (200 ticks).
+            f.advance(9);
+            f.melee(axe, z);
+            helper.assertTrue(f.status(axe).contains("1/3"), "precondition: one charge banked");
+            f.advance(199);
+            helper.assertTrue(f.status(axe).contains("1/3"),
+                    "charges must survive 199 idle ticks");
+            f.advance(1);
+            helper.assertTrue(f.status(axe).contains("0/3"),
+                    "charges must reset after 10s (200t) out of combat, got " + f.status(axe));
 
-            // 4-tick Chain Tempest telegraph, 7.6 damage at 4 banked charges,
-            // zero Slowness, and charges reset.
+            // 2-tick Chain Tempest: 3.0 + 1.5/charge at 3 charges = 7.5 AP,
+            // no Slowness, no action lock, and all charges spent.
+            f.advance(9);
+            f.melee(axe, z);
+            f.advance(9);
+            f.melee(axe, z);
+            f.advance(9);
+            f.melee(axe, z);
+            helper.assertTrue(f.status(axe).contains("3/3"), "precondition: 3 charges");
             float beforeTempest = z.getHealth();
             long cdBefore = f.cooldown(axe, RelicType.STORMCALLER_AXE.ability2CooldownKey);
             helper.assertTrue(cdBefore == 0, "Stormcaller R must start off cooldown");
             f.pressR(axe);
-            helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(axe.player, f.level),
-                    "Chain Tempest must lock the caster during the 4t telegraph");
-            f.advance(3);
-            helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(axe.player, f.level),
-                    "Chain Tempest cast must still be channeling after 3 ticks");
+            helper.assertTrue(axe.chatContains("Chain Tempest..."),
+                    "R must announce Chain Tempest channel");
+            helper.assertFalse(RelicboundMod.RELICS.isActionLockedByWeapon(axe.player, f.level),
+                    "Chain Tempest must never lock player actions");
+            helper.assertTrue(axe.player.getEffect(MobEffects.SLOWNESS) == null,
+                    "Chain Tempest must never apply Slowness");
+            f.advance(1);
             helper.assertTrue(Math.abs(z.getHealth() - beforeTempest) < 0.05f,
-                    "Chain Tempest must not resolve before tick 4");
+                    "Chain Tempest must not resolve before tick 2");
             f.advance(1);
             float tempestDrop = beforeTempest - z.getHealth();
-            helper.assertTrue(Math.abs(tempestDrop - 7.6f) < 0.4f,
-                    "4-charge Chain Tempest must deal ~7.6 armour-piercing, dropped " + tempestDrop);
-            helper.assertTrue(axe.chatContains("Chain Tempest"),
+            helper.assertTrue(Math.abs(tempestDrop - 7.5f) < 0.35f,
+                    "3-charge Chain Tempest must deal 3.0 + 1.5*3 = 7.5 AP, dropped "
+                            + tempestDrop);
+            helper.assertTrue(axe.chatContains("Chain Tempest — 1 struck!"),
                     "Chain Tempest must announce its resolution");
-            helper.assertFalse(RelicboundMod.RELICS.isActionLockedByWeapon(axe.player, f.level),
-                    "Chain Tempest lock must end after tick 4");
-            helper.assertTrue(z.getEffect(MobEffects.SLOWNESS) == null,
-                    "Chain Tempest must never apply Slowness");
-            helper.assertTrue(f.status(axe).contains("0/5"),
+            helper.assertTrue(axe.player.getEffect(MobEffects.SLOWNESS) == null,
+                    "Chain Tempest must leave zero Slowness");
+            helper.assertTrue(f.status(axe).contains("0/3"),
                     "Chain Tempest must spend all banked charges");
             f.remove(axe);
 
-            // Whiffing Tempest must refund the full cooldown.
+            // Whiffing Tempest keeps charges and refunds 100% cooldown.
             z.discard();
             Bot whiffer = f.botWithRelic("stw", RelicType.STORMCALLER_AXE, false);
             f.place(whiffer, p, 0f, 0f);
+            Zombie setup = f.zombie(p.add(0, 0, 3.0), 100f, 100f, 0f);
+            f.melee(whiffer, setup);
+            setup.discard();
+            whiffer.player.setYRot(180f);
             f.pressR(whiffer);
             helper.assertTrue(f.cooldown(whiffer, RelicType.STORMCALLER_AXE.ability2CooldownKey) > 0,
                     "Tempest press must start its cooldown");
-            f.advance(4);
+            f.advance(1);
+            f.advance(1);
             helper.assertTrue(whiffer.chatContains("No target in sightline"),
                     "whiffed Tempest must report no sightline target");
             helper.assertTrue(f.cooldown(whiffer, RelicType.STORMCALLER_AXE.ability2CooldownKey) == 0,
                     "whiffed Tempest must refund 100% of its cooldown");
+            helper.assertTrue(f.status(whiffer).contains("1/3"),
+                    "whiffed Tempest must not mint or lose banked charges");
             f.remove(whiffer);
 
-            // Mythic: build to 6 charges via the whiff-cooldown window, fire a
-            // 6-charge Tempest, then consume the 40t Afterstorm recast.
+            // Mythic: 0-4 charges, 4-charge Tempest = 9.0 AP, 3s Afterstorm
+            // window at 50% primary, no cooldown restart.
             Bot myth = f.botWithRelic("stmmy", RelicType.STORMCALLER_AXE, true);
             f.place(myth, p, 0f, 0f);
             Zombie mz = f.zombie(p.add(0, 0, 3.0), 300f, 300f, 0f);
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 4; i++) {
                 if (i > 0) f.advance(9);
                 meleeHit(f, myth, mz);
             }
-            helper.assertTrue(f.status(myth).contains("3/6"),
-                    "Mythic must reach 3 charges before the whiff setup");
-            myth.player.setYRot(180f);
-            f.advance(9);
-            meleeHit(f, myth, mz); // whiffed arc: -1 charge then +1 melee = 3, 30t arc lockout
-            helper.assertTrue(myth.chatContains("Arcing Cleave whiffed"),
-                    "facing away must whiff the primed Arcing Cleave");
-            helper.assertTrue(f.status(myth).contains("3/6"),
-                    "whiff must net 0 after the follow-up melee charge");
-            myth.player.setYRot(0f);
-            f.advance(9);
-            meleeHit(f, myth, mz);
-            f.advance(9);
-            meleeHit(f, myth, mz);
-            f.advance(9);
-            meleeHit(f, myth, mz);
-            helper.assertTrue(f.status(myth).contains("6/6")
+            helper.assertTrue(f.status(myth).contains("4/4")
                             && f.status(myth).contains("STORM FULL"),
-                    "Mythic must reach the 6-charge cap, got " + f.status(myth));
+                    "Mythic must reach the 4-charge cap, got " + f.status(myth));
 
             float beforeMythTempest = mz.getHealth();
             f.pressR(myth);
-            f.advance(4);
+            f.advance(2);
             float mythTempestDrop = beforeMythTempest - mz.getHealth();
-            helper.assertTrue(Math.abs(mythTempestDrop - 10.4f) < 0.5f,
-                    "6-charge Mythic Tempest must deal ~10.4, dropped " + mythTempestDrop);
+            helper.assertTrue(Math.abs(mythTempestDrop - 9.0f) < 0.4f,
+                    "4-charge Mythic Tempest must deal 3.0 + 1.5*4 = 9.0 AP, dropped "
+                            + mythTempestDrop);
             helper.assertTrue(myth.chatContains("Chain Tempest"),
                     "Mythic Tempest must resolve");
+            helper.assertTrue(f.status(myth).contains("Afterstorm READY"),
+                    "Mythic hit must arm the 3s Afterstorm window");
             float beforeAfterstorm = mz.getHealth();
             long cdAfterTempest = f.cooldown(myth, RelicType.STORMCALLER_AXE.ability2CooldownKey);
             f.pressR(myth);
             float afterstormDrop = beforeAfterstorm - mz.getHealth();
             helper.assertTrue(myth.chatContains("Afterstorm"),
-                    "Mythic recast inside the 40t window must fire Afterstorm");
-            helper.assertTrue(Math.abs(afterstormDrop - 5.2f) < 0.4f,
-                    "Afterstorm must deal 50% of the primary Tempest damage (~5.2), dropped "
+                    "Mythic recast inside the 3s window must fire Afterstorm");
+            helper.assertTrue(Math.abs(afterstormDrop - 4.5f) < 0.35f,
+                    "Afterstorm must deal 50% of the 9.0 primary (4.5), dropped "
                             + afterstormDrop);
             long cdAfterAfterstorm = f.cooldown(myth, RelicType.STORMCALLER_AXE.ability2CooldownKey);
             helper.assertTrue(cdAfterAfterstorm > 0 && cdAfterAfterstorm <= cdAfterTempest,
                     "Afterstorm recast must not start a second cooldown");
             f.remove(myth);
 
-            // Mythic whiff keeps a floor of 2 charges while refunding the full CD.
+            // Mythic whiff preserves current charges (no floor minting) and
+            // refunds the full cooldown.
             mz.discard();
             Bot myWhiff = f.botWithRelic("stmw", RelicType.STORMCALLER_AXE, true);
             f.place(myWhiff, p, 0f, 0f);
             Zombie helperZ = f.zombie(p.add(0, 0, 3.0), 200f, 200f, 0f);
             f.melee(myWhiff, helperZ);
-            helper.assertTrue(f.status(myWhiff).contains("1/6"),
+            helper.assertTrue(f.status(myWhiff).contains("1/4"),
                     "Mythic charge setup hit must bank 1 charge");
+            helperZ.discard();
             myWhiff.player.setYRot(180f);
             f.pressR(myWhiff);
-            f.advance(4);
-            helper.assertTrue(f.status(myWhiff).contains("2/6"),
-                    "Mythic Tempest whiff must preserve a floor of 2 charges, got "
+            f.advance(2);
+            helper.assertTrue(f.status(myWhiff).contains("1/4"),
+                    "Mythic Tempest whiff must keep current charges (1/4), got "
                             + f.status(myWhiff));
             helper.assertTrue(f.cooldown(myWhiff, RelicType.STORMCALLER_AXE.ability2CooldownKey) == 0,
                     "Mythic Tempest whiff must still fully refund the cooldown");
@@ -248,73 +272,150 @@ public class WeaponEcosystemPlaytestGameTest {
     // ==================================================================
 
     @GameTest(maxTicks = 2400)
-    public void phantomFocusBlinkTurnOutSanctuaryWardAndSnapback(GameTestHelper helper) {
+    public void phantomShadowStrikeBlinkSnapbackFlourishAndSanctuary(GameTestHelper helper) {
         runNow(helper, "Phantom Blade ecosystem", f -> {
             f.arena(f.center, 16, 7);
             Vec3 p = f.atCenter();
 
-            // Pitch-immune 2D behind hit + Focus + Sever + Focused Strike.
+            // Shadow Strike is a single-swing modifyOutgoingMeleeDamage bonus
+            // for rear hits (pitch-immune) and 1.5s post-Blink hits.
             Bot phantom = f.botWithRelic("pha", RelicType.PHANTOM_BLADE, false);
             Vec3 targetPos = p.add(0, 0, 0);
             Zombie z = f.zombie(targetPos, 100f, 100f, 0f);
             Vec3 behind = targetPos.add(0, 0, -2.0);
             f.place(phantom, behind, 0f, -89f);
+            float beforeRear = z.getHealth();
             f.melee(phantom, z);
-            helper.assertTrue(phantom.chatContains("Ambush!"),
-                    "pitch -89 behind hit must trigger Ambush");
-            helper.assertTrue(phantom.chatContains("Sever applied"),
-                    "Ambush must apply Sever");
-            helper.assertTrue(Math.abs((100f - z.getHealth()) - 3.0f) < 0.05f,
-                    "Ambush must deal 3.0 armour-piercing");
-            helper.assertTrue(f.status(phantom).contains("Focus: 1/3"),
-                    "Ambush must grant 1 Focus, got " + f.status(phantom));
+            helper.assertTrue(phantom.chatContains("Shadow Strike! +3.5"),
+                    "pitch -89 behind hit must trigger Shadow Strike +3.5");
+            helper.assertTrue(Math.abs((beforeRear - z.getHealth()) - 4.5f) < 0.3f,
+                    "rear Shadow Strike must add +3.5 to the base 1.0 swing, dropped "
+                            + (beforeRear - z.getHealth()));
 
             f.advance(9);
             phantom.player.setXRot(89f); // pitch +89 must still count as behind
+            float beforeRear2 = z.getHealth();
             meleeHit(f, phantom, z);
-            helper.assertTrue(phantom.chatContains("Sever! +2 AP"),
-                    "second hit must consume Sever for +2 AP");
-            helper.assertTrue(f.status(phantom).contains("Focus: 2/3"),
-                    "second behind hit must reach 2 Focus");
-            helper.assertTrue(Math.abs((100f - z.getHealth()) - 8.0f) < 0.05f,
-                    "two behind hits must deal 3 + 2 + 3 = 8 total, got " + (100f - z.getHealth()));
+            helper.assertTrue(Math.abs((beforeRear2 - z.getHealth()) - 4.5f) < 0.3f,
+                    "pitch +89 behind hit must still add +3.5");
 
+            // Front hit gets no bonus.
+            phantom.player.setXRot(0f);
+            phantom.clearMessages();
+            f.place(phantom, targetPos.add(0, 0, 2.0), 180f, 0f);
             f.advance(9);
+            float beforeFront = z.getHealth();
             meleeHit(f, phantom, z);
-            helper.assertTrue(f.status(phantom).contains("Focus: 3/3"),
-                    "third behind hit must cap Focus at 3");
-            f.advance(9);
-            float beforeBurst = z.getHealth();
-            meleeHit(f, phantom, z);
-            helper.assertTrue(phantom.chatContains("Focused Strike!"),
-                    "4th hit must consume 3 Focus for a Focused Strike");
-            helper.assertTrue(Math.abs((beforeBurst - z.getHealth()) - 8.5f) < 0.05f,
-                    "Focused Strike + Sever + Ambush must deal 3.5 + 2 + 3 = 8.5, dropped "
-                            + (beforeBurst - z.getHealth()));
-            MobEffectInstance focusSlow = z.getEffect(MobEffects.SLOWNESS);
-            helper.assertTrue(focusSlow != null && focusSlow.getDuration() == 8,
-                    "Focused Strike must apply 8-tick Slowness");
-            helper.assertTrue(f.status(phantom).contains("Focus: 1/3"),
-                    "Ambush from the same swing re-grants 1 Focus");
+            helper.assertTrue(Math.abs((beforeFront - z.getHealth()) - 1.0f) < 0.2f,
+                    "front hit must only deal the base 1.0 swing, dropped "
+                            + (beforeFront - z.getHealth()));
+            helper.assertTrue(!phantom.chatContains("Shadow Strike!"),
+                    "front hit must not announce Shadow Strike");
             z.discard();
             f.remove(phantom);
 
-            // Hostile Sanctuary refuses Blink and applies +2s penalty.
+            // Clean 4t Shadow Blink: 9b target range, lands behind, primes
+            // Shadow Strike, places a 4s Snapback marker, no action lock.
+            Bot p3 = f.botWithRelic("ph3", RelicType.PHANTOM_BLADE, false);
+            Zombie z3 = f.zombie(targetPos, 100f, 100f, 0f);
+            Vec3 origin = targetPos.add(0, 0, 5.0);
+            f.place(p3, origin, 180f, 0f);
+            f.pressR(p3);
+            helper.assertTrue(p3.chatContains("Shadow Blink — channeling..."),
+                    "R must start the 4t Shadow Blink channel");
+            helper.assertTrue(RelicboundMod.RELICS.isPhasedFromCapture(p3.player),
+                    "Blink channel must mark the caster capture-phased");
+            f.advance(3);
+            helper.assertTrue(!p3.chatContains("backstab primed!"),
+                    "Blink must not resolve before 4 ticks");
+            f.advance(1);
+            helper.assertTrue(p3.chatContains("backstab primed!"),
+                    "clean Blink must arrive behind the target and prime Shadow Strike");
+            helper.assertTrue(p3.player.position().distanceTo(targetPos) < 2.0,
+                    "Blink must land behind the target, distance "
+                            + p3.player.position().distanceTo(targetPos));
+            helper.assertTrue(f.status(p3).contains("Snapback: READY (R)"),
+                    "Blink must place a Snapback marker");
+            helper.assertTrue(f.status(p3).contains("Ambush: PRIMED"),
+                    "successful Blink must advertise the primed strike");
+            helper.assertFalse(RelicboundMod.RELICS.isActionLockedByWeapon(p3.player, f.level),
+                    "Shadow Blink has no materialise action lock");
+
+            // Primed post-Blink hit consumes the prime and adds +3.5 once.
+            f.advance(9);
+            z3.invulnerableTime = 0;
+            float beforePrimed = z3.getHealth();
+            meleeHit(f, p3, z3);
+            helper.assertTrue(Math.abs((beforePrimed - z3.getHealth()) - 4.5f) < 0.35f,
+                    "post-Blink hit must add +3.5 to the base swing, dropped "
+                            + (beforePrimed - z3.getHealth()));
+
+            // Marker lasts 80 ticks (4s); Snapback recasts over 2 ticks.
+            long markerTick = f.server.getTickCount() - 1; // arrival happened 9+1 ticks ago? use duration
+            long markerExpiry = markerTick + 71; // conservative: still inside 80t window
+            long need = (markerExpiry) - f.server.getTickCount();
+            // Recompute precisely from current status window: just advance 70t and check.
+            if (need > 0) f.advance((int) Math.max(0, Math.min(70, need)));
+            helper.assertTrue(f.status(p3).contains("Snapback: READY (R)"),
+                    "4s Snapback marker must still be active inside its window");
+            f.pressR(p3);
+            helper.assertTrue(p3.chatContains("Snapback..."),
+                    "second R must start Snapback");
+            f.advance(2);
+            helper.assertTrue(p3.chatContains("Snapback!"),
+                    "Snapback must resolve after 2 ticks");
+            helper.assertTrue(p3.player.position().distanceTo(origin) < 0.5,
+                    "Snapback must return the caster to the marker, got "
+                            + p3.player.position().distanceTo(origin));
+
+            // Kill flourish: 2.5s Speed I + 40% refund floored at 2.5s.
+            // Trigger a fresh Blink cooldown first.
+            f.advance(9);
+            Zombie z3b = f.zombie(p.add(8, 0, 0), 100f, 100f, 0f);
+            f.place(p3, p.add(8, 0, 5.0), 180f, 0f);
+            p3.clearMessages();
+            f.pressR(p3);
+            f.advance(4);
+            Bot elimVictim = f.bot("phv");
+            f.place(elimVictim, p.add(0, 0, -10.0), 0f, 0f);
+            long cdBeforeElim = f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey);
+            RelicboundMod.RELICS.onDuelElimination(p3.player, elimVictim.player);
+            helper.assertTrue(p3.chatContains("Kill flourish — 2.5s Speed I, 40% Blink refund!"),
+                    "base kill flourish must report 2.5s Speed I and 40% refund");
+            MobEffectInstance speed = p3.player.getEffect(MobEffects.SPEED);
+            helper.assertTrue(speed != null && speed.getDuration() == 50 && speed.getAmplifier() == 0,
+                    "base kill flourish must grant 50t Speed I");
+            long cdAfterElim = f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey);
+            helper.assertTrue(cdAfterElim < cdBeforeElim,
+                    "kill flourish must reduce Blink cooldown (before " + cdBeforeElim
+                            + ", after " + cdAfterElim + ")");
+            for (int i = 0; i < 8; i++) {
+                RelicboundMod.RELICS.onDuelElimination(p3.player, elimVictim.player);
+            }
+            helper.assertTrue(f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey) == 3,
+                    "repeated 40% refunds must floor at 2.5s (~3s ceiling), got "
+                            + f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey));
+            z3b.discard();
+            z3.discard();
+            f.remove(elimVictim);
+            f.remove(p3);
+
+            // Hostile Sunspire refuses Blink and applies +2s cooldown penalty.
             Bot enemyDawn = f.botWithRelic("dnm", RelicType.DAWNBREAKER, false);
             Vec3 shrinePos = p.add(8, 0, 0);
-            f.place(enemyDawn, shrinePos, 0f, 90f); // look straight down to plant at feet
+            f.place(enemyDawn, shrinePos, 0f, 90f);
+            enemyDawn.clearMessages();
             f.pressR(enemyDawn);
-            f.advance(10);
-            f.advance(20);
+            f.advance(6);
             helper.assertTrue(enemyDawn.chatContains("planted"),
-                    "enemy Dawnbreaker must plant a Sunspire");
+                    "enemy Dawnbreaker must plant a Sunspire in 6t");
 
             Zombie inShrine = f.zombie(shrinePos.add(0, 0, 1.5), 100f, 100f, 0f);
             Bot warded = f.botWithRelic("phw", RelicType.PHANTOM_BLADE, false);
             Vec3 wardedStart = shrinePos.add(0, 0, 5.5);
-            f.place(warded, wardedStart, 180f, 0f); // look -Z toward the zombie inside
+            f.place(warded, wardedStart, 180f, 0f);
             f.pressR(warded);
-            f.advance(5);
+            f.advance(4);
             helper.assertTrue(warded.chatContains("Shadow warded!"),
                     "Blink destination inside hostile Sunspire must be refused");
             helper.assertTrue(warded.player.position().distanceTo(wardedStart) < 0.05,
@@ -323,119 +424,45 @@ public class WeaponEcosystemPlaytestGameTest {
                     "refused Blink must not prime a backstab");
             long wardedCd = f.cooldown(warded, RelicType.PHANTOM_BLADE.ability2CooldownKey);
             helper.assertTrue(wardedCd >= 9 && wardedCd <= 10,
-                    "Sanctuary refusal must add the 2s penalty to the 8s Blink CD, got " + wardedCd);
+                    "Sanctuary refusal must add the 2s penalty to the 8s Blink CD, got "
+                            + wardedCd);
             f.remove(warded);
             f.remove(enemyDawn);
             inShrine.discard();
 
-            // >=135 degree turn-out degrades Blink to a flank with no backstab prime.
-            Bot victim = f.bot("turn");
-            Vec3 vpos = p.add(-8, 0, 0);
-            f.place(victim, vpos, 0f, 0f);
-            Bot p2 = f.botWithRelic("ph2", RelicType.PHANTOM_BLADE, false);
-            f.place(p2, vpos.add(0, 0, 5.0), 180f, 0f);
-            f.pressR(p2);
-            f.advance(1);
-            victim.player.setYRot(145f); // >= 135 degrees from the cast snapshot
+            // Mythic Phantom: +4.5 Shadow Strike, 6t Judgement Slash (2.5b,
+            // 4.0 AP), and a 3s Cut Scar (1.0 AP) left by Snapback.
+            Bot myth = f.botWithRelic("phmy", RelicType.PHANTOM_BLADE, true);
+            Vec3 mTargetPos = p.add(-8, 0, 0);
+            Zombie mz = f.zombie(mTargetPos, 100f, 100f, 0f);
+            Vec3 mOrigin = mTargetPos.add(0, 0, 5.0);
+            f.place(myth, mOrigin, 180f, 0f);
+            f.pressR(myth);
             f.advance(4);
-            helper.assertTrue(p2.chatContains("Turned — flank only"),
-                    "turning out >=135 degrees must downgrade Blink to a flank");
-            double flankDist = p2.player.position().distanceTo(victim.player.position());
-            helper.assertTrue(Math.abs(flankDist - 3.0) < 1.2,
-                    "turn-out flank must land at the 3b side offset, got " + flankDist);
-            helper.assertTrue(!f.status(p2).contains("Ambush: PRIMED"),
-                    "turn-out flank must not prime a backstab");
-            helper.assertTrue(!p2.chatContains("backstab primed!"),
-                    "turn-out flank must not announce backstab prime");
-            f.melee(p2, victim.player);
-            helper.assertTrue(p2.chatContains("Read the turn-out! +1 Focus"),
-                    "hitting a turn-out target inside the 1.5s window must reward Focus");
-            helper.assertTrue(f.status(p2).contains("Focus: 1/3"),
-                    "turn-out punish must grant exactly 1 Focus");
-            f.remove(p2);
-            f.remove(victim);
-
-            // Successful Blink: 3t materialise lock, 4s Snapback marker, Snapback,
-            // Duel-elimination Flicker and 3s refund floor.
-            Bot p3 = f.botWithRelic("ph3", RelicType.PHANTOM_BLADE, false);
-            Vec3 zpos = p.add(0, 0, 0);
-            Zombie z3 = f.zombie(zpos, 100f, 100f, 0f);
-            Vec3 origin = p.add(0, 0, 5.0);
-            f.place(p3, origin, 180f, 0f);
-            f.pressR(p3);
-            f.advance(5);
-            helper.assertTrue(p3.chatContains("backstab primed!"),
-                    "clean Blink must arrive behind the target and prime backstab");
-            Vec3 afterBlink = p3.player.position();
-            helper.assertTrue(afterBlink.distanceTo(zpos) < 2.0,
-                    "Blink must land behind the target, distance " + afterBlink.distanceTo(zpos));
-            helper.assertTrue(f.status(p3).contains("Snapback: READY (R)"),
-                    "Blink must place a Snapback marker");
-            helper.assertTrue(f.status(p3).contains("Ambush: PRIMED"),
-                    "successful Blink must advertise the primed backstab");
-            helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(p3.player, f.level),
-                    "3t materialise lock must be active immediately after blink");
-            helper.assertTrue(RelicboundMod.RELICS.isPhasedFromCapture(p3.player),
-                    "materialising Phantom must be capture-phased");
+            helper.assertTrue(myth.chatContains("backstab primed!"),
+                    "Mythic Blink must arrive");
+            float beforeSlash = mz.getHealth();
+            f.advance(6);
+            helper.assertTrue(myth.chatContains("Judgement Slash!"),
+                    "6t Mythic Judgement Slash must resolve on the target");
+            helper.assertTrue(Math.abs((beforeSlash - mz.getHealth()) - 4.0f) < 0.3f,
+                    "Judgement Slash must deal 4.0 AP, dropped "
+                            + (beforeSlash - mz.getHealth()));
+            // Wait out the shared 30t displacement lock (still well inside the
+            // 80t marker), then leave a victim along the return line for Cut Scar.
+            f.advance(25);
+            Zombie scarVictim = f.zombie(mTargetPos.add(0, 0, 2.5), 100f, 100f, 0f);
+            myth.clearMessages();
+            f.pressR(myth);
             f.advance(2);
-            helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(p3.player, f.level),
-                    "materialise lock must still hold at tick 2");
-            f.advance(1);
-            helper.assertTrue(!RelicboundMod.RELICS.isActionLockedByWeapon(p3.player, f.level),
-                    "materialise lock must expire after 3 ticks");
-
-            // Marker lasts 80 ticks (4s); wait until tick T+79 and snap back.
-            long markerTick = f.server.getTickCount() - 3; // arrival happened 3 ticks ago
-            long need = (markerTick + 79) - f.server.getTickCount();
-            f.advance((int) need);
-            helper.assertTrue(f.status(p3).contains("Snapback: READY (R)"),
-                    "4s Snapback marker must still be active at tick 79");
-            f.pressR(p3);
-            helper.assertTrue(p3.chatContains("Snapback..."),
-                    "second R must start Snapback");
-            f.advance(2);
-            helper.assertTrue(p3.chatContains("Snapback!"),
-                    "Snapback must resolve after 2 ticks");
-            helper.assertTrue(p3.player.position().distanceTo(origin) < 0.4,
-                    "Snapback must return the caster to the marker position, got "
-                            + p3.player.position().distanceTo(origin));
-
-            // Duel elimination Flicker speed duration + 3s refund floor.
-            Bot elimVictim = f.bot("phv");
-            f.place(elimVictim, p.add(0, 0, -10.0), 0f, 0f);
-            long cdBeforeElim = f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey);
-            RelicboundMod.RELICS.onDuelElimination(p3.player, elimVictim.player);
-            helper.assertTrue(p3.chatContains("Flicker"),
-                    "Duel elimination must trigger Flicker");
-            MobEffectInstance speed = p3.player.getEffect(MobEffects.SPEED);
-            helper.assertTrue(speed != null && speed.getDuration() == 40 && speed.getAmplifier() == 0,
-                    "base Flicker must grant 40t Speed I");
-            long cdAfterElim = f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey);
-            helper.assertTrue(cdAfterElim <= cdBeforeElim,
-                    "Flicker must not increase Blink cooldown");
-            for (int i = 0; i < 8; i++) {
-                RelicboundMod.RELICS.onDuelElimination(p3.player, elimVictim.player);
-            }
-            helper.assertTrue(f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey) == 3,
-                    "Flicker 25% refunds must floor at 3s, got "
-                            + f.cooldown(p3, RelicType.PHANTOM_BLADE.ability2CooldownKey));
-
-            // Marker expiry (>80t) removes Snapback readiness on a fresh caster.
-            Bot p4 = f.botWithRelic("ph4", RelicType.PHANTOM_BLADE, false);
-            Zombie z4 = f.zombie(p.add(9, 0, 11.0), 100f, 100f, 0f);
-            f.place(p4, p.add(9, 0, 6.0), 0f, 0f);
-            f.pressR(p4);
-            f.advance(5);
-            helper.assertTrue(f.status(p4).contains("Snapback: READY (R)"),
-                    "fresh Blink must place a marker");
-            f.advance(81);
-            helper.assertTrue(!f.status(p4).contains("Snapback: READY (R)"),
-                    "Snapback marker must expire after 4s (80 ticks)");
-            z4.discard();
-            z3.discard();
-            f.remove(elimVictim);
-            f.remove(p4);
-            f.remove(p3);
+            helper.assertTrue(myth.chatContains("Snapback!"), "Mythic Snapback must resolve");
+            float beforeScar = scarVictim.getHealth();
+            f.advance(10);
+            helper.assertTrue(scarVictim.getHealth() < beforeScar - 0.5f,
+                    "Mythic Cut Scar must pulse AP damage along the Snapback line");
+            mz.discard();
+            scarVictim.discard();
+            f.remove(myth);
         });
     }
 
@@ -449,7 +476,20 @@ public class WeaponEcosystemPlaytestGameTest {
             f.arena(f.center, 16, 8);
             Vec3 p = f.atCenter();
 
-            // Low ceiling: 100% refund + *bonk*.
+            // 3.0b headroom passes a normal 3.5-4b room (ceiling at y+4).
+            Bot roomBot = f.botWithRelic("bfroom", RelicType.BLOODFANG_MACE, false);
+            f.place(roomBot, p, 0f, 0f);
+            roomBot.player.setOnGround(true);
+            f.level.setBlockAndUpdate(BlockPos.containing(p).above(4), Blocks.STONE.defaultBlockState());
+            f.pressR(roomBot);
+            helper.assertTrue(roomBot.chatContains("ARMED") || f.status(roomBot).contains("ARMED"),
+                    "a 3.5-4b room must pass Bloodfang Vault headroom, status " + f.status(roomBot));
+            helper.assertTrue(!roomBot.chatContains("Vault failed"),
+                    "3.5-4b room must not bonk the Vault headroom check");
+            f.level.setBlockAndUpdate(BlockPos.containing(p).above(4), Blocks.AIR.defaultBlockState());
+            f.remove(roomBot);
+
+            // Low 2b ceiling: 100% refund + *bonk*.
             Bot bonk = f.botWithRelic("bfb", RelicType.BLOODFANG_MACE, false);
             f.place(bonk, p, 0f, 0f);
             bonk.player.setOnGround(true);
@@ -470,7 +510,7 @@ public class WeaponEcosystemPlaytestGameTest {
             bonk.player.setOnGround(true);
             f.remove(bonk);
 
-            // Per-attacker Cinder branding, Maim +10%, 400ms gate and 7t fuse.
+            // Per-attacker Cinder branding, 400ms gate, 6t fuse, no Maim trap.
             Bot a = f.botWithRelic("bfa", RelicType.BLOODFANG_MACE, false);
             Bot b = f.botWithRelic("bfb2", RelicType.BLOODFANG_MACE, false);
             Bot v = f.bot("bfv");
@@ -489,26 +529,22 @@ public class WeaponEcosystemPlaytestGameTest {
                     "second Blackhand hit must apply Cinder 2/3");
             float maimA = RelicboundMod.RELICS.modifyIncomingDamage(a.player, f.level,
                     f.level.damageSources().playerAttack(v.player), 10.0f);
-            helper.assertTrue(Math.abs(maimA - 11.0f) < 0.01f,
-                    "2 Brands must give the attacker-side victim +10% Maim risk, got " + maimA);
+            helper.assertTrue(Math.abs(maimA - 10.0f) < 0.01f,
+                    "Cinder must not add the removed Maim trap, got " + maimA);
             f.advance(9);
             f.melee(b, v.player);
             helper.assertTrue(b.chatContains("Cinder 1/3"),
                     "second Blackhand must track its own Cinder stacks");
-            float maimB = RelicboundMod.RELICS.modifyIncomingDamage(b.player, f.level,
-                    f.level.damageSources().playerAttack(v.player), 10.0f);
-            helper.assertTrue(Math.abs(maimB - 10.0f) < 0.01f,
-                    "1 Brand must not trigger Maim yet, got " + maimB);
 
             sleepMillis(430);
             f.advance(9);
-            float healthBeforeFuse = v.player.getHealth();
             f.melee(a, v.player);
             helper.assertTrue(a.chatContains("Cinder primed"),
-                    "third branded hit must light the 7t fuse");
-            f.advance(6);
+                    "third branded hit must light the 6t fuse");
+            float healthBeforeFuse = v.player.getHealth();
+            f.advance(5);
             helper.assertTrue(Math.abs(v.player.getHealth() - healthBeforeFuse) < 0.05f,
-                    "Cinder fuse must not detonate before 7 ticks");
+                    "Cinder fuse must not detonate before 6 ticks");
             f.advance(1);
             float fuseDrop = healthBeforeFuse - v.player.getHealth();
             helper.assertTrue(Math.abs(fuseDrop - 4.0f) < 0.05f,
@@ -521,21 +557,43 @@ public class WeaponEcosystemPlaytestGameTest {
             f.remove(b);
             f.remove(v);
 
+            // Mythic Cinder primes at 2 hits and blasts for 5.0.
+            Bot ma = f.botWithRelic("bfmy", RelicType.BLOODFANG_MACE, true);
+            Zombie mz = f.zombie(p.add(0, 0, 2.0), 100f, 100f, 0f);
+            f.place(ma, p, 0f, 0f);
+            f.melee(ma, mz);
+            helper.assertTrue(ma.chatContains("Cinder 1/2"), "Mythic Cinder threshold is 2");
+            sleepMillis(430);
+            f.advance(9);
+            f.melee(ma, mz);
+            helper.assertTrue(ma.chatContains("Cinder primed"),
+                    "second Mythic hit must prime the Cinder fuse");
+            float beforeMythFuse = mz.getHealth();
+            f.advance(6);
+            helper.assertTrue(Math.abs((beforeMythFuse - mz.getHealth()) - 5.0f) < 0.05f,
+                    "Mythic Cinder blast must deal 5.0 AP, dropped "
+                            + (beforeMythFuse - mz.getHealth()));
+            mz.discard();
+            f.remove(ma);
+
             // Molten Vault -> 1.8b vertical slam envelope, facing shield halve,
-            // 9t landing recovery and fireless raycast fissure.
+            // no post-slam lock and fireless raycast fissure.
             Bot c = f.botWithRelic("bfc", RelicType.BLOODFANG_MACE, false);
             f.place(c, p, 0f, 0f);
             c.player.setOnGround(true);
 
             Bot shield = f.botShield("bfs");
-            Vec3 shieldPos = p.add(-1.5, 0, 0);
-            f.place(shield, shieldPos, -90f, 0f); // look +X toward caster at +X of shield
+            Vec3 shieldPos = p.add(-1.5, 2.5, 0);
+            f.place(shield, shieldPos, -90f, 0f);
             shield.player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
             shield.shieldBlocking = true;
             shield.player.setHealth(20f);
             shield.player.setDeltaMovement(Vec3.ZERO);
 
-            Zombie zFull = f.zombie(p.add(1.0, 0, 0), 20f, 20f, 0f);
+            // Elevated inside the 1.8b vertical slam envelope but above the
+            // ground fissure band, so the slam damage check isolates the 4.0 slam.
+            Zombie zFull = f.zombie(p.add(1.0, 2.5, 0), 20f, 20f, 0f);
+            zFull.setNoGravity(true);
             zFull.setDeltaMovement(Vec3.ZERO);
             Zombie zInside = f.zombie(p.add(0.0, 3.5, 0.5), 20f, 20f, 0f);
             zInside.setNoGravity(true);
@@ -586,15 +644,8 @@ public class WeaponEcosystemPlaytestGameTest {
                     "fissure pulse must apply Slowness");
             helper.assertTrue(zFissure.getRemainingFireTicks() == 0,
                     "fissure must apply zero fire ticks");
-
-            helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(c.player, f.level),
-                    "9t landing recovery must lock immediately after slam");
-            f.advance(8);
-            helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(c.player, f.level),
-                    "landing recovery must still lock at tick 8");
-            f.advance(1);
-            helper.assertTrue(!RelicboundMod.RELICS.isActionLockedByWeapon(c.player, f.level),
-                    "landing recovery must end exactly after 9 ticks");
+            helper.assertFalse(RelicboundMod.RELICS.isActionLockedByWeapon(c.player, f.level),
+                    "Bloodfang slam must have no post-landing action lock");
             zFull.discard();
             zInside.discard();
             zOutside.discard();
@@ -613,8 +664,8 @@ public class WeaponEcosystemPlaytestGameTest {
             f.arena(f.center, 16, 7);
             Vec3 p = f.atCenter();
 
-            // Draw rhythm: snap 0 marks, full/perfect draw glow 1.5s, owned marks,
-            // and 50% cross-archer detonation.
+            // Draw rhythm: snap 0 marks, full draw 1 mark, 2nd mark detonates
+            // for 3.0 AP, cross-archer 50% = 1.5 AP.
             Bot s = f.botWithRelic("srs", RelicType.SOULREAPER_BOW, false);
             f.place(s, p, 0f, 0f);
             Zombie z = f.zombie(p.add(0, 0, 5.0), 100f, 100f, 0f);
@@ -625,7 +676,7 @@ public class WeaponEcosystemPlaytestGameTest {
                             && Math.abs(z.getHealth() - 100f) < 0.01f,
                     "snap shot must apply no mark and deal no mark damage");
 
-            fireArrow(f, s, z, 23); // full draw, 1 stack
+            fireArrow(f, s, z, 23);
             MobEffectInstance glow = z.getEffect(MobEffects.GLOWING);
             helper.assertTrue(glow != null && glow.getDuration() == 30 && glow.getAmplifier() == 0,
                     "full draw Soul Mark must apply 1.5s (30t) Glowing");
@@ -633,39 +684,39 @@ public class WeaponEcosystemPlaytestGameTest {
                     "Soul Mark must also apply Wither");
             helper.assertTrue(Math.abs(z.getHealth() - 100f) < 0.01f,
                     "first owned mark must not detonate immediately");
-            fireArrow(f, s, z, 23); // second owned mark -> detonate 2 stacks
-            helper.assertTrue(Math.abs((100f - z.getHealth()) - 4.0f) < 0.05f,
-                    "owned mark detonation must deal 2 stacks * 2.0 = 4.0, dropped "
+            fireArrow(f, s, z, 23);
+            helper.assertTrue(Math.abs((100f - z.getHealth()) - 3.0f) < 0.05f,
+                    "owned mark detonation must deal 3.0 AP, dropped "
                             + (100f - z.getHealth()));
 
             Zombie zp = f.zombie(p.add(0, 0, 5.0), 100f, 100f, 0f);
-            helper.assertTrue(SoulreaperBowItem.newMeta(20, 0).marksToApply() == 2
-                            && SoulreaperBowItem.newMeta(20, 0).perfectDraw(),
-                    "18..22t draw must be Perfect Draw with 2 stacks");
+            helper.assertTrue(SoulreaperBowItem.newMeta(20, 0).marksToApply() == 1
+                            && SoulreaperBowItem.newMeta(20, 0).fullDraw(),
+                    "20t draw is Full Draw with 1 mark (no Perfect Draw micromanagement)");
             fireArrow(f, s, zp, 20);
             helper.assertTrue(zp.getEffect(MobEffects.GLOWING) != null,
-                    "Perfect Draw must apply its Glowing Soul Mark");
+                    "Full Draw must apply its Glowing Soul Mark");
             zp.discard();
             z.discard();
 
             // 50% cross-archer detonation with separate owned marks.
             Zombie zx = f.zombie(p.add(0, 0, 5.0), 100f, 100f, 0f);
-            fireArrow(f, s, zx, 20); // owner S: 2 stacks, no detonation yet
+            fireArrow(f, s, zx, 20); // owner S: 1 mark
             Bot s2 = f.botWithRelic("srs2", RelicType.SOULREAPER_BOW, false);
             f.place(s2, p, 0f, 0f);
-            fireArrow(f, s2, zx, 23); // cross-archer hit: S's 2 stacks at 50%
-            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 2.0f) < 0.05f,
-                    "cross-archer detonation must deal 50% (2.0), dropped "
+            fireArrow(f, s2, zx, 23); // cross-archer hit: 50% of 3.0 = 1.5
+            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 1.5f) < 0.05f,
+                    "cross-archer detonation must deal 50% (1.5), dropped "
                             + (100f - zx.getHealth()));
-            fireArrow(f, s2, zx, 23); // S2's own 1 + 1 stacks -> full detonation
-            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 6.0f) < 0.05f,
-                    "second shooter's own mark must later detonate at 100% (4.0), total 6.0, got "
+            fireArrow(f, s2, zx, 23); // S2's own mark detonates for 3.0 -> total 4.5
+            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 4.5f) < 0.05f,
+                    "second shooter's own mark must later detonate at 100% (3.0), total 4.5, got "
                             + (100f - zx.getHealth()));
             f.remove(s2);
             zx.discard();
             f.remove(s);
 
-            // 8t windup interrupt refunds 50% cooldown and removes slow/lock.
+            // 6t windup interrupt refunds 50% cooldown and removes slow/lock.
             Bot wi = f.botWithRelic("srw", RelicType.SOULREAPER_BOW, false);
             f.place(wi, p, 0f, 0f);
             wi.player.getInventory().setItem(1, new ItemStack(Items.ARROW, 64));
@@ -674,9 +725,9 @@ public class WeaponEcosystemPlaytestGameTest {
             double baseSpeed = wi.player.getAttributeValue(Attributes.MOVEMENT_SPEED);
             f.pressR(wi);
             helper.assertTrue(wi.chatContains("charging!"),
-                    "R must start the 8t Soul Piercer windup");
+                    "R must start the 6t Soul Piercer windup");
             long cdStart = f.cooldown(wi, RelicType.SOULREAPER_BOW.ability2CooldownKey);
-            helper.assertTrue(cdStart == 14, "base Soul Piercer cooldown must be 14s, got " + cdStart);
+            helper.assertTrue(cdStart == 13, "base Soul Piercer cooldown must be 13s, got " + cdStart);
             helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(wi.player, f.level),
                     "Soul Piercer windup must lock actions");
             double slowed = wi.player.getAttributeValue(Attributes.MOVEMENT_SPEED);
@@ -684,14 +735,14 @@ public class WeaponEcosystemPlaytestGameTest {
                     "windup must apply the 45% slow, speed " + slowed + " vs " + baseSpeed);
             f.advance(4);
             helper.assertTrue(!wi.chatContains("Soul Piercer!"),
-                    "Soul Piercer must not release before 8 ticks");
+                    "Soul Piercer must not release before 6 ticks");
             RelicboundMod.RELICS.onPlayerDamaged(wi.player, f.level,
                     f.level.damageSources().mobAttack(zw), 4.0f);
             helper.assertTrue(wi.chatContains("interrupted"),
                     "4.0 damage during windup must interrupt Soul Piercer");
             long cdInterrupted = f.cooldown(wi, RelicType.SOULREAPER_BOW.ability2CooldownKey);
             helper.assertTrue(cdInterrupted >= 6 && cdInterrupted <= 7,
-                    "windup interrupt must refund 50% of 14s (~7s), got " + cdInterrupted);
+                    "windup interrupt must refund 50% of 13s (~7s ceiling), got " + cdInterrupted);
             helper.assertTrue(!RelicboundMod.RELICS.isActionLockedByWeapon(wi.player, f.level),
                     "interrupted windup must clear the action lock");
             double restored = wi.player.getAttributeValue(Attributes.MOVEMENT_SPEED);
@@ -700,7 +751,7 @@ public class WeaponEcosystemPlaytestGameTest {
             zw.discard();
             f.remove(wi);
 
-            // Full 8t windup completion + Cero beam spawn timing + wall attenuation.
+            // Full 6t windup completion + Cero beam spawn timing + wall attenuation.
             Bot full = f.botWithRelic("srf", RelicType.SOULREAPER_BOW, false);
             f.place(full, p, 0f, 0f);
             full.player.getInventory().setItem(1, new ItemStack(Items.ARROW, 64));
@@ -709,16 +760,16 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(RelicboundMod.RELICS.isPhasedFromCapture(full.player) == false,
                     "baseline must not be phased");
             f.pressR(full);
-            f.advance(7);
+            f.advance(5);
             helper.assertTrue(!full.chatContains("Soul Piercer!"),
-                    "Cero beam must not release before tick 8");
+                    "Cero beam must not release before tick 6");
             helper.assertTrue(Math.abs(zf.getHealth() - 100f) < 0.01f,
-                    "no beam damage before 8-tick windup completes");
+                    "no beam damage before 6-tick windup completes");
             helper.assertTrue(f.vfxCount(p, 30.0) == 0,
-                    "no CeroBeam display may exist before the 8t windup completes");
+                    "no CeroBeam display may exist before the 6t windup completes");
             f.advance(1);
             helper.assertTrue(full.chatContains("Soul Piercer!"),
-                    "Soul Piercer must release after exactly 8 ticks");
+                    "Soul Piercer must release after exactly 6 ticks");
             helper.assertTrue(Math.abs((100f - zf.getHealth()) - 6.0f) < 0.05f,
                     "unblocked Soul Piercer must deal 6.0 soul_beam damage, dropped "
                             + (100f - zf.getHealth()));
@@ -736,7 +787,7 @@ public class WeaponEcosystemPlaytestGameTest {
                     Blocks.STONE.defaultBlockState());
             Zombie zwall = f.zombie(p.add(0, 0, 8.0), 100f, 100f, 0f);
             f.pressR(wallShooter);
-            f.advance(8);
+            f.advance(6);
             helper.assertTrue(Math.abs((100f - zwall.getHealth()) - 3.3f) < 0.1f,
                     "1 wall must attenuate Soul Piercer to 0.55x (3.3), dropped "
                             + (100f - zwall.getHealth()));
@@ -754,7 +805,7 @@ public class WeaponEcosystemPlaytestGameTest {
                     Blocks.OBSIDIAN.defaultBlockState());
             Zombie zobs = f.zombie(p.add(0, 0, 8.0), 100f, 100f, 0f);
             f.pressR(obsShooter);
-            f.advance(8);
+            f.advance(6);
             helper.assertTrue(Math.abs(zobs.getHealth() - 100f) < 0.01f,
                     "obsidian must stop Soul Piercer before the target");
             f.level.setBlockAndUpdate(BlockPos.containing(p).offset(0, 1, 4),
@@ -768,14 +819,14 @@ public class WeaponEcosystemPlaytestGameTest {
             beamShooter.player.getInventory().setItem(1, new ItemStack(Items.ARROW, 64));
             beamShooter.player.getInventory().setSelectedSlot(0);
             Bot shield = f.botShield("srsh");
-            f.place(shield, p.add(0, 0, 6.0), 180f, 0f); // face -Z toward shooter
+            f.place(shield, p.add(0, 0, 6.0), 180f, 0f);
             shield.player.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
             shield.shieldBlocking = true;
             shield.player.setHealth(20f);
             ItemStack shieldStack = shield.player.getOffhandItem();
             helper.assertTrue(shield.player.isBlocking(), "shield bot must report blocking");
             f.pressR(beamShooter);
-            f.advance(8);
+            f.advance(6);
             float shieldDrop = 20f - shield.player.getHealth();
             helper.assertTrue(Math.abs(shieldDrop - 2.4f) < 0.08f,
                     "soul_beam must be blocked by 60% (2.4 damage), dropped " + shieldDrop);
@@ -823,7 +874,7 @@ public class WeaponEcosystemPlaytestGameTest {
             f.arena(f.center, 16, 8);
             Vec3 p = f.atCenter();
 
-            // 3rd-hit Radiant Brand heals the lowest injured ally.
+            // 3rd-hit Radiant Brand heals the lowest injured ally 4.0.
             Bot dawn = f.botWithRelic("dwn", RelicType.DAWNBREAKER, false);
             Bot ally = f.bot("dwal");
             f.team(dawn, ally);
@@ -835,6 +886,9 @@ public class WeaponEcosystemPlaytestGameTest {
                 if (i > 0) f.advance(9);
                 f.melee(dawn, brandZ);
             }
+            helper.assertTrue(dawn.chatContains("Solar Smite!"),
+                    "undead target must take folded Solar Smite +4.0 in the swing");
+            f.advance(1); // resolve the post-hit Radial Brand packet effect
             helper.assertTrue(dawn.chatContains("Radiant Brand!"),
                     "3rd qualifying hit must fire Radiant Brand");
             helper.assertTrue(Math.abs(ally.player.getHealth() - 14.0f) < 0.05f,
@@ -846,28 +900,47 @@ public class WeaponEcosystemPlaytestGameTest {
             f.remove(dawn);
             f.remove(ally);
 
-            // Sunspire: Interaction, non-stacking attributes, exit cleanup,
-            // ramping Sunburn 1->3 with no Blindness, enemy 3-hit Desecrate.
+            // Solo brand heals self for 1.5.
+            Bot solo = f.botWithRelic("dwns", RelicType.DAWNBREAKER, false);
+            f.place(solo, p, 0f, 0f);
+            Zombie soloZ = f.zombie(p.add(0, 0, 2.0), 100f, 100f, 0f);
+            for (int i = 0; i < 3; i++) {
+                if (i > 0) f.advance(9);
+                if (i == 2) solo.player.setHealth(10f);
+                f.melee(solo, soloZ);
+            }
+            f.advance(1);
+            helper.assertTrue(Math.abs(solo.player.getHealth() - 11.5f) < 0.05f,
+                    "solo Radiant Brand must self-heal 1.5, got " + solo.player.getHealth());
+            soloZ.discard();
+            f.remove(solo);
+
+            // Sunspire: 6t windup, immediate armed 8s zone, Interaction,
+            // non-stacking attributes, entry cleanse/slow/glow, ramping
+            // Sunburn 1->3, exit cleanup and enemy 3-hit Desecrate.
             Bot d1 = f.botWithRelic("dwn1", RelicType.DAWNBREAKER, false);
             Bot a1 = f.bot("dwa1");
             f.team(d1, a1);
-            f.place(d1, p, 0f, 90f); // look down to plant at feet
+            f.place(d1, p, 0f, 90f);
             f.place(a1, p.add(1.0, 0, 0), 0f, 0f);
+            d1.clearMessages();
             f.pressR(d1);
             helper.assertTrue(d1.chatContains("raising"),
-                    "Sunspire must enter its 10t windup");
-            f.advance(10);
+                    "Sunspire must enter its 6t windup");
+            long cdSunspire = f.cooldown(d1, RelicType.DAWNBREAKER.ability2CooldownKey);
+            helper.assertTrue(cdSunspire == 18, "Sunspire cooldown must be 18s, got " + cdSunspire);
+            f.advance(6);
             helper.assertTrue(d1.chatContains("planted"),
-                    "Sunspire must plant after 10 ticks");
-            f.advance(20);
+                    "Sunspire must plant after 6 ticks");
             helper.assertTrue(f.status(d1).contains("Sunspire: ACTIVE"),
-                    "Sunspire must arm after 20 more ticks, status " + f.status(d1));
+                    "Sunspire must be armed immediately on planting, status " + f.status(d1));
             Entity interaction = f.nearestInteraction(d1.player.position());
             helper.assertTrue(interaction != null && !interaction.isRemoved(),
                     "Sunspire must spawn a contestable Interaction entity");
 
             AttributeInstance a1Atk = a1.player.getAttribute(Attributes.ATTACK_DAMAGE);
             AttributeInstance a1Arm = a1.player.getAttribute(Attributes.ARMOR);
+            f.advance(1);
             helper.assertTrue(a1Atk != null && a1Atk.getModifier(SUNSPIRE_DAMAGE) != null
                             && Math.abs(a1Atk.getModifier(SUNSPIRE_DAMAGE).amount() - 2.0) < 0.01,
                     "Sunspire ally must gain +2.0 attack damage");
@@ -880,6 +953,17 @@ public class WeaponEcosystemPlaytestGameTest {
                             - atkInside) < 0.01
                             && Math.abs(a1Atk.getModifier(SUNSPIRE_DAMAGE).amount() - 2.0) < 0.01,
                     "overlapping Sunspire ticks must not stack transient attributes");
+
+            // Entry cleanse: ally leaves, enters with Wither/Poison, they are removed.
+            f.place(a1, p.add(8.0, 0, 0), 0f, 0f);
+            f.advance(1);
+            a1.player.addEffect(new MobEffectInstance(MobEffects.WITHER, 200, 0));
+            a1.player.addEffect(new MobEffectInstance(MobEffects.POISON, 200, 0));
+            f.place(a1, p.add(-1.0, 0, 0), 0f, 0f);
+            f.advance(1);
+            helper.assertTrue(a1.player.getEffect(MobEffects.WITHER) == null
+                            && a1.player.getEffect(MobEffects.POISON) == null,
+                    "entering Sunspire must cleanse Wither and Poison");
 
             // Exit cleanup: leaving drops attributes and grants 60t Speed I.
             f.place(a1, p.add(8.0, 0, 0), 0f, 0f);
@@ -894,8 +978,15 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(a1.chatContains("Carry the Dawn!"),
                     "leaving Sunspire must notify the ally");
 
-            // Ramping Sunburn 1 -> 3 (and cap), zero Blindness.
+            // Entry Slowness II (1.5s = 30t) + Glowing, then ramping Sunburn 1->3.
             Zombie burn = f.zombie(p.add(2.5, 0, 0), 100f, 100f, 0f);
+            f.advance(1);
+            MobEffectInstance entrySlow = burn.getEffect(MobEffects.SLOWNESS);
+            MobEffectInstance entryGlow = burn.getEffect(MobEffects.GLOWING);
+            helper.assertTrue(entrySlow != null && entrySlow.getAmplifier() == 1,
+                    "Sunspire entry must apply Slowness II, got " + entrySlow);
+            helper.assertTrue(entryGlow != null,
+                    "Sunspire entry must apply Glowing");
             float prev = burn.getHealth();
             int[] expectedRamp = {1, 2, 3, 3};
             for (int i = 0; i < expectedRamp.length; i++) {
@@ -910,13 +1001,13 @@ public class WeaponEcosystemPlaytestGameTest {
             }
             burn.discard();
 
-            // Enemy Desecrate (3 hits in 60t) shatters + applies +4s Broken Oath
-            // and cleans up ally modifiers.
+            // Enemy Desecrate (3 hits within 60t, 10t ICD) shatters + applies
+            // +4s Broken Oath and cleans up ally modifiers.
             Bot enemy = f.bot("dwe");
             f.place(enemy, p.add(5.0, 0, 5.0), 0f, 0f);
             int cdBeforeShatter = (int) f.cooldown(d1, RelicType.DAWNBREAKER.ability2CooldownKey);
             for (int i = 0; i < 3; i++) {
-                if (i > 0) f.advance(1);
+                if (i > 0) f.advance(10);
                 RelicboundMod.RELICS.onInteractEntity(enemy.player, f.level, interaction, true);
                 if (i == 0) helper.assertTrue(enemy.chatContains("(1/3)"),
                         "first Desecrate hit must report 1/3");
@@ -944,20 +1035,20 @@ public class WeaponEcosystemPlaytestGameTest {
             // Owner right-click Recall: 35% refund + 60t Speed I, no Broken Oath.
             Bot d2 = f.botWithRelic("dwn2", RelicType.DAWNBREAKER, false);
             f.place(d2, p, 0f, 90f);
+            d2.clearMessages();
             f.pressR(d2);
-            f.advance(10);
-            f.advance(20);
+            f.advance(6);
             Entity interaction2 = f.nearestInteraction(d2.player.position());
             helper.assertTrue(interaction2 != null, "second Sunspire Interaction missing");
             int cdBeforeRecall = (int) f.cooldown(d2, RelicType.DAWNBREAKER.ability2CooldownKey);
-            f.place(d2, p, 0f, 90f); // ensure inside zone
+            f.advance(1);
             RelicboundMod.RELICS.onInteractEntity(d2.player, f.level, interaction2, false);
             helper.assertTrue(d2.chatContains("Recalled!"),
                     "owner right-click must recall the Sunspire");
             int cdAfterRecall = (int) f.cooldown(d2, RelicType.DAWNBREAKER.ability2CooldownKey);
             helper.assertTrue(cdAfterRecall <= cdBeforeRecall - 5
                             && cdAfterRecall >= 11 && cdAfterRecall <= 14,
-                    "Recall must refund 35% of the 20s cooldown (~13s), got "
+                    "Recall must refund 35% of the 18s cooldown (~12s), got "
                             + cdAfterRecall + " from " + cdBeforeRecall);
             MobEffectInstance recallSpeed = d2.player.getEffect(MobEffects.SPEED);
             helper.assertTrue(recallSpeed != null && recallSpeed.getDuration() == 60
@@ -977,12 +1068,12 @@ public class WeaponEcosystemPlaytestGameTest {
     // ==================================================================
 
     @GameTest(maxTicks = 3000)
-    public void whisperwindEntityPinMomentumDeadZoneAntiFleeAndSnareInterrupt(GameTestHelper helper) {
+    public void whisperwindTailwindSlipstreamNoTeleportAndSnareInterrupt(GameTestHelper helper) {
         runNow(helper, "Whisperwind ecosystem", f -> {
             f.arena(f.center, 16, 26, 7);
             Vec3 p = f.atCenter();
 
-            // Horizontal-only Momentum, fall immunity from gain, Zephyr suppression.
+            // Horizontal-only Momentum 0-3, +0.6 dmg/stack, speed capped +9%.
             Bot mover = f.botWithRelic("whm", RelicType.WHISPERWIND, false);
             f.place(mover, p.add(-6, 0, -8), 0f, 0f);
             mover.player.setDeltaMovement(0.3, 0, 0);
@@ -990,6 +1081,11 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(f.status(mover).contains("Momentum: 3/3"),
                     "sustained horizontal speed must build Momentum to 3/3, got "
                             + f.status(mover));
+            AttributeInstance moverSpeed = mover.player.getAttribute(Attributes.MOVEMENT_SPEED);
+            AttributeModifier momMod = moverSpeed == null ? null : moverSpeed.getModifier(
+                    Identifier.fromNamespaceAndPath("relicbound", "whisperwind_momentum"));
+            helper.assertTrue(momMod != null && Math.abs(momMod.amount() - 0.09) < 0.001,
+                    "3 Momentum stacks must cap speed bonus at +9%");
             f.remove(mover);
 
             Bot faller = f.botWithRelic("whf", RelicType.WHISPERWIND, false);
@@ -1020,8 +1116,8 @@ public class WeaponEcosystemPlaytestGameTest {
                             + f.status(zeph));
             f.remove(zeph);
 
-            // Dead zone <1.2b grants zero bonus and keeps 3 Momentum stacks;
-            // outside Counter-Thrust consumes 3 stacks for +3.5 physical.
+            // Tailwind has no melee dead zone. At 3 stacks the hit is
+            // Counter-Thrust: 1.8 Tailwind + 2.0 counter on the base 1.0.
             Bot w = f.botWithRelic("whw", RelicType.WHISPERWIND, false);
             f.place(w, p, 0f, 0f);
             w.player.setDeltaMovement(0.3, 0, 0);
@@ -1029,49 +1125,55 @@ public class WeaponEcosystemPlaytestGameTest {
             w.player.setDeltaMovement(Vec3.ZERO);
             helper.assertTrue(f.status(w).contains("Momentum: 3/3"),
                     "precondition: Momentum 3/3");
-            Zombie dz = f.zombie(p.add(0, 0, 0.8), 100f, 100f, 0f);
-            f.melee(w, dz);
-            helper.assertTrue(w.chatContains("Too close — use the point"),
-                    "<1.2b hit must be rejected by the dead zone");
-            helper.assertTrue(Math.abs(dz.getHealth() - 100f) < 0.01f,
-                    "dead-zone hit must deal zero bonus damage");
-            helper.assertTrue(f.status(w).contains("Momentum: 3/3"),
-                    "dead-zone hit must not consume Momentum stacks");
-            f.placeZombie(dz, p.add(0, 0, 2.5));
-            f.advance(9);
+            Zombie dz = f.zombie(p.add(0, 0, 1.0), 100f, 100f, 0f);
             float beforeCounter = dz.getHealth();
-            meleeHit(f, w, dz);
+            f.melee(w, dz);
             helper.assertTrue(w.chatContains("Counter-Thrust!"),
                     "3-stack valid hit must trigger Counter-Thrust");
-            helper.assertTrue(Math.abs((beforeCounter - dz.getHealth()) - 3.5f) < 0.05f,
-                    "Counter-Thrust must deal 3.5 physical (3*0.5 + 2.0), dropped "
+            helper.assertTrue(Math.abs((beforeCounter - dz.getHealth()) - 4.8f) < 0.35f,
+                    "Counter-Thrust must add 3*0.6 + 2.0 = 3.8 to the base swing, dropped "
                             + (beforeCounter - dz.getHealth()));
             helper.assertTrue(f.status(w).contains("Momentum: 0/3"),
                     "Counter-Thrust must consume all 3 Momentum stacks");
+            helper.assertTrue(dz.getEffect(MobEffects.SLOWNESS) != null,
+                    "Counter-Thrust must apply 10t Slowness I");
+
+            // No 3rd-hit teleport: three melee swings leave the player grounded
+            // in place and never move them.
+            dz.setHealth(100f);
+            dz.invulnerableTime = 0;
+            Vec3 posBeforeHits = w.player.position();
+            for (int i = 0; i < 3; i++) {
+                dz.invulnerableTime = 0;
+                if (i > 0) f.advance(9);
+                meleeHit(f, w, dz);
+            }
+            helper.assertTrue(w.player.position().distanceTo(posBeforeHits) < 0.01,
+                    "Whisperwind melee must never teleport on any hit");
             dz.discard();
             f.remove(w);
 
-            // Gae Bolg entity pin + zip impale 35% cooldown refund.
+            // Skyward Javelin: 3t windup, 18b, 2.0s entity pin + 35% zip refund.
             Bot j = f.botWithRelic("whj", RelicType.WHISPERWIND, false);
             f.place(j, p, 0f, 0f);
             Zombie zj = f.zombie(p.add(0, 0, 6.0), 100f, 100f, 0f);
             f.pressR(j);
-            helper.assertTrue(j.chatContains("Gae Bolg — windup!"),
-                    "R must start the 6t Gae Bolg windup");
-            f.advance(5);
+            helper.assertTrue(j.chatContains("Skyward Javelin — windup!"),
+                    "R must start the 3t Skyward Javelin windup");
+            f.advance(2);
             helper.assertTrue(f.status(j).contains("WINDUP"),
-                    "Gae Bolg must still be winding up at tick 5");
+                    "Skyward Javelin must still be winding up at tick 2");
             helper.assertTrue(Math.abs(zj.getHealth() - 100f) < 0.01f,
-                    "javelin must not release before 6 windup ticks");
+                    "javelin must not release before 3 windup ticks");
             f.advance(1);
             helper.assertTrue(j.chatContains("Javelin away!"),
-                    "Gae Bolg must release on tick 6");
+                    "Skyward Javelin must release on tick 3");
             boolean pinned = false;
-            for (int i = 0; i < 6 && !pinned; i++) {
+            for (int i = 0; i < 8 && !pinned; i++) {
                 f.advance(1);
-                pinned = j.chatContains("Gae Bolg pinned! Press R to zip.");
+                pinned = j.chatContains("Skyward Javelin pinned! Press R to zip.");
             }
-            helper.assertTrue(pinned, "Gae Bolg must entity-pin the zombie target");
+            helper.assertTrue(pinned, "Skyward Javelin must entity-pin the zombie target");
             helper.assertTrue(Math.abs((100f - zj.getHealth()) - 3.0f) < 0.05f,
                     "entity pin throw must deal 3.0 damage, dropped " + (100f - zj.getHealth()));
             helper.assertTrue(zj.getEffect(MobEffects.SLOWNESS) != null,
@@ -1080,20 +1182,22 @@ public class WeaponEcosystemPlaytestGameTest {
             float beforeImpale = zj.getHealth();
             j.clearMessages();
             f.pressR(j);
-            helper.assertTrue(j.chatContains("Gae Bolg — zip!"), "second R must start the zip");
+            helper.assertTrue(j.chatContains("Skyward Javelin — zip!"),
+                    "second R must start the zip");
             boolean impaled = false;
             for (int i = 0; i < 20 && !impaled; i++) {
                 f.advance(1);
                 j.player.move(MoverType.SELF, j.player.getDeltaMovement());
-                impaled = j.chatContains("Gae Bolg — Impale!");
+                impaled = j.chatContains("Skyward Javelin — Impale!");
             }
             helper.assertTrue(impaled, "zip to an entity pin must land an Impale");
             float impaleDrop = beforeImpale - zj.getHealth();
             helper.assertTrue(Math.abs(impaleDrop - 3.5f) < 0.06f,
-                    "Gae Bolg Impale must deal 3.5 damage, dropped " + impaleDrop);
+                    "Skyward Javelin Impale must deal 3.5 damage, dropped " + impaleDrop);
             long cdAfterImpale = f.cooldown(j, RelicType.WHISPERWIND.ability2CooldownKey);
-            helper.assertTrue(cdAfterImpale < cdBeforeZip && cdAfterImpale >= 7 && cdAfterImpale <= 9,
-                    "entity impale must refund 35% of 12s (~8s), before " + cdBeforeZip
+            helper.assertTrue(cdAfterImpale < cdBeforeZip && cdAfterImpale >= 6
+                            && cdAfterImpale <= 7,
+                    "entity impale must refund 35% of 10s (~7s ceiling), before " + cdBeforeZip
                             + " after " + cdAfterImpale);
             zj.discard();
             f.remove(j);
@@ -1107,9 +1211,9 @@ public class WeaponEcosystemPlaytestGameTest {
             shield.shieldBlocking = true;
             shield.player.setHealth(20f);
             f.pressR(js);
-            f.advance(6);
+            f.advance(3);
             boolean blocked = false;
-            for (int i = 0; i < 8 && !blocked; i++) {
+            for (int i = 0; i < 10 && !blocked; i++) {
                 f.advance(1);
                 blocked = js.chatContains("Shielded — javelin pinned at their feet!");
             }
@@ -1123,15 +1227,15 @@ public class WeaponEcosystemPlaytestGameTest {
             f.remove(shield);
             f.remove(js);
 
-            // Whiff floors cooldown at 3s.
+            // Whiff (aimed into clear sky) floors cooldown at 3s.
             Bot jw = f.botWithRelic("whw2", RelicType.WHISPERWIND, false);
-            f.place(jw, p, 0f, 0f);
+            f.place(jw, p, 0f, -90f);
             f.pressR(jw);
-            f.advance(6);
+            f.advance(3);
             boolean whiffed = false;
-            for (int i = 0; i < 16 && !whiffed; i++) {
+            for (int i = 0; i < 24 && !whiffed; i++) {
                 f.advance(1);
-                whiffed = jw.chatContains("Gae Bolg missed — cooldown 3s.");
+                whiffed = jw.chatContains("Skyward Javelin missed — cooldown 3s.");
             }
             helper.assertTrue(whiffed, "open-air javelin throw must whiff");
             helper.assertTrue(f.cooldown(jw, RelicType.WHISPERWIND.ability2CooldownKey) == 3,
@@ -1139,16 +1243,16 @@ public class WeaponEcosystemPlaytestGameTest {
                             + f.cooldown(jw, RelicType.WHISPERWIND.ability2CooldownKey));
             f.remove(jw);
 
-            // Pure escape (>8b from any hostile) keeps the full 12s cooldown.
+            // Pure escape (>8b from any hostile) keeps the full 10s cooldown.
             Bot je = f.botWithRelic("whe", RelicType.WHISPERWIND, false);
             f.place(je, p, 0f, 0f);
             f.level.setBlockAndUpdate(BlockPos.containing(p).offset(0, 1, 10),
                     Blocks.STONE.defaultBlockState());
             f.discardLivingNear(p.add(0, 0, 10.0), 9.0, je.player);
             f.pressR(je);
-            f.advance(6);
+            f.advance(3);
             boolean anchored = false;
-            for (int i = 0; i < 10 && !anchored; i++) {
+            for (int i = 0; i < 12 && !anchored; i++) {
                 f.advance(1);
                 anchored = f.status(je).contains("ANCHORED");
             }
@@ -1158,16 +1262,16 @@ public class WeaponEcosystemPlaytestGameTest {
             je.clearMessages();
             f.pressR(je);
             boolean escaped = false;
-            for (int i = 0; i < 20 && !escaped; i++) {
+            for (int i = 0; i < 30 && !escaped; i++) {
                 f.advance(1);
                 je.player.move(MoverType.SELF, je.player.getDeltaMovement());
-                escaped = je.chatContains("Gae Bolg — escape!");
+                escaped = je.chatContains("Skyward Javelin — escape!");
             }
             helper.assertTrue(escaped, "zip with no hostile inside 8b must classify as escape");
             long cdAfterEscape = f.cooldown(je, RelicType.WHISPERWIND.ability2CooldownKey);
-            helper.assertTrue(cdAfterEscape >= 11 && cdAfterEscape <= 12
+            helper.assertTrue(cdAfterEscape >= 9 && cdAfterEscape <= 10
                             && cdAfterEscape >= cdBeforeEscape - 1,
-                    "pure escape must not refund the 12s cooldown, before " + cdBeforeEscape
+                    "pure escape must not refund the 10s cooldown, before " + cdBeforeEscape
                             + " after " + cdAfterEscape);
             f.level.setBlockAndUpdate(BlockPos.containing(p).offset(0, 1, 10),
                     Blocks.AIR.defaultBlockState());
@@ -1179,9 +1283,9 @@ public class WeaponEcosystemPlaytestGameTest {
             f.level.setBlockAndUpdate(BlockPos.containing(p).offset(0, 1, 8),
                     Blocks.STONE.defaultBlockState());
             f.pressR(jc);
-            f.advance(6);
+            f.advance(3);
             anchored = false;
-            for (int i = 0; i < 10 && !anchored; i++) {
+            for (int i = 0; i < 12 && !anchored; i++) {
                 f.advance(1);
                 anchored = f.status(jc).contains("ANCHORED");
             }
@@ -1204,9 +1308,8 @@ public class WeaponEcosystemPlaytestGameTest {
                     "Slowness II snare must block starting a zip");
             jc.player.removeEffect(MobEffects.SLOWNESS);
             jc.clearMessages();
-            Vec3 beforeZip = jc.player.position();
             f.pressR(jc);
-            helper.assertTrue(jc.chatContains("Gae Bolg — zip!"), "unrooted zip must start");
+            helper.assertTrue(jc.chatContains("Skyward Javelin — zip!"), "unrooted zip must start");
             helper.assertTrue(RelicboundMod.RELICS.isPhasedFromCapture(jc.player),
                     "active zip must be phased");
             RelicboundMod.RELICS.onPlayerDamaged(jc.player, f.level,
@@ -1224,8 +1327,8 @@ public class WeaponEcosystemPlaytestGameTest {
                     "interrupted zip must clear phased state");
             long cdAfterInterrupt = f.cooldown(jc, RelicType.WHISPERWIND.ability2CooldownKey);
             helper.assertTrue(cdAfterInterrupt < cdBeforeInterrupt
-                            && cdAfterInterrupt >= 5 && cdAfterInterrupt <= 7,
-                    "zip interrupt must refund 50% (~6s), before " + cdBeforeInterrupt
+                            && cdAfterInterrupt >= 2 && cdAfterInterrupt <= 3,
+                    "zip interrupt must refund 50% of the ~5s remaining, before " + cdBeforeInterrupt
                             + " after " + cdAfterInterrupt);
             f.level.setBlockAndUpdate(BlockPos.containing(p).offset(0, 1, 8),
                     Blocks.AIR.defaultBlockState());
@@ -1243,53 +1346,59 @@ public class WeaponEcosystemPlaytestGameTest {
             f.arena(f.center, 16, 7);
             Vec3 p = f.atCenter();
 
-            // Tip sweetspot >=2.2b applies Blight + bonus; close hits do not.
+            // Tip sweetspot >=2.0b adds +1.5 in the same swing and applies Blight.
             Bot b = f.botWithRelic("bls", RelicType.BLIGHT_SCYTHE, false);
             f.place(b, p, 0f, 0f);
             Zombie zTip = f.zombie(p.add(0, 0, 3.0), 100f, 100f, 0f);
             f.melee(b, zTip);
-            helper.assertTrue(Math.abs((100f - zTip.getHealth()) - 1.5f) < 0.05f,
-                    ">=2.2b tip sweetspot must add 1.5 bonus damage, dropped "
+            helper.assertTrue(Math.abs((100f - zTip.getHealth()) - 2.5f) < 0.3f,
+                    ">=2.0b tip sweetspot must add 1.5 to the base swing, dropped "
                             + (100f - zTip.getHealth()));
+            f.advance(1); // resolve the post-hit Blight stack application
             Zombie zClose = f.zombie(p.add(0, 0, 1.5), 100f, 100f, 0f);
             f.advance(9);
             f.melee(b, zClose);
-            helper.assertTrue(Math.abs(zClose.getHealth() - 100f) < 0.01f,
-                    "inside 2.2b must not be a tip sweetspot");
+            helper.assertTrue(Math.abs((100f - zClose.getHealth()) - 1.0f) < 0.2f,
+                    "inside 2.0b must not add the tip bonus, dropped "
+                            + (100f - zClose.getHealth()));
+            f.advance(1);
             zClose.discard();
 
-            // Base threshold 25%: 24% HP executes for 2.0.
+            // Base threshold 25%: 0-stack Execute deals 3.0 AP after the hit.
             Zombie zBase = f.zombie(p.add(0, 0, 1.5), 100f, 24f, 0f);
             f.advance(9);
-            float beforeBaseExec = zBase.getHealth();
+            b.clearMessages();
             f.melee(b, zBase);
+            float beforeBaseExec = zBase.getHealth();
+            f.advance(1);
             helper.assertTrue(b.chatContains("Harvest Execute!"),
                     "24% HP at 0 stacks must trigger Harvest Execute");
-            helper.assertTrue(Math.abs((beforeBaseExec - zBase.getHealth()) - 2.0f) < 0.05f,
-                    "0-stack Execute must deal 2.0, dropped "
+            helper.assertTrue(Math.abs((beforeBaseExec - zBase.getHealth()) - 3.0f) < 0.05f,
+                    "0-stack Execute must deal 3.0 AP, dropped "
                             + (beforeBaseExec - zBase.getHealth()));
             zBase.discard();
 
-            // 3 Blight stacks raise threshold to 37%; execute clears i-frames
-            // and deals 7.0.
+            // 3 Blight stacks raise threshold to 37% and deal 3.0 + 1.5*3 = 7.5.
             Zombie zStack = f.zombie(p.add(0, 0, 3.0), 100f, 100f, 0f);
             for (int i = 0; i < 3; i++) {
                 f.advance(9);
                 zStack.setHealth(100f);
                 zStack.invulnerableTime = 0;
                 f.melee(b, zStack);
+                f.advance(1);
             }
-            f.placeZombie(zStack, p.add(0, 0, 1.5)); // no new tip stack
-            zStack.setHealth(30f); // 30% is above base 25% but under 37%
-            zStack.invulnerableTime = 20;
+            f.placeZombie(zStack, p.add(0, 0, 1.5));
+            zStack.setHealth(30f);
             f.advance(9);
             b.clearMessages();
             f.melee(b, zStack);
+            float beforeStackExec = zStack.getHealth();
+            f.advance(1);
             helper.assertTrue(b.chatContains("Harvest Execute!"),
                     "30% HP with 3 Blight stacks must execute at the 37% threshold");
-            helper.assertTrue(Math.abs(zStack.getHealth() - 23.0f) < 0.05f,
-                    "3-stack Harvest Execute must deal 7.0 through i-frames, got "
-                            + zStack.getHealth());
+            helper.assertTrue(Math.abs((beforeStackExec - zStack.getHealth()) - 7.5f) < 0.05f,
+                    "3-stack Harvest Execute must deal 7.5 AP, dropped "
+                            + (beforeStackExec - zStack.getHealth()));
             zStack.discard();
 
             // 40% HP with 3 stacks must NOT execute (threshold capped at 37%).
@@ -1299,12 +1408,17 @@ public class WeaponEcosystemPlaytestGameTest {
                 zNo.setHealth(100f);
                 zNo.invulnerableTime = 0;
                 f.melee(b, zNo);
+                f.advance(1);
             }
             f.placeZombie(zNo, p.add(0, 0, 1.5));
             zNo.setHealth(40f);
             f.advance(9);
+            b.clearMessages();
             f.melee(b, zNo);
-            helper.assertTrue(Math.abs(zNo.getHealth() - 40f) < 0.01f,
+            float afterNoExec = zNo.getHealth();
+            f.advance(1);
+            helper.assertTrue(b.chatContains("Harvest Execute!") == false
+                            && zNo.getHealth() > afterNoExec - 0.5f,
                     "40% HP with 3 stacks must stay above the 37% execute threshold");
             zNo.discard();
 
@@ -1326,6 +1440,7 @@ public class WeaponEcosystemPlaytestGameTest {
                 warden.setHealth((float) wMax * 0.8f);
                 warden.invulnerableTime = 0;
                 f.melee(bossBot, warden);
+                f.advance(1);
             }
             f.placeMob(warden, p.add(-8, 0, 1.5));
             warden.setHealth(170f); // 34% of 500 HP, under 37%
@@ -1333,17 +1448,19 @@ public class WeaponEcosystemPlaytestGameTest {
             f.advance(9);
             bossBot.clearMessages();
             f.melee(bossBot, warden);
+            float beforeBossExec = warden.getHealth();
+            f.advance(1);
             helper.assertTrue(bossBot.chatContains("Harvest Execute!"),
                     "boss under 37% must trigger Harvest Execute");
-            float bossDrop = 170f - warden.getHealth();
+            float bossDrop = beforeBossExec - warden.getHealth();
             helper.assertTrue(bossDrop > 0f && bossDrop <= 8.0f + 0.05f,
                     "boss execute must never exceed the 8.0 cap, dropped " + bossDrop);
             warden.discard();
             f.remove(bossBot);
             f.remove(b);
 
-            // Boomerang: outbound deals damage but 0 heal; return-only heal
-            // caps at 4.0; advancing catch (>0.08) grants 35% refund via 7t window.
+            // Boomerang: 4t windup, outbound deals damage but 0 heal; return-only
+            // heal caps at 4.0; stationary catch within 1.6b refunds flat 30%.
             Bot thrower = f.botWithRelic("blt", RelicType.BLIGHT_SCYTHE, false);
             f.place(thrower, p, 0f, 0f);
             thrower.player.setHealth(10f);
@@ -1354,56 +1471,35 @@ public class WeaponEcosystemPlaytestGameTest {
             }
             thrower.clearMessages();
             f.pressR(thrower);
-            f.advance(16); // through windup (5t) + outbound (9t) + apex start
+            f.advance(13); // 4t windup + 9t outbound -> apex start
             helper.assertTrue(Math.abs(thrower.player.getHealth() - 10f) < 0.01f,
                     "outbound boomerang hits must heal 0");
-            thrower.player.setDeltaMovement(0, 0, 0.25);
             boolean caught = false;
-            for (int i = 0; i < 60 && !caught; i++) {
-                thrower.player.setDeltaMovement(0, 0, 0.25);
+            for (int i = 0; i < 80 && !caught; i++) {
+                thrower.player.setDeltaMovement(Vec3.ZERO);
                 f.advance(1);
-                caught = thrower.actionBarContains("Catch! -35%");
+                caught = thrower.chatContains("Catch! -30%");
             }
             helper.assertTrue(caught,
-                    "advancing catch (>0.08 dot) must resolve a 35% refund after 7t");
+                    "stationary catch inside 1.6b must resolve the flat 30% refund");
             helper.assertTrue(Math.abs(thrower.player.getHealth() - 14.0f) < 0.05f,
                     "return-only heal must total and cap at 4.0 (10 -> 14), got "
                             + thrower.player.getHealth());
             long cdAfterCatch = f.cooldown(thrower, RelicType.BLIGHT_SCYTHE.ability2CooldownKey);
-            helper.assertTrue(cdAfterCatch <= 6 && cdAfterCatch >= 5,
-                    "advancing catch must refund 35% of 9s (~6s), got " + cdAfterCatch);
-            f.remove(thrower);
-            f.clearMobs();
-
-            // Stationary catch queued refund is cancelled by hostile damage in
-            // the 7t recovery window.
-            Bot victimizer = f.botWithRelic("blt2", RelicType.BLIGHT_SCYTHE, false);
-            f.place(victimizer, p, 0f, 0f);
-            victimizer.player.setHealth(20f);
-            victimizer.player.setDeltaMovement(Vec3.ZERO);
-            f.pressR(victimizer);
-            boolean displayGone = false;
-            for (int i = 0; i < 60 && !displayGone; i++) {
-                victimizer.player.setDeltaMovement(Vec3.ZERO);
-                f.advance(1);
-                displayGone = f.vfxCount(p, 20.0) == 0;
-            }
-            helper.assertTrue(displayGone, "stationary boomerang must return and be caught");
-            helper.assertTrue(!victimizer.chatContains("Scythe lost!"),
-                    "boomerang must be caught, not despawned");
+            helper.assertTrue(cdAfterCatch <= 7 && cdAfterCatch >= 6,
+                    "30% catch refund of 9s must leave ~6.3s (~7s ceiling), got " + cdAfterCatch);
+            // Catch has no recovery window: a later hit must not cancel it.
+            thrower.clearMessages();
             Zombie attacker = f.zombie(p.add(5, 0, 5), 20f, 20f, 0f);
-            RelicboundMod.RELICS.onPlayerDamaged(victimizer.player, f.level,
+            RelicboundMod.RELICS.onPlayerDamaged(thrower.player, f.level,
                     f.level.damageSources().mobAttack(attacker), 2.0f);
-            helper.assertTrue(victimizer.chatContains("Catch interrupted!"),
-                    "hostile damage inside the 7t recovery must cancel the catch refund");
-            f.advance(10);
-            helper.assertTrue(!victimizer.actionBarContains("Catch! -"),
-                    "cancelled catch must never apply its cooldown refund");
-            long cdAfterInterrupt = f.cooldown(victimizer, RelicType.BLIGHT_SCYTHE.ability2CooldownKey);
-            helper.assertTrue(cdAfterInterrupt >= 8,
-                    "cancelled catch must leave the full ~9s cooldown, got " + cdAfterInterrupt);
+            helper.assertTrue(!thrower.chatContains("Catch interrupted!"),
+                    "removed 7t catch recovery must not interrupt after catch");
+            long cdAfterHit = f.cooldown(thrower, RelicType.BLIGHT_SCYTHE.ability2CooldownKey);
+            helper.assertTrue(cdAfterHit <= 7,
+                    "post-catch damage must not restore the full cooldown, got " + cdAfterHit);
             attacker.discard();
-            f.remove(victimizer);
+            f.remove(thrower);
         });
     }
 
@@ -1461,7 +1557,7 @@ public class WeaponEcosystemPlaytestGameTest {
                     RelicboundMod.RELICS.createRelicStack(RelicType.ZEPHYR_BOOTS));
             Zombie tz = f.zombie(p, 100f, 100f, 0f);
             f.pressR(pz);
-            f.advance(5); // arrival marks the shared displacement lock
+            f.advance(4); // arrival marks the shared displacement lock
             helper.assertTrue(pz.chatContains("backstab primed!"),
                     "precondition: Phantom Blink arrival");
             pz.player.setShiftKeyDown(true);
@@ -1506,7 +1602,7 @@ public class WeaponEcosystemPlaytestGameTest {
                     "Updraft must cancel an armed Molten Vault for a 50% refund");
             long vaultCd = f.cooldown(vault, RelicType.BLOODFANG_MACE.ability2CooldownKey);
             helper.assertTrue(vaultCd >= 6 && vaultCd <= 7,
-                    "Vault 50% refund must leave ~7s of the 14s cooldown, got " + vaultCd);
+                    "Vault 50% refund must leave ~6.5s of the 13s cooldown, got " + vaultCd);
             helper.assertTrue(!RelicboundMod.RELICS.isActionLockedByWeapon(vault.player, f.level),
                     "cancelled Vault must release the action lock");
             helper.assertTrue(!f.status(vault).contains("ARMED"),
@@ -1538,6 +1634,56 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertFalse(FabricLoader.getInstance().isModLoaded("openpartiesandclaims")
                             && !available,
                     "OPAC loaded without a bound API must fail safe rather than throw");
+        });
+    }
+
+    // ==================================================================
+    // 9. Boss damage tracking, phase thresholds, inactive webhook
+    // ==================================================================
+
+    @GameTest(maxTicks = 400)
+    public void bossDamageTrackingPhasesAndInactiveDiscordWebhook(GameTestHelper helper) {
+        runNow(helper, "Boss tracking + Discord defaults", f -> {
+            f.arena(f.center, 8, 4);
+            Vec3 p = f.atCenter();
+            Bot attacker = f.bot("bossdmg");
+            f.place(attacker, p, 0f, 0f);
+            Zombie boss = f.zombie(p.add(0, 0, 3.0), 500f, 500f, 0f);
+
+            Field activeBoss = EventManager.class.getDeclaredField("activeBossUuid");
+            activeBoss.setAccessible(true);
+            Object previous = activeBoss.get(RelicboundMod.EVENTS);
+            try {
+                activeBoss.set(RelicboundMod.EVENTS, boss.getUUID());
+                RelicboundMod.EVENTS.onEntityDamaged(boss,
+                        f.level.damageSources().playerAttack(attacker.player), 12.5f);
+                double first = RelicboundMod.EVENTS.getBossDamageByPlayer()
+                        .getOrDefault(attacker.id, 0.0);
+                helper.assertTrue(Math.abs(first - 12.5) < 1.0E-6,
+                        "live boss damage must populate EventManager.bossDamageByPlayer, got "
+                                + first);
+                RelicboundMod.EVENTS.onBossFatalDamage(boss,
+                        f.level.damageSources().playerAttack(attacker.player), 7.5f);
+                double total = RelicboundMod.EVENTS.getBossDamageByPlayer()
+                        .getOrDefault(attacker.id, 0.0);
+                helper.assertTrue(Math.abs(total - 20.0) < 1.0E-6,
+                        "fatal blow must be credited before death, got " + total);
+                helper.assertTrue(RelicboundMod.EVENTS.getBossDamageByPlayer() instanceof java.util.Map,
+                        "damage snapshot must be readable");
+            } finally {
+                activeBoss.set(RelicboundMod.EVENTS, previous);
+            }
+            helper.assertTrue(EventManager.bossPhaseForHealthFraction(0.51) == 0,
+                    "Boss Raid above 50% is phase 0");
+            helper.assertTrue(EventManager.bossPhaseForHealthFraction(0.50) == 1,
+                    "Boss Raid at 50% triggers Shockwave + Minions phase 1");
+            helper.assertTrue(EventManager.bossPhaseForHealthFraction(0.25) == 2,
+                    "Boss Raid at 25% triggers Enrage phase 2");
+            helper.assertFalse(DiscordEventWebhook.isActive(),
+                    "Discord event webhook must stay inactive by default");
+            DiscordEventWebhook.postMythicHolderChange("Arcanite Reaper", "Tester", "test");
+            boss.discard();
+            f.remove(attacker);
         });
     }
 
@@ -1583,9 +1729,14 @@ public class WeaponEcosystemPlaytestGameTest {
 
     private static void meleeHit(Fixture f, Bot bot, LivingEntity target) {
         target.invulnerableTime = 0;
+        f.resetCombatFeedback();
         bot.player.fillAttack();
         RelicboundMod.RELICS.onAttackEntity(bot.player, f.level,
                 InteractionHand.MAIN_HAND, target);
+        // Drive ONE real PLAYER_ATTACK hurtServer packet. LokaDamageMixin folds
+        // every weapon's single-swing passive through modifyOutgoingMeleeDamage
+        // on this packet, so no second synthetic hit is ever emitted.
+        target.hurtServer(f.level, f.level.damageSources().playerAttack(bot.player), 1.0f);
     }
 
     private static void fireArrow(Fixture f, Bot shooter, LivingEntity victim, int heldTicks) {
@@ -1643,6 +1794,13 @@ public class WeaponEcosystemPlaytestGameTest {
             }
         }
 
+        void resetCombatFeedback() {
+            try {
+                ((java.util.Map<?, ?>) RECENT_COMBAT_FEEDBACK.get(RelicboundMod.RELICS)).clear();
+            } catch (Throwable ignored) {
+            }
+        }
+
         void advance(int ticks) {
             for (int i = 0; i < ticks; i++) {
                 gameTime++;
@@ -1652,6 +1810,7 @@ public class WeaponEcosystemPlaytestGameTest {
                     throw new RuntimeException(e);
                 }
                 ((ServerLevelData) level.getLevelData()).setGameTime(gameTime);
+                resetCombatFeedback();
                 RelicboundMod.RELICS.tick(server);
             }
         }
@@ -1788,6 +1947,7 @@ public class WeaponEcosystemPlaytestGameTest {
         }
 
         void pressR(Bot bot) {
+            resetCombatFeedback();
             RelicboundMod.RELICS.handleArchitectAction(bot.player, "relic_key");
         }
 

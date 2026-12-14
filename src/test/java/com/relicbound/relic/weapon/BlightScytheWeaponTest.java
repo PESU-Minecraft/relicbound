@@ -9,56 +9,46 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Pure math and state-window checks for the Blight Scythe redesign.
- * No Minecraft server is needed: every exercised helper is deterministic.
+ * Pure math and state-window checks for the simplified Blight Scythe redesign.
  */
 class BlightScytheWeaponTest {
 
     private static final double EPS = 1.0E-4;
 
     // ------------------------------------------------------------------
-    // Tip sweetspot: eye-to-AABB distance >= 2.2b
+    // Tip sweetspot: eye-to-AABB distance >= 2.0b
     // ------------------------------------------------------------------
 
     @Test
     void tipDistanceIsMeasuredFromEyeToClosestPointOnVictimAabb() {
+        assertEquals(2.0, BlightScytheWeapon.tipMinDistance(), EPS);
         Vec3 eye = new Vec3(0.0, 1.6, 0.0);
-        // Zombie-sized box: 0.6 wide, 1.8 tall, centred at z=2.5.
-        AABB victim = new AABB(-0.3, 0.0, 2.2, 0.3, 1.8, 2.8);
+        AABB victim = new AABB(-0.3, 0.0, 2.0, 0.3, 1.8, 2.6);
 
-        assertEquals(2.2, BlightScytheWeapon.eyeToAabbDistance(eye, victim), EPS,
-                "closest point is the near face at z=2.2, exactly 2.2 blocks from the eye");
-        assertTrue(BlightScytheWeapon.isTipSweetspot(eye, victim, 2.2),
-                "2.2b is inclusive (>= 2.2b)");
+        assertEquals(2.0, BlightScytheWeapon.eyeToAabbDistance(eye, victim), EPS,
+                "closest point is the near face at z=2.0, exactly 2.0 blocks from the eye");
+        assertTrue(BlightScytheWeapon.isTipSweetspot(eye, victim, 2.0),
+                "2.0b is inclusive (>= 2.0b)");
 
-        // Diagonal test: the eye's height is inside the box, so closest corner
-        // is (1.5, 1.6, 1.5) at sqrt(4.5) = 2.121b (still inside the sweetspot).
-        AABB insideCorner = new AABB(1.5, 0.0, 1.5, 2.1, 1.8, 2.1);
-        assertEquals(Math.sqrt(1.5 * 1.5 + 1.5 * 1.5),
-                BlightScytheWeapon.eyeToAabbDistance(eye, insideCorner), EPS);
-        assertFalse(BlightScytheWeapon.isTipSweetspot(eye, insideCorner, 2.2));
-
-        // Pushed slightly further out on both horizontal axes it crosses 2.2b.
         AABB diagonal = new AABB(1.6, 0.0, 1.6, 2.2, 1.8, 2.2);
         assertEquals(Math.sqrt(1.6 * 1.6 + 1.6 * 1.6),
                 BlightScytheWeapon.eyeToAabbDistance(eye, diagonal), EPS);
-        assertTrue(BlightScytheWeapon.isTipSweetspot(eye, diagonal, 2.2));
+        assertTrue(BlightScytheWeapon.isTipSweetspot(eye, diagonal, 2.0));
 
-        // Eye inside the bounding box clamps to distance zero.
         AABB enclosing = new AABB(-1.0, 0.0, -1.0, 1.0, 2.0, 1.0);
         assertEquals(0.0, BlightScytheWeapon.eyeToAabbDistance(eye, enclosing), EPS);
     }
 
     @Test
-    void insideTwoPointTwoBlocksIsNotASweetspot() {
+    void insideTwoBlocksIsNotASweetspot() {
         Vec3 eye = new Vec3(0.0, 1.6, 0.0);
         AABB close = new AABB(-0.3, 0.0, 1.8, 0.3, 1.8, 2.4);
         assertEquals(1.8, BlightScytheWeapon.eyeToAabbDistance(eye, close), EPS);
-        assertFalse(BlightScytheWeapon.isTipSweetspot(eye, close, 2.2));
+        assertFalse(BlightScytheWeapon.isTipSweetspot(eye, close, 2.0));
 
-        AABB justInside = new AABB(-0.3, 0.0, 2.19, 0.3, 1.8, 2.79);
-        assertEquals(2.19, BlightScytheWeapon.eyeToAabbDistance(eye, justInside), EPS);
-        assertFalse(BlightScytheWeapon.isTipSweetspot(eye, justInside, 2.2));
+        AABB justInside = new AABB(-0.3, 0.0, 1.99, 0.3, 1.8, 2.59);
+        assertEquals(1.99, BlightScytheWeapon.eyeToAabbDistance(eye, justInside), EPS);
+        assertFalse(BlightScytheWeapon.isTipSweetspot(eye, justInside, 2.0));
     }
 
     // ------------------------------------------------------------------
@@ -80,29 +70,29 @@ class BlightScytheWeaponTest {
     }
 
     // ------------------------------------------------------------------
-    // Execute damage curve, boss cap, and 1.5s per-target ICD
+    // Execute damage curve 3.0 + 1.5/stack, boss cap 8.0, 1.5s ICD
     // ------------------------------------------------------------------
 
     @Test
     void executeDamageCurveMatchesStackTable() {
-        assertEquals(2.0f, BlightScytheWeapon.executeDamageForStacks(0), EPS);
-        assertEquals(4.0f, BlightScytheWeapon.executeDamageForStacks(1), EPS);
-        assertEquals(5.5f, BlightScytheWeapon.executeDamageForStacks(2), EPS);
-        assertEquals(7.0f, BlightScytheWeapon.executeDamageForStacks(3), EPS);
-        assertEquals(2.0f, BlightScytheWeapon.executeDamageForStacks(-1), EPS);
-        assertEquals(7.0f, BlightScytheWeapon.executeDamageForStacks(10), EPS);
+        assertEquals(3.0f, BlightScytheWeapon.executeDamageForStacks(0), EPS);
+        assertEquals(4.5f, BlightScytheWeapon.executeDamageForStacks(1), EPS);
+        assertEquals(6.0f, BlightScytheWeapon.executeDamageForStacks(2), EPS);
+        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(3), EPS);
+        assertEquals(3.0f, BlightScytheWeapon.executeDamageForStacks(-1), EPS);
+        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(10), EPS);
     }
 
     @Test
     void executeDamageIsCappedAtEightAgainstBosses() {
         assertEquals(8.0f, BlightScytheWeapon.capExecuteDamage(12.0f, true, 8.0f), EPS);
         assertEquals(8.0f, BlightScytheWeapon.capExecuteDamage(8.0f, true, 8.0f), EPS);
-        assertEquals(7.0f, BlightScytheWeapon.capExecuteDamage(7.0f, true, 8.0f), EPS);
+        assertEquals(7.5f, BlightScytheWeapon.capExecuteDamage(7.5f, true, 8.0f), EPS);
         assertEquals(12.0f, BlightScytheWeapon.capExecuteDamage(12.0f, false, 8.0f), EPS);
 
-        assertEquals(7.0f, BlightScytheWeapon.executeDamageForStacks(3, true, 8.0), EPS);
-        assertEquals(5.5f, BlightScytheWeapon.executeDamageForStacks(2, true, 8.0), EPS);
-        assertEquals(7.0f, BlightScytheWeapon.executeDamageForStacks(3, false, 8.0), EPS);
+        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(3, true, 8.0), EPS);
+        assertEquals(6.0f, BlightScytheWeapon.executeDamageForStacks(2, true, 8.0), EPS);
+        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(3, false, 8.0), EPS);
     }
 
     @Test
@@ -137,7 +127,6 @@ class BlightScytheWeaponTest {
         }
         assertEquals(4.0f, healed, EPS);
         assertEquals(0.0f, BlightScytheWeapon.returnHealAmount(false, 4.0f, 1.5, 0.75, 4.0), EPS);
-        // 1.5 + 0.75 + 0.75 + 0.75 = 3.75, the fifth hit only tops up 0.25.
         assertEquals(0.25f, BlightScytheWeapon.returnHealAmount(false, 3.75f, 1.5, 0.75, 4.0), EPS);
     }
 
@@ -165,84 +154,32 @@ class BlightScytheWeaponTest {
     }
 
     // ------------------------------------------------------------------
-    // Advancing catch vs stationary catch
+    // Simplified boomerang timing & crisp 30% catch refund
     // ------------------------------------------------------------------
 
     @Test
-    void movingTowardBladeScoresAboveZeroPointZeroEightDot() {
-        Vec3 toward = new Vec3(2.0, 0.0, 0.0); // non-unit length must still normalise
-        double advancing = BlightScytheWeapon.horizontalTowardsDot(new Vec3(0.25, 0.0, 0.0), toward);
-        assertEquals(0.25, advancing, EPS);
-        assertTrue(advancing > 0.08);
-
-        // Vertical velocity is ignored; only horizontal player velocity counts.
-        double withLift = BlightScytheWeapon.horizontalTowardsDot(new Vec3(0.25, 0.8, 0.0), toward);
-        assertEquals(0.25, withLift, EPS);
-
-        double stationary = BlightScytheWeapon.horizontalTowardsDot(new Vec3(0.0, -0.1, 0.0), toward);
-        assertEquals(0.0, stationary, EPS);
-
-        double backpedal = BlightScytheWeapon.horizontalTowardsDot(new Vec3(-0.2, 0.0, 0.0), toward);
-        assertEquals(-0.2, backpedal, EPS);
+    void boomerangUsesFourTickWindupFiveTickApex() {
+        assertEquals(4, BlightScytheWeapon.windupTicksFor());
+        assertEquals(5, BlightScytheWeapon.apexTicksFor());
     }
 
     @Test
-    void advancingCatchQueuesThirtyFivePercentAndStationaryQueuesFifteenPercent() {
-        Vec3 toBlade = new Vec3(0.0, 0.1, 1.6);
-        assertEquals(0.35, BlightScytheWeapon.catchRefundFraction(
-                new Vec3(0.0, 0.0, 0.28), toBlade, 0.08, 0.35, 0.15), EPS,
-                "walking into the returning blade queues the 35% refund");
-        assertEquals(0.15, BlightScytheWeapon.catchRefundFraction(
-                new Vec3(0.0, 0.0, 0.0), toBlade, 0.08, 0.35, 0.15), EPS,
-                "stationary catch queues the 15% refund");
-        assertEquals(0.15, BlightScytheWeapon.catchRefundFraction(
-                new Vec3(0.0, 0.0, -0.28), toBlade, 0.08, 0.35, 0.15), EPS,
-                "backpedaling catch queues the 15% refund");
-        // Strictly greater than 0.08 is required.
-        assertEquals(0.15, BlightScytheWeapon.catchRefundFraction(
-                new Vec3(0.0, 0.0, 0.08), toBlade, 0.08, 0.35, 0.15), EPS);
-    }
-
-    // ------------------------------------------------------------------
-    // Catch recovery window: 7 ticks, cancelled by hostile damage
-    // ------------------------------------------------------------------
-
-    @Test
-    void pendingCatchResolvesAfterSevenTicks() {
-        long catchTick = 100L;
-        BlightScytheWeapon.PendingCatch pending =
-                new BlightScytheWeapon.PendingCatch(0.35, catchTick + 7);
-        assertEquals(0.0, pending.resolve(catchTick + 6), EPS,
-                "refund must wait for the full recovery window");
-        assertEquals(0.35, pending.resolve(catchTick + 7), EPS,
-                "refund resolves on the 7th tick");
+    void catchRefundIsFlatThirtyPercentWithoutAdvancingSplit() {
+        assertEquals(0.30, BlightScytheWeapon.catchRefundFraction(), EPS);
     }
 
     @Test
-    void hostileDamageBeforeResolveTickCancelsPendingRefund() {
-        BlightScytheWeapon.PendingCatch pending =
-                new BlightScytheWeapon.PendingCatch(0.35, 207L);
-        assertTrue(pending.interrupt(204L), "hostile damage inside the window interrupts");
-        assertEquals(0.0, pending.resolve(207L), EPS,
-                "an interrupted catch must never refund cooldown");
-        assertFalse(pending.interrupt(205L), "already-interrupted catch cannot cancel twice");
-    }
+    void sweptSegmentCatchGraceDetectsFastPassThrough() {
+        Vec3 player = new Vec3(0.0, 1.0, 0.0);
+        // Return segment passes within ~0.5b of the player even though endpoints are far.
+        Vec3 a = new Vec3(-3.0, 1.0, 0.5);
+        Vec3 b = new Vec3(3.0, 1.0, 0.5);
+        assertEquals(0.5, BlightScytheWeapon.distancePointToSegment(player, a, b), EPS);
+        assertTrue(BlightScytheWeapon.distancePointToSegment(player, a, b) <= 1.6);
 
-    @Test
-    void damageAtOrAfterResolveTickCannotCancel() {
-        BlightScytheWeapon.PendingCatch pending =
-                new BlightScytheWeapon.PendingCatch(0.15, 207L);
-        assertFalse(pending.interrupt(207L), "at resolveTick the catch already succeeded");
-        assertEquals(0.15, pending.resolve(207L), EPS);
-    }
-
-    @Test
-    void pendingCatchKeepsStationaryFifteenPercentAndAdvancingThirtyFivePercent() {
-        BlightScytheWeapon.PendingCatch stationary =
-                new BlightScytheWeapon.PendingCatch(0.15, 50L);
-        BlightScytheWeapon.PendingCatch advancing =
-                new BlightScytheWeapon.PendingCatch(0.35, 50L);
-        assertEquals(0.15, stationary.resolve(50L), EPS);
-        assertEquals(0.35, advancing.resolve(50L), EPS);
+        Vec3 farA = new Vec3(-3.0, 1.0, 4.0);
+        Vec3 farB = new Vec3(3.0, 1.0, 4.0);
+        assertEquals(4.0, BlightScytheWeapon.distancePointToSegment(player, farA, farB), EPS);
+        assertFalse(BlightScytheWeapon.distancePointToSegment(player, farA, farB) <= 1.6);
     }
 }

@@ -24,6 +24,15 @@ public class RelicboundState {
     /** Instance UIDs of relics that were reclaimed and must never re-enter the pool. */
     public Set<String> reclaimedRelicUids = new HashSet<>();
 
+    /** Players who have already received the first-join onboarding card. */
+    public Set<UUID> welcomedPlayers = new HashSet<>();
+    /** Lifetime boss kills credited to each player. */
+    public Map<UUID, Integer> bossKills = new HashMap<>();
+    /** Lifetime boss MVP awards credited to each player. */
+    public Map<UUID, Integer> bossMvps = new HashMap<>();
+    /** Last known display name for leaderboard / Discord rendering. */
+    public Map<UUID, String> playerNames = new HashMap<>();
+
     public static class MythicRecord {
         public String uuid;
         public String name;
@@ -118,15 +127,119 @@ public class RelicboundState {
         return list;
     }
 
+    /** Repairs null collections from hand-edited or older state files. */
+    public void sanitize() {
+        if (relicOwners == null) relicOwners = new HashMap<>();
+        if (mythicOwners == null) mythicOwners = new HashMap<>();
+        if (reclaimedRelicUids == null) reclaimedRelicUids = new HashSet<>();
+        if (welcomedPlayers == null) welcomedPlayers = new HashSet<>();
+        if (bossKills == null) bossKills = new HashMap<>();
+        if (bossMvps == null) bossMvps = new HashMap<>();
+        if (playerNames == null) playerNames = new HashMap<>();
+    }
+
+    /** Marks a player welcomed; returns true only the first time they join. */
+    public synchronized boolean markWelcomedIfNew(UUID uuid, String name) {
+        if (uuid == null) return false;
+        sanitize();
+        rememberName(uuid, name);
+        return welcomedPlayers.add(uuid);
+    }
+
+    /** Credits one boss kill (and remembers the player's display name). */
+    public synchronized void recordBossKill(UUID uuid, String name) {
+        if (uuid == null) return;
+        sanitize();
+        rememberName(uuid, name);
+        bossKills.merge(uuid, 1, Integer::sum);
+    }
+
+    /** Credits one boss MVP award (and remembers the player's display name). */
+    public synchronized void recordBossMvp(UUID uuid, String name) {
+        if (uuid == null) return;
+        sanitize();
+        rememberName(uuid, name);
+        bossMvps.merge(uuid, 1, Integer::sum);
+    }
+
+    /** Records an absolute leaderboard tally for one player. */
+    public synchronized void recordLeaderboardEntries(UUID uuid, String name, int kills, int mvps) {
+        if (uuid == null) return;
+        sanitize();
+        rememberName(uuid, name);
+        bossKills.put(uuid, Math.max(0, kills));
+        bossMvps.put(uuid, Math.max(0, mvps));
+    }
+
+    /** Replaces the persisted boss leaderboard kill/MVP maps. */
+    public synchronized void recordLeaderboardEntries(Map<UUID, Integer> kills,
+                                                      Map<UUID, Integer> mvps) {
+        recordLeaderboardEntries(kills, mvps, null);
+    }
+
+    /** Replaces the persisted boss leaderboard maps with the supplied entries. */
+    public synchronized void recordLeaderboardEntries(Map<UUID, Integer> kills,
+                                                      Map<UUID, Integer> mvps,
+                                                      Map<UUID, String> names) {
+        sanitize();
+        bossKills.clear();
+        if (kills != null) {
+            for (Map.Entry<UUID, Integer> e : kills.entrySet()) {
+                if (e.getKey() != null) bossKills.put(e.getKey(), Math.max(0, e.getValue() == null ? 0 : e.getValue()));
+            }
+        }
+        bossMvps.clear();
+        if (mvps != null) {
+            for (Map.Entry<UUID, Integer> e : mvps.entrySet()) {
+                if (e.getKey() != null) bossMvps.put(e.getKey(), Math.max(0, e.getValue() == null ? 0 : e.getValue()));
+            }
+        }
+        if (names != null) {
+            for (Map.Entry<UUID, String> e : names.entrySet()) {
+                if (e.getKey() != null) rememberName(e.getKey(), e.getValue());
+            }
+        }
+    }
+
+    /** Read-only snapshot of boss kills. */
+    public synchronized Map<UUID, Integer> getBossKills() {
+        sanitize();
+        return Collections.unmodifiableMap(new LinkedHashMap<>(bossKills));
+    }
+
+    /** Read-only snapshot of boss MVP awards. */
+    public synchronized Map<UUID, Integer> getBossMvps() {
+        sanitize();
+        return Collections.unmodifiableMap(new LinkedHashMap<>(bossMvps));
+    }
+
+    /** Read-only snapshot of remembered player names. */
+    public synchronized Map<UUID, String> getPlayerNames() {
+        sanitize();
+        return Collections.unmodifiableMap(new LinkedHashMap<>(playerNames));
+    }
+
+    /** Last known display name for a UUID, falling back to the raw UUID. */
+    public synchronized String displayName(UUID uuid) {
+        if (uuid == null) return "Unknown";
+        sanitize();
+        String name = playerNames.get(uuid);
+        return name == null || name.isBlank() ? uuid.toString() : name;
+    }
+
+    private void rememberName(UUID uuid, String name) {
+        if (uuid != null && name != null && !name.isBlank()) {
+            playerNames.put(uuid, name.trim());
+        }
+    }
+
     public static RelicboundState load(MinecraftServer server) {
         Path path = getPath(server);
         if (Files.exists(path)) {
             try {
                 RelicboundState state = GSON.fromJson(Files.readString(path), RelicboundState.class);
                 if (state != null) {
-                    if (state.relicOwners == null) state.relicOwners = new HashMap<>();
-                    if (state.mythicOwners == null) state.mythicOwners = new HashMap<>();
-                    if (state.reclaimedRelicUids == null) state.reclaimedRelicUids = new HashSet<>();
+                    state.sanitize();
                     if (state.worldStartEpochMs <= 0) {
                         state.worldStartEpochMs = System.currentTimeMillis();
                         state.saveNow(server);

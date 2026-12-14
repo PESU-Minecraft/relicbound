@@ -6,6 +6,7 @@ import com.relicbound.config.RelicboundConfig;
 import com.relicbound.event.EventManager;
 import com.relicbound.relic.RelicType;
 import com.relicbound.util.BackpackSupport;
+import com.relicbound.util.DiscordEventWebhook;
 import com.relicbound.util.JsonSaveQueue;
 
 import com.google.gson.Gson;
@@ -383,6 +384,23 @@ public class TournamentManager {
 
     private static final Gson MARKER_GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String MARKER_FILE = "relicbound_arena_marker.json";
+    private static final String LEADERBOARD_FILE = "relicbound_tournament_stats.json";
+
+    /** Persistent parkour best times (course id -> player UUID -> best seconds). */
+    private final Map<String, Map<UUID, Double>> parkourBestSeconds = new HashMap<>();
+    /** Persistent tournament win counts (player UUID -> wins). */
+    private final Map<UUID, Integer> tournamentWins = new HashMap<>();
+    /** Last known display names for offline leaderboard rendering. */
+    private final Map<UUID, String> leaderboardNames = new HashMap<>();
+    private MinecraftServer lastKnownServer = null;
+    private boolean leaderboardsLoaded = false;
+    private String pendingWinnerMetric = "";
+
+    private static final class LeaderboardStats {
+        Map<String, Map<String, Double>> parkourBestSeconds = new LinkedHashMap<>();
+        Map<String, Integer> tournamentWins = new LinkedHashMap<>();
+        Map<String, String> playerNames = new LinkedHashMap<>();
+    }
 
     private static class ArenaMarker {
         // Version 2 records the pre-existing non-air block states, so a crash
@@ -403,6 +421,232 @@ public class TournamentManager {
         return participants.contains(id);
     }
 
+    // ------------------------------------------------------------------
+    // Public read-only leaderboard queries (used by /relic leaderboard)
+    // ------------------------------------------------------------------
+
+    /**
+     * Best parkour completion times for one course id, fastest first.
+     * Returns entries of (player display name, seconds), capped at {@code limit}.
+     */
+    public List<Map.Entry<String, Double>> topParkourBestSeconds(String courseId, int limit) {
+        if (limit <= 0 || courseId == null || courseId.isBlank()) return new ArrayList<>();
+        Map<UUID, Double> bests = parkourBestSeconds.get(normalizeCourseId(courseId));
+        if (bests == null || bests.isEmpty()) return new ArrayList<>();
+        List<Map.Entry<String, Double>> out = new ArrayList<>(bests.size());
+        for (Map.Entry<UUID, Double> entry : bests.entrySet()) {
+            UUID id = entry.getKey();
+            Double seconds = entry.getValue();
+            if (id == null || seconds == null || !Double.isFinite(seconds) || seconds < 0.0) continue;
+            out.add(Map.entry(resolvePlayerName(id), seconds));
+        }
+        out.sort((a, b) -> {
+            int cmp = Double.compare(a.getValue(), b.getValue());
+            if (cmp != 0) return cmp;
+            return String.CASE_INSENSITIVE_ORDER.compare(a.getKey(), b.getKey());
+        });
+        if (out.size() > limit) {
+            return new ArrayList<>(out.subList(0, limit));
+        }
+        return out;
+    }
+
+    /**
+     * Tournament win counts, highest first.
+     * Returns entries of (player display name, wins), capped at {@code limit}.
+     */
+    public List<Map.Entry<String, Integer>> topTournamentWins(int limit) {
+        if (limit <= 0) return new ArrayList<>();
+        List<Map.Entry<String, Integer>> out = new ArrayList<>();
+        for (Map.Entry<UUID, Integer> entry : tournamentWins.entrySet()) {
+            UUID id = entry.getKey();
+            Integer wins = entry.getValue();
+            if (id == null || wins == null || wins <= 0) continue;
+            out.add(Map.entry(resolvePlayerName(id), wins));
+        }
+        out.sort((a, b) -> {
+            int cmp = Integer.compare(b.getValue(), a.getValue());
+            if (cmp != 0) return cmp;
+            return String.CASE_INSENSITIVE_ORDER.compare(a.getKey(), b.getKey());
+        });
+        if (out.size() > limit) {
+            return new ArrayList<>(out.subList(0, limit));
+        }
+        return out;
+    }
+
+    private static String normalizeCourseId(String courseId) {
+        return courseId == null ? "" : courseId.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String resolvePlayerName(UUID uuid) {
+        if (uuid == null) return "Unknown";
+        MinecraftServer server = lastKnownServer;
+        if (server != null) {
+            ServerPlayer online = server.getPlayerList().getPlayer(uuid);
+            if (online != null) return online.getName().getString();
+        }
+        String cached = leaderboardNames.get(uuid);
+        if (cached != null && !cached.isBlank()) return cached;
+        try {
+            if (RelicboundMod.STATE != null) {
+                String name = RelicboundMod.STATE.displayName(uuid);
+                if (name != null && !name.isBlank()) return name;
+            }
+        } catch (Throwable ignored) {
+            // Pure unit tests may not have initialized the mod/state singleton.
+        }
+        return uuid.toString();
+    }
+
+    private void rememberPlayerName(MinecraftServer server, UUID uuid) {
+        if (uuid == null) return;
+        if (server != null) {
+            ServerPlayer online = server.getPlayerList().getPlayer(uuid);
+            if (online != null) {
+                leaderboardNames.put(uuid, online.getName().getString());
+                return;
+            }
+        }
+        String resolved = resolvePlayerName(uuid);
+        if (resolved != null && !resolved.isBlank() && !resolved.equals(uuid.toString())) {
+            leaderboardNames.put(uuid, resolved);
+        }
+    }
+
+    private void recordParkourBestScore(MinecraftServer server, String courseId,
+                                        UUID playerId, double seconds) {
+        if (server == null || courseId == null || courseId.isBlank() || playerId == null) return;
+        if (!Double.isFinite(seconds) || seconds < 0.0) return;
+        this.lastKnownServer = server;
+        rememberPlayerName(server, playerId);
+        String key = normalizeCourseId(courseId);
+        Map<UUID, Double> bests = parkourBestSeconds.computeIfAbsent(key, k -> new HashMap<>());
+        Double previous = bests.get(playerId);
+        if (previous == null || seconds < previous) {
+            bests.put(playerId, seconds);
+            saveLeaderboards(server);
+        }
+    }
+
+    private void recordTournamentWin(MinecraftServer server, UUID playerId) {
+        if (server == null || playerId == null) return;
+        this.lastKnownServer = server;
+        rememberPlayerName(server, playerId);
+        tournamentWins.merge(playerId, 1, Integer::sum);
+        saveLeaderboards(server);
+    }
+
+    private String activeParkourCourseId() {
+        return activeParkourCourse != null && activeParkourCourse.id() != null
+                && !activeParkourCourse.id().isBlank()
+                ? normalizeCourseId(activeParkourCourse.id())
+                : "sky_gauntlet";
+    }
+
+    private String defaultWinnerMetric() {
+        return switch (mode) {
+            case PVP -> "last player standing";
+            case PVP_BRACKET -> "bracket champion";
+            case PARKOUR -> activeParkourCourse != null
+                    ? "finished " + activeParkourCourse.name()
+                    : "finished the course";
+            case BUILD -> buildTheme != null && !buildTheme.isBlank()
+                    ? "theme '" + buildTheme + "'"
+                    : "build challenge";
+        };
+    }
+
+    private static Path leaderboardStatsPath(MinecraftServer server) {
+        return server.getWorldPath(LevelResource.ROOT).resolve("data").resolve(LEADERBOARD_FILE);
+    }
+
+    private LeaderboardStats snapshotLeaderboards() {
+        LeaderboardStats stats = new LeaderboardStats();
+        for (Map.Entry<String, Map<UUID, Double>> course : parkourBestSeconds.entrySet()) {
+            Map<String, Double> bests = new LinkedHashMap<>();
+            for (Map.Entry<UUID, Double> entry : course.getValue().entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                if (!Double.isFinite(entry.getValue()) || entry.getValue() < 0.0) continue;
+                bests.put(entry.getKey().toString(), entry.getValue());
+            }
+            if (!bests.isEmpty()) stats.parkourBestSeconds.put(course.getKey(), bests);
+        }
+        for (Map.Entry<UUID, Integer> entry : tournamentWins.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue() <= 0) continue;
+            stats.tournamentWins.put(entry.getKey().toString(), entry.getValue());
+        }
+        for (Map.Entry<UUID, String> entry : leaderboardNames.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) continue;
+            stats.playerNames.put(entry.getKey().toString(), entry.getValue());
+        }
+        return stats;
+    }
+
+    private void saveLeaderboards(MinecraftServer server) {
+        if (server == null) return;
+        try {
+            JsonSaveQueue.schedule(leaderboardStatsPath(server),
+                    MARKER_GSON.toJson(snapshotLeaderboards()));
+        } catch (Throwable t) {
+            RelicboundMod.LOGGER.warn("[Tourney] Failed to queue leaderboard save", t);
+        }
+    }
+
+    private void loadLeaderboards(MinecraftServer server) {
+        if (server == null || leaderboardsLoaded) return;
+        leaderboardsLoaded = true;
+        parkourBestSeconds.clear();
+        tournamentWins.clear();
+        leaderboardNames.clear();
+        Path file = leaderboardStatsPath(server);
+        if (!Files.exists(file)) return;
+        try {
+            LeaderboardStats stats = MARKER_GSON.fromJson(Files.readString(file), LeaderboardStats.class);
+            if (stats == null) return;
+            if (stats.playerNames != null) {
+                for (Map.Entry<String, String> entry : stats.playerNames.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) continue;
+                    try {
+                        leaderboardNames.put(UUID.fromString(entry.getKey()), entry.getValue());
+                    } catch (IllegalArgumentException ignored) {
+                        // Skip malformed legacy UUID entries.
+                    }
+                }
+            }
+            if (stats.parkourBestSeconds != null) {
+                for (Map.Entry<String, Map<String, Double>> course : stats.parkourBestSeconds.entrySet()) {
+                    if (course.getKey() == null || course.getKey().isBlank() || course.getValue() == null) continue;
+                    Map<UUID, Double> bests = new HashMap<>();
+                    for (Map.Entry<String, Double> entry : course.getValue().entrySet()) {
+                        if (entry.getKey() == null || entry.getValue() == null) continue;
+                        if (!Double.isFinite(entry.getValue()) || entry.getValue() < 0.0) continue;
+                        try {
+                            bests.put(UUID.fromString(entry.getKey()), entry.getValue());
+                        } catch (IllegalArgumentException ignored) {
+                            // Skip malformed legacy UUID entries.
+                        }
+                    }
+                    if (!bests.isEmpty()) {
+                        parkourBestSeconds.put(normalizeCourseId(course.getKey()), bests);
+                    }
+                }
+            }
+            if (stats.tournamentWins != null) {
+                for (Map.Entry<String, Integer> entry : stats.tournamentWins.entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null || entry.getValue() <= 0) continue;
+                    try {
+                        tournamentWins.put(UUID.fromString(entry.getKey()), entry.getValue());
+                    } catch (IllegalArgumentException ignored) {
+                        // Skip malformed legacy UUID entries.
+                    }
+                }
+            }
+        } catch (Exception e) {
+            RelicboundMod.LOGGER.warn("[Tourney] Failed to read {}: {}", LEADERBOARD_FILE, e.getMessage());
+        }
+    }
+
     public void startSignup(MinecraftServer server, Mode m, boolean isGrand) {
         startSignup(server, m, isGrand, null);
     }
@@ -417,6 +661,8 @@ public class TournamentManager {
             return;
         }
         if (phase != Phase.IDLE) cancelImmediate(server);
+        this.lastKnownServer = server;
+        this.pendingWinnerMetric = "";
         this.mode = m;
         this.grand = isGrand;
         this.selectedPvpKitId = normalizePvpKitId(m, pvpKitId);
@@ -941,6 +1187,8 @@ public class TournamentManager {
     public void tick(MinecraftServer server) {
         long tick = server.getTickCount();
         this.lastKnownTick = tick;
+        this.lastKnownServer = server;
+        if (!leaderboardsLoaded) loadLeaderboards(server);
         servicePendingItemSweep(server, tick);
         // Cross-dimension returns are verified and arena teardown is run on a
         // deferred tick so AreaMap/ChunkMap.move has fully settled first.
@@ -1062,6 +1310,9 @@ public class TournamentManager {
                             double seconds = Math.max(0.0, (tick - parkourStartTick) / 20.0);
                             String courseName = activeParkourCourse != null
                                     ? activeParkourCourse.name() : "Parkour Sky Gauntlet";
+                            recordParkourBestScore(server, activeParkourCourseId(), p.getUUID(), seconds);
+                            pendingWinnerMetric = String.format(Locale.ROOT,
+                                    "%.1fs on %s", seconds, courseName);
                             broadcast(server, p.getName().getString() + " finished " + courseName + " in "
                                     + String.format(Locale.ROOT, "%.1f", seconds) + "s!", ChatFormatting.GOLD);
                             awardWinner(server, p);
@@ -1123,6 +1374,7 @@ public class TournamentManager {
                                 : String.format(Locale.ROOT, "%.1f blocks from checkpoint 1",
                                         parkourBestDistanceToNext.getOrDefault(progressWinner,
                                                 Double.MAX_VALUE));
+                        pendingWinnerMetric = "furthest progress (" + progress + ")";
                         broadcast(server, "Time's up! " + nameOf(server, progressWinner)
                                 + " wins by furthest progress (" + progress + ")!",
                                 ChatFormatting.GOLD);
@@ -1168,6 +1420,7 @@ public class TournamentManager {
     }
 
     private void beginMatch(MinecraftServer server) {
+        this.lastKnownServer = server;
         ServerLevel overworld = server.overworld();
         int y = RelicboundMod.CONFIG.arenaY;
         phase = Phase.RUNNING;
@@ -1255,6 +1508,9 @@ public class TournamentManager {
             p.getFoodData().setSaturation(5.0f);
         }
         soloPvpBotUuid = null;
+        DiscordEventWebhook.postTournamentStart(
+                (grand ? "GRAND " : "") + mode.label,
+                active.size() + " player" + (active.size() == 1 ? "" : "s"));
 
         if (mode == Mode.PVP || mode == Mode.PVP_BRACKET) {
             boolean usedStructure = arenaPrebuilt;
@@ -1901,6 +2157,9 @@ public class TournamentManager {
     }
 
     public void loadVault(MinecraftServer server) {
+        this.lastKnownServer = server;
+        this.leaderboardsLoaded = false;
+        loadLeaderboards(server);
         vault.load(server);
     }
 
@@ -2104,6 +2363,7 @@ public class TournamentManager {
 
     public boolean declareWinner(MinecraftServer server, ServerPlayer winner) {
         if (phase == Phase.IDLE) return false;
+        pendingWinnerMetric = "declared by staff";
         awardWinner(server, winner);
         return true;
     }
@@ -3076,6 +3336,7 @@ public class TournamentManager {
                     p.getX(), p.getY() + 1.0 + (i % 5) * 0.4, p.getZ(),
                     1, 0.35, 0.2, 0.35, 0.04);
         }
+        recordParkourBestScore(server, activeParkourCourseId(), p.getUUID(), seconds);
         UUID id = p.getUUID();
         previewSessions.remove(id);
         parkourCheckpointIndex.remove(id);
@@ -3268,11 +3529,17 @@ public class TournamentManager {
         // Restore everyone first; the arena teardown is deferred one tick so a
         // cross-dimension return can settle its AreaMap/ChunkMap tickets before
         // blocks are swept away.
+        this.lastKnownServer = server;
         ServerLevel overworld = server.overworld();
         restoreSnapshots(server);
         creditFinished(server);
+        String kind = (grand ? "GRAND " : "") + mode.label;
+        String metric = pendingWinnerMetric != null && !pendingWinnerMetric.isBlank()
+                ? pendingWinnerMetric : defaultWinnerMetric();
+        pendingWinnerMetric = "";
 
         if (winner != null) {
+            recordTournamentWin(server, winner.getUUID());
             ItemStack diamonds = new ItemStack(Items.DIAMOND, grand ? 12 : 6);
             ItemStack shards = RelicboundMod.RELICS.createShardStack(grand ? 3 : 2);
             if (!winner.getInventory().add(diamonds)) winner.drop(diamonds, false);
@@ -3284,7 +3551,8 @@ public class TournamentManager {
                     RelicboundMod.RELICS.awardUnclaimedRelic(server, winner);
                 }
             }
-            broadcast(server, winner.getName().getString() + " won the " + (grand ? "GRAND " : "") + mode.label + "!", ChatFormatting.GOLD);
+            broadcast(server, winner.getName().getString() + " won the " + kind + "!", ChatFormatting.GOLD);
+            DiscordEventWebhook.postTournamentWinner(kind, winner.getName().getString(), metric);
         }
         if (server.isRunning()) {
             scheduleDeferredCleanup(server, overworld);
@@ -4055,6 +4323,7 @@ public class TournamentManager {
         parkourStartTick = 0L;
         parkourCheckpoints.clear();
         parkourReachedCheckpoints.clear();
+        pendingWinnerMetric = "";
         resetPvpRuntimeState();
         phase = Phase.IDLE;
     }

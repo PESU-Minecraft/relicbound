@@ -75,15 +75,33 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     private final Map<UUID, Integer> brandCounter = new HashMap<>();
     private final Map<UUID, PendingCast> pendingCasts = new HashMap<>();
     private final Map<UUID, Sanctuary> sanctuaries = new HashMap<>();
-
-    /** Per-victim Weakness I internal cooldown (game ticks). */
-    private final Map<UUID, Long> weaknessIcd = new HashMap<>();
-    /** Per-player entry-cleanse and entry-resistance internal cooldowns. */
-    private final Map<UUID, Long> cleanseReadyAt = new HashMap<>();
-    private final Map<UUID, Long> resistanceReadyAt = new HashMap<>();
+    /** Post-hit effects resolved once the primary swing actually lands. */
+    private final List<PendingHit> pendingHits = new ArrayList<>();
 
     public DawnbreakerWeapon(RelicWeaponContext ctx) {
         this.ctx = ctx;
+    }
+
+    private static final class PendingHit {
+        final ServerPlayer attacker;
+        final LivingEntity victim;
+        final ServerLevel level;
+        final long resolveTick;
+        final float healthBefore;
+        final boolean solarTarget;
+        final boolean radiantBrand;
+
+        PendingHit(ServerPlayer attacker, LivingEntity victim, ServerLevel level,
+                   long resolveTick, float healthBefore,
+                   boolean solarTarget, boolean radiantBrand) {
+            this.attacker = attacker;
+            this.victim = victim;
+            this.level = level;
+            this.resolveTick = resolveTick;
+            this.healthBefore = healthBefore;
+            this.solarTarget = solarTarget;
+            this.radiantBrand = radiantBrand;
+        }
     }
 
     private static final class PendingCast {
@@ -123,6 +141,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         int outOfLeashTicks;
 
         final Set<UUID> insideAllies = new HashSet<>();
+        final Set<UUID> insideHostiles = new HashSet<>();
         final Set<UUID> modifiedPlayers = new HashSet<>();
         final Map<UUID, SunburnMeter> sunburn = new HashMap<>();
         final Map<UUID, DesecrateWindow> desecrate = new HashMap<>();
@@ -171,12 +190,16 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         return i("sunspire.recall_speed_ticks", 60);
     }
 
-    static int weaknessDurationTicks() {
-        return i("weakness.duration_ticks", 40);
+    static int desecrateIcdTicks() {
+        return 10;
     }
 
-    static int weaknessIcdTicks() {
-        return i("weakness.icd_ticks", 30);
+    static int sunspireCooldownSeconds() {
+        return Math.max(1, Math.min(18, i("sunspire.cooldown_seconds", 18)));
+    }
+
+    static int sunspireWindupTicks() {
+        return Math.max(1, Math.min(6, i("sunspire.windup_ticks", 6)));
     }
 
     // ------------------------------------------------------------------
@@ -210,20 +233,20 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         return best == null ? null : best.id;
     }
 
-    static boolean shouldApplyWeakness(boolean undeadOrBoss, boolean insideSanctuary,
-                                       long lastAppliedTick, long nowTick, int icdTicks) {
-        if (!undeadOrBoss && !insideSanctuary) return false;
-        if (lastAppliedTick >= 0L && nowTick - lastAppliedTick < Math.max(0, icdTicks)) {
-            return false;
-        }
-        return true;
-    }
-
     static final class DesecrateWindow {
         int hits;
         long firstTick;
+        long lastHitTick = Long.MIN_VALUE;
 
         int record(long nowTick, int windowTicks) {
+            return record(nowTick, windowTicks, 0);
+        }
+
+        int record(long nowTick, int windowTicks, int icdTicks) {
+            if (lastHitTick != Long.MIN_VALUE
+                    && nowTick - lastHitTick < Math.max(0, icdTicks)) {
+                return hits;
+            }
             int window = Math.max(1, windowTicks);
             if (hits == 0 || nowTick - firstTick > window) {
                 hits = 1;
@@ -231,12 +254,14 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             } else {
                 hits++;
             }
+            lastHitTick = nowTick;
             return hits;
         }
 
         void reset() {
             hits = 0;
             firstTick = 0;
+            lastHitTick = Long.MIN_VALUE;
         }
     }
 
@@ -325,32 +350,47 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
 
     @Override
     public boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic) {
-        if (victim == null || !victim.isAlive()) return false;
-        long now = sl.getGameTime();
-        boolean landedAny = false;
+        // Single-swing damage is folded into modifyOutgoingMeleeDamage; FX/heal
+        // resolve only after the primary hurt packet actually lands.
+        return false;
+    }
+
+    @Override
+    public float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim,
+                                            ServerLevel sl, float baseAmount, boolean mythic) {
+        if (attacker == null || victim == null || sl == null) return baseAmount;
+        if (!swingGateReady(attacker)) return baseAmount;
         boolean solarTarget = ctx.isUndead(victim) || ctx.isBoss(victim);
-
-        if (solarTarget) {
-            landedAny |= applySolarSmite(sp, sl, victim);
-        }
-
         int every = Math.max(1, i("brand.every_hits", 3));
-        int before = brandCounter.getOrDefault(sp.getUUID(), 0);
+        int before = brandCounter.getOrDefault(attacker.getUUID(), 0);
         boolean finisher = isBrandFinisher(before, every);
-        brandCounter.put(sp.getUUID(), brandComboAfterHit(before, every));
-        if (finisher) {
-            landedAny |= applyRadiantBrand(sp, sl, victim);
-        }
+        brandCounter.put(attacker.getUUID(), brandComboAfterHit(before, every));
 
-        boolean insideSanctuary = isEntityInsideDawnbreakerSanctuary(sp, sl, victim);
-        Long last = weaknessIcd.get(victim.getUUID());
-        long lastTick = last == null ? -1L : last;
-        if (shouldApplyWeakness(solarTarget, insideSanctuary, lastTick, now, weaknessIcdTicks())) {
-            victim.addEffect(new MobEffectInstance(MobEffects.WEAKNESS,
-                    weaknessDurationTicks(), 0, false, false, true));
-            weaknessIcd.put(victim.getUUID(), now);
+        float bonus = 0.0f;
+        if (solarTarget) {
+            bonus += (float) d("smite.bonus_damage", 4.0);
         }
-        return landedAny;
+        if (finisher) {
+            bonus += (float) Math.max(2.5, d("brand.bonus_damage", 2.5));
+        }
+        if (solarTarget || finisher) {
+            pendingHits.add(new PendingHit(attacker, victim, sl,
+                    ctx.serverTick(sl) + 1L, victim.getHealth(), solarTarget, finisher));
+        }
+        return baseAmount + bonus;
+    }
+
+    private static boolean swingGateReady(ServerPlayer attacker) {
+        double gate = 0.9;
+        try {
+            RelicTuning.View global = RelicTuning.w("global");
+            if (global.has("melee_attack_strength_gate")) {
+                gate = global.d("melee_attack_strength_gate");
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to the shipped gate.
+        }
+        return attacker.getAttackStrengthScale(0.5f) >= gate;
     }
 
     @Override
@@ -360,8 +400,11 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         if (sz == null || sz.level != sl) return false;
 
         if (sz.owner.equals(sp.getUUID())) {
-            if (!isAttack) recallSunspire(sp, sz);
-            return true;
+            if (!isAttack) {
+                recallSunspire(sp, sz);
+                return true;
+            }
+            return false;
         }
         if (!isHostileToOwner(sp, sz)) return false;
 
@@ -370,7 +413,11 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         int requiredHits = Math.max(1, i("sunspire.desecrate_hits", 3));
         DesecrateWindow window = sz.desecrate.computeIfAbsent(sp.getUUID(),
                 k -> new DesecrateWindow());
-        int hits = window.record(now, windowTicks);
+        int beforeHits = window.hits;
+        int hits = window.record(now, windowTicks, desecrateIcdTicks());
+        if (hits == beforeHits) {
+            return true;
+        }
 
         BlockPos soundPos = blockPosOf(sz.center);
         float volume = 0.35f + 0.15f * Math.min(hits, requiredHits);
@@ -398,7 +445,32 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     @Override
     public void tick(MinecraftServer server) {
         tickPendingCasts(server);
+        tickPendingHits(server);
         tickSanctuaries(server);
+    }
+
+    private void tickPendingHits(MinecraftServer server) {
+        if (pendingHits.isEmpty()) return;
+        long now = server.getTickCount();
+        Iterator<PendingHit> it = pendingHits.iterator();
+        while (it.hasNext()) {
+            PendingHit p = it.next();
+            if (now < p.resolveTick) continue;
+            it.remove();
+            if (p.level.getServer() != server) continue;
+            LivingEntity victim = p.victim;
+            boolean landed = victim != null
+                    && (!victim.isAlive()
+                    || victim.getHealth() < p.healthBefore - 1.0E-4f
+                    || victim.hurtTime > 0);
+            if (!landed) continue;
+            if (p.solarTarget) {
+                applySolarSmiteFx(p.attacker, p.level, victim);
+            }
+            if (p.radiantBrand) {
+                applyRadiantBrandAfterHit(p.attacker, p.level, victim);
+            }
+        }
     }
 
     @Override
@@ -430,10 +502,8 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             ctx.discardEntity(pending.display);
         }
         pendingCasts.clear();
+        pendingHits.clear();
         brandCounter.clear();
-        weaknessIcd.clear();
-        cleanseReadyAt.clear();
-        resistanceReadyAt.clear();
         if (server != null) {
             for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                 removeSunspireAttributes(p);
@@ -446,9 +516,10 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         PendingCast pending = pendingCasts.remove(uuid);
         if (pending != null) ctx.discardEntity(pending.display);
         brandCounter.remove(uuid);
-        weaknessIcd.remove(uuid);
-        cleanseReadyAt.remove(uuid);
-        resistanceReadyAt.remove(uuid);
+        pendingHits.removeIf(p -> p.attacker.getUUID().equals(uuid));
+        for (Sanctuary sz : sanctuaries.values()) {
+            sz.desecrate.remove(uuid);
+        }
 
         List<Sanctuary> owned = new ArrayList<>();
         for (Sanctuary sz : sanctuaries.values()) {
@@ -474,28 +545,20 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     // Passive: Solar Smite and Radiant Brand
     // ------------------------------------------------------------------
 
-    private boolean applySolarSmite(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
-        float damage = (float) d("smite.bonus_damage", 4.0);
-        boolean landed = ctx.dealArmorPiercing(sp, sl, victim, damage, true);
-        if (!landed) return false;
+    private void applySolarSmiteFx(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
         int fireTicks = i("smite.burn_ticks", 40);
-        victim.setRemainingFireTicks(Math.max(victim.getRemainingFireTicks(), fireTicks));
+        if (victim.isAlive()) {
+            victim.setRemainingFireTicks(Math.max(victim.getRemainingFireTicks(), fireTicks));
+        }
         sl.sendParticles(ParticleTypes.END_ROD, victim.getX(), victim.getY() + 1.1, victim.getZ(),
                 14, 0.4, 0.5, 0.4, 0.05);
         sl.playSound(null, blockPosOf(victim.position()), SoundEvents.BEACON_POWER_SELECT,
                 SoundSource.PLAYERS, 0.75f, 1.45f);
         sp.sendSystemMessage(Component.literal("[Dawnbreaker] Solar Smite! (+4 Radiant)")
                 .withStyle(ChatFormatting.GOLD), true);
-        return true;
     }
 
-    private boolean applyRadiantBrand(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
-        boolean landedAny = false;
-
-        float primaryDamage = (float) d("brand.bonus_damage", 2.0);
-        if (ctx.dealArmorPiercing(sp, sl, victim, primaryDamage, true)) {
-            landedAny = true;
-        }
+    private void applyRadiantBrandAfterHit(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
         sl.sendParticles(ParticleTypes.END_ROD, victim.getX(), victim.getY() + 1.0, victim.getZ(),
                 12, 0.3, 0.4, 0.3, 0.03);
         sl.sendParticles(ParticleTypes.FLAME, victim.getX(), victim.getY() + 1.0, victim.getZ(),
@@ -513,9 +576,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
                         && !ctx.isFriendly(sp, e)
                         && e.getBoundingBox().getCenter().distanceToSqr(origin) <= burstRadius * burstRadius
                         && ctx.hasLineOfSight(sl, victim.getEyePosition(), e.getEyePosition()))) {
-            if (ctx.dealArmorPiercing(sp, sl, e, burstDamage, true)) {
-                landedAny = true;
-            }
+            ctx.dealArmorPiercing(sp, sl, e, burstDamage, true);
             sl.sendParticles(ParticleTypes.END_ROD, e.getX(), e.getY() + 1.0, e.getZ(),
                     8, 0.25, 0.3, 0.25, 0.02);
         }
@@ -526,7 +587,6 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
                 SoundSource.PLAYERS, 0.6f, 1.35f);
         sp.sendSystemMessage(Component.literal("[Dawnbreaker] Radiant Brand!")
                 .withStyle(ChatFormatting.GOLD), true);
-        return landedAny;
     }
 
     private void healBrandLowestAlly(ServerPlayer sp, ServerLevel sl) {
@@ -569,8 +629,8 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     // Active R: Sunspire Sanctuary
     // ------------------------------------------------------------------
 
-    private void castSunspire(ServerPlayer sp, ServerLevel sl, boolean mythic) {
-        int cooldown = Math.max(1, i("sunspire.cooldown_seconds", 20));
+    private void castSunspire(ServerPlayer sp, ServerLevel sl, boolean ignoredMythic) {
+        int cooldown = sunspireCooldownSeconds();
         if (!ctx.tryAbility(sp, RelicType.DAWNBREAKER.ability2CooldownKey, cooldown)) return;
 
         PendingCast old = pendingCasts.remove(sp.getUUID());
@@ -588,7 +648,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             target = findGroundTarget(sp, sl, d("sunspire.cast_range", 4.0));
         }
 
-        long windupTicks = Math.max(1, i("sunspire.windup_ticks", 10));
+        long windupTicks = sunspireWindupTicks();
         Display.ItemDisplay cue = ctx.spawnDisplay(sl, sp.getUUID(),
                 new ItemStack(RelicboundItems.DAWNBREAKER), raisedCuePos(sp),
                 1.0f, plantedRotation());
@@ -680,8 +740,10 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
                 continue;
             }
             ctx.setDisplay(pending.display, raisedCuePos(owner), plantedRotation(), 1.0f);
-            drawRing(pending.level, pending.target,
-                    pending.radius * d("sunspire.preview_ring_fraction", 0.5), false);
+            if (now % 5 == 0) {
+                drawRing(pending.level, pending.target,
+                        pending.radius * d("sunspire.preview_ring_fraction", 0.5), false);
+            }
         }
         for (PendingCast pending : toPlant) {
             ServerPlayer owner = server.getPlayerList().getPlayer(pending.owner);
@@ -713,11 +775,13 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         Interaction interaction = spawnInteraction(sl, owner.getUUID(), pending.target);
 
         long now = sl.getGameTime();
-        long armAt = now + Math.max(1, i("sunspire.arm_ticks", 20));
-        long expiry = armAt + Math.max(1, i("sunspire.duration_ticks", 160));
+        long armAt = now;
+        long expiry = now + Math.max(1, i("sunspire.duration_ticks", 160));
         Sanctuary sz = new Sanctuary(owner.getUUID(), sl, display, interaction,
                 pending.target, pending.radius, now, armAt, expiry, pending.bearer);
+        sz.armed = true;
         sanctuaries.put(owner.getUUID(), sz);
+        onZoneArmed(sz, owner);
 
         drawRing(sl, pending.target, pending.radius, false);
         sl.playSound(null, blockPosOf(pending.target),
@@ -784,10 +848,6 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
                 continue;
             }
 
-            if (now < sz.armAt) {
-                tickArmingVisuals(sz);
-                continue;
-            }
             if (!sz.armed) {
                 sz.armed = true;
                 onZoneArmed(sz, owner);
@@ -796,22 +856,9 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         }
     }
 
-    private void tickArmingVisuals(Sanctuary sz) {
-        boolean dim = sz.outOfLeashTicks > 0;
-        drawRing(sz.level, sz.center, sz.radius * d("sunspire.preview_ring_fraction", 0.5), dim);
-    }
-
     private void onZoneArmed(Sanctuary sz, ServerPlayer owner) {
         sz.level.playSound(null, blockPosOf(sz.center), SoundEvents.BEACON_POWER_SELECT,
                 SoundSource.PLAYERS, 0.8f, 1.3f);
-        int ticks = i("sunspire.enemy_initial_slow_ticks", 30);
-        int amplifier = i("sunspire.enemy_initial_slow_amplifier", 1);
-        for (LivingEntity e : hostilesInside(sz, owner)) {
-            e.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, ticks, amplifier,
-                    false, true, true));
-            sz.level.sendParticles(ParticleTypes.FLAME,
-                    e.getX(), e.getY() + 0.4, e.getZ(), 10, 0.25, 0.3, 0.25, 0.02);
-        }
         sz.level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING,
                 sz.center.x, sz.center.y + 1.0, sz.center.z,
                 24, sz.radius * 0.35, 0.5, sz.radius * 0.35, 0.05);
@@ -819,16 +866,15 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
 
     private void tickArmedZone(Sanctuary sz, ServerPlayer owner, long now) {
         boolean dimmed = sz.outOfLeashTicks > 0;
-        drawRing(sz.level, sz.center, sz.radius, dimmed);
-        drawBeam(sz.level, sz.center, dimmed);
+        if (now % 5 == 0) {
+            drawRing(sz.level, sz.center, sz.radius, dimmed);
+            drawBeam(sz.level, sz.center, dimmed);
+        }
 
         double boxDown = d("sunspire.box_down", 3.0);
         double boxUp = d("sunspire.box_up", 2.0);
 
         Set<UUID> friendlyInside = new HashSet<>();
-        int cleanseIcd = Math.max(0, i("sunspire.cleanse_icd_ticks", 160));
-        int resistanceTicks = Math.max(1, i("sunspire.entry_resistance_ticks", 40));
-        int resistanceIcd = Math.max(0, i("sunspire.entry_resistance_icd_ticks", 120));
         int exitSpeedTicks = Math.max(1, i("sunspire.exit_speed_ticks", 60));
 
         for (ServerPlayer p : sz.level.players()) {
@@ -843,22 +889,13 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             applyAllyAttributes(p, id.equals(sz.bearer));
 
             if (sz.insideAllies.add(id)) {
-                long cleanseReady = cleanseReadyAt.getOrDefault(id, Long.MIN_VALUE);
-                if (now >= cleanseReady) {
-                    p.removeEffect(MobEffects.WITHER);
-                    p.removeEffect(MobEffects.POISON);
-                    p.removeEffect(MobEffects.BLINDNESS);
-                    p.removeEffect(MobEffects.DARKNESS);
-                    p.clearFire();
-                    p.setRemainingFireTicks(0);
-                    cleanseReadyAt.put(id, now + cleanseIcd);
-                }
-                long resistanceReady = resistanceReadyAt.getOrDefault(id, Long.MIN_VALUE);
-                if (now >= resistanceReady) {
-                    p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, resistanceTicks, 0,
-                            false, false, true));
-                    resistanceReadyAt.put(id, now + resistanceIcd);
-                }
+                // Entry cleanse.
+                p.removeEffect(MobEffects.WITHER);
+                p.removeEffect(MobEffects.POISON);
+                p.removeEffect(MobEffects.BLINDNESS);
+                p.removeEffect(MobEffects.DARKNESS);
+                p.clearFire();
+                p.setRemainingFireTicks(0);
             }
         }
 
@@ -879,16 +916,22 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         }
 
         Set<UUID> hostileIds = new HashSet<>();
-        int slowAmplifier = i("sunspire.enemy_inside_slow_amplifier", 0);
+        int entrySlowTicks = Math.max(1, i("sunspire.enemy_initial_slow_ticks", 30));
+        int entrySlowAmp = Math.max(1, i("sunspire.enemy_initial_slow_amplifier", 1));
         int burnInterval = Math.max(1, i("sunspire.sunburn_interval_ticks", 20));
         int burnMaxStacks = Math.max(1, i("sunspire.sunburn_max_stacks", 3));
         for (LivingEntity e : hostilesInside(sz, owner)) {
             UUID id = e.getUUID();
             hostileIds.add(id);
-            e.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 30, slowAmplifier,
-                    false, true, true));
-            e.addEffect(new MobEffectInstance(MobEffects.GLOWING, 40, 0,
-                    false, false, true));
+            if (sz.insideHostiles.add(id)) {
+                // 1.5s entry Slowness II + Glowing.
+                e.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, entrySlowTicks,
+                        entrySlowAmp, false, true, true));
+                e.addEffect(new MobEffectInstance(MobEffects.GLOWING, entrySlowTicks, 0,
+                        false, false, true));
+                sz.level.sendParticles(ParticleTypes.FLAME,
+                        e.getX(), e.getY() + 0.4, e.getZ(), 10, 0.25, 0.3, 0.25, 0.02);
+            }
 
             SunburnMeter meter = sz.sunburn.computeIfAbsent(id, k -> new SunburnMeter());
             int burnDamage = meter.advance(true, burnInterval, burnMaxStacks);
@@ -900,6 +943,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
                         12, 0.3, 0.45, 0.3, 0.04);
             }
         }
+        sz.insideHostiles.retainAll(hostileIds);
 
         Iterator<Map.Entry<UUID, SunburnMeter>> burnIt = sz.sunburn.entrySet().iterator();
         while (burnIt.hasNext()) {
@@ -1023,6 +1067,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             if (!isInsideZone(sz.center, sz.radius, boxDown, boxUp, p.position())) continue;
             nearby.add(p);
         }
+        if (!nearby.contains(owner)) nearby.add(owner);
         removeZone(sz);
         ctx.refundAbility(owner, RelicType.DAWNBREAKER.ability2CooldownKey, recallRefundFraction());
         int speedTicks = recallSpeedTicks();
@@ -1062,6 +1107,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         }
         sz.modifiedPlayers.clear();
         sz.insideAllies.clear();
+        sz.insideHostiles.clear();
         sz.sunburn.clear();
         sz.desecrate.clear();
         ctx.discardEntity(sz.display);

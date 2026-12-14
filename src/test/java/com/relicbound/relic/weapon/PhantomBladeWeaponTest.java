@@ -7,9 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Pure unit tests for Phantom Blade's 2D-yaw geometry, turn-out yaw wrapping,
- * Focus/Sever stack math, refund floors and interrupt/sanctuary flags. No
- * Minecraft server or registry bootstrap is required.
+ * Pure unit tests for Phantom Blade's 2D-yaw Shadow Strike geometry, flourish
+ * cooldown floors, capture phasing and interrupt/sanctuary flags. No Minecraft
+ * server or registry bootstrap is required.
  */
 class PhantomBladeWeaponTest {
 
@@ -31,8 +31,7 @@ class PhantomBladeWeaponTest {
         assertEquals(-0.57, PhantomBladeWeapon.rearArcDotThreshold(), EPS);
         assertEquals(0.5, PhantomBladeWeapon.attackerFacingDotThreshold(), EPS);
 
-        // Rear dot inside (-0.60) passes; outside (-0.50) fails, while the
-        // attacker is made to face the victim cleanly in both cases.
+        // Rear dot inside (-0.60) passes; outside (-0.50) fails.
         double inY = -0.60;
         double inX = Math.sqrt(1.0 - inY * inY);
         float inYaw = (float) Math.toDegrees(Math.atan2(inX, -inY));
@@ -60,83 +59,50 @@ class PhantomBladeWeaponTest {
 
     @Test
     void attackerMustActuallyFaceVictimOverHalfDot() {
-        // Behind the victim, but attacker facing away (yaw 180): dot = -1.
         assertFalse(PhantomBladeWeapon.isBehind2D(
                 0.0f, 0.0, -1.0,
                 180.0f, 0.0, 1.0));
-        // Attacker perpendicular to victim (dot = 0) fails the > 0.5 check.
         assertFalse(PhantomBladeWeapon.isBehind2D(
                 0.0f, 0.0, -1.0,
                 90.0f, 0.0, 1.0));
-        // 65 degrees off (dot ~0.423 < 0.5) fails the facing check.
         assertFalse(PhantomBladeWeapon.isBehind2D(
                 0.0f, 0.0, -1.0,
                 65.0f, 0.0, 1.0));
-        // 45 degrees off (dot ~0.707 > 0.5) passes.
         assertTrue(PhantomBladeWeapon.isBehind2D(
                 0.0f, 0.0, -1.0,
                 45.0f, 0.0, 1.0));
     }
 
     @Test
-    void turnOutYawDeltaWrapsAcrossPlusMinus180() {
-        assertEquals(20.0, PhantomBladeWeapon.yawDeltaDegrees(170.0f, -170.0f), EPS);
-        assertEquals(-20.0, PhantomBladeWeapon.yawDeltaDegrees(-170.0f, 170.0f), EPS);
-        assertEquals(0.0, PhantomBladeWeapon.yawDeltaDegrees(-180.0f, 180.0f), EPS);
-        assertEquals(180.0, Math.abs(PhantomBladeWeapon.yawDeltaDegrees(80.0f, -100.0f)), EPS);
-
-        assertFalse(PhantomBladeWeapon.isTurnOutYawDelta(170.0f, -170.0f, 135.0));
-        assertFalse(PhantomBladeWeapon.isTurnOutYawDelta(179.0f, -179.0f, 135.0));
-        assertFalse(PhantomBladeWeapon.isTurnOutYawDelta(0.0f, 134.9f, 135.0));
-        assertTrue(PhantomBladeWeapon.isTurnOutYawDelta(0.0f, 135.0f, 135.0));
-        assertTrue(PhantomBladeWeapon.isTurnOutYawDelta(0.0f, -135.0f, 135.0));
-        assertTrue(PhantomBladeWeapon.isTurnOutYawDelta(170.0f, -20.0f, 135.0));
+    void shadowStrikeBonusMatchesBaseAndMythicNumbers() {
+        assertEquals(3.5f, PhantomBladeWeapon.BASE_SHADOW_STRIKE_BONUS, EPS);
+        assertEquals(4.5f, PhantomBladeWeapon.MYTHIC_SHADOW_STRIKE_BONUS, EPS);
+        // The simplified tuning keys are not present in the legacy shipped
+        // resource, so the compiled fallbacks apply.
+        assertTrue(PhantomBladeWeapon.shadowStrikeBonus(false) >= 0.0f);
+        assertTrue(PhantomBladeWeapon.isPrimedActive(1500L, 1499L));
+        assertFalse(PhantomBladeWeapon.isPrimedActive(1500L, 1500L));
+        assertFalse(PhantomBladeWeapon.isPrimedActive(1500L, 1501L));
     }
 
     @Test
-    void focusBuildsToThreeConsumesAndDecaysPer160Ticks() {
-        int focus = 0;
-        focus = PhantomBladeWeapon.gainFocusStacks(focus, 3);
-        assertEquals(1, focus);
-        focus = PhantomBladeWeapon.gainFocusStacks(focus, 3);
-        assertEquals(2, focus);
-        assertFalse(PhantomBladeWeapon.shouldConsumeFocus(focus, 3));
-        focus = PhantomBladeWeapon.gainFocusStacks(focus, 3);
-        assertEquals(3, focus);
-        assertTrue(PhantomBladeWeapon.shouldConsumeFocus(focus, 3));
-        // Stacks cap at 3 and consume resets to 0.
-        assertEquals(3, PhantomBladeWeapon.gainFocusStacks(3, 3));
-        focus = 0;
-        assertEquals(0, focus);
+    void flourishRefundHonorsFractionsAndTwoPointFiveSecondFloor() {
+        assertEquals(4_800L, PhantomBladeWeapon.refundExpiryWithFloor(8_000L, 0L, 0.4, 2.5));
+        assertEquals(2_800L, PhantomBladeWeapon.refundExpiryWithFloor(7_000L, 0L, 0.6, 2.5));
+        // 4s remaining, 60% refund would leave 1.6s; the 2.5s floor wins.
+        assertEquals(2_500L, PhantomBladeWeapon.refundExpiryWithFloor(4_000L, 0L, 0.6, 2.5));
+        // Already-expired cooldown is untouched.
+        assertEquals(2_500L, PhantomBladeWeapon.refundExpiryWithFloor(2_500L, 5_000L, 0.6, 2.5));
 
-        // Decay: 1 stack per 8s (160t) out of combat.
-        assertEquals(3, PhantomBladeWeapon.decayFocusStacks(3, 159L, 160L));
-        assertEquals(2, PhantomBladeWeapon.decayFocusStacks(3, 160L, 160L));
-        assertEquals(1, PhantomBladeWeapon.decayFocusStacks(3, 320L, 160L));
-        assertEquals(0, PhantomBladeWeapon.decayFocusStacks(3, 480L, 160L));
-        assertEquals(0, PhantomBladeWeapon.decayFocusStacks(3, 999L, 160L));
-        assertEquals(1, PhantomBladeWeapon.decayFocusStacks(1, 159L, 160L));
-        assertEquals(0, PhantomBladeWeapon.decayFocusStacks(1, 160L, 160L));
-    }
-
-    @Test
-    void refundMathHonorsFractionsAndThreeSecondFloor() {
-        // 8s remaining at t=0: base kill 25% -> 6s, mythic kill 50% -> 4s.
-        assertEquals(6_000L, PhantomBladeWeapon.refundExpiryWithFloor(8_000L, 0L, 0.25, 3));
-        assertEquals(4_000L, PhantomBladeWeapon.refundExpiryWithFloor(8_000L, 0L, 0.50, 3));
-        // 4s remaining, 50% refund would leave 2s; the 3s floor wins.
-        assertEquals(3_000L, PhantomBladeWeapon.refundExpiryWithFloor(4_000L, 0L, 0.50, 3));
-        // An already-expired cooldown is untouched.
-        assertEquals(2_500L, PhantomBladeWeapon.refundExpiryWithFloor(2_500L, 5_000L, 0.50, 3));
-
-        // Perfect Cut "-4s to 3s floor" fraction conversion.
-        assertEquals(0.5, PhantomBladeWeapon.refundFractionForSeconds(8, 4.0), EPS);
-        assertEquals(0.8, PhantomBladeWeapon.refundFractionForSeconds(5, 4.0), EPS);
-        assertEquals(1.0, PhantomBladeWeapon.refundFractionForSeconds(2, 4.0), EPS);
-        assertEquals(0.0, PhantomBladeWeapon.refundFractionForSeconds(0, 4.0), EPS);
-        // 5s remaining, remove 4s -> refunded 1s, floor raises it to 3s.
-        assertEquals(3_000L, PhantomBladeWeapon.refundExpiryWithFloor(
-                5_000L, 0L, PhantomBladeWeapon.refundFractionForSeconds(5, 4.0), 3));
+        // Effective fraction conversion for an integer-second remaining clock.
+        assertEquals(0.4, PhantomBladeWeapon.flourishRefundFraction(8, 0.4, 2.5), EPS);
+        assertEquals(0.6, PhantomBladeWeapon.flourishRefundFraction(8, 0.6, 2.5), EPS);
+        assertEquals(1.0 - 2.5 / 3.0,
+                PhantomBladeWeapon.flourishRefundFraction(3, 0.4, 2.5), EPS);
+        assertEquals(0.0, PhantomBladeWeapon.flourishRefundFraction(2, 0.4, 2.5), EPS);
+        assertEquals(0.0, PhantomBladeWeapon.flourishRefundFraction(0, 0.4, 2.5), EPS);
+        assertEquals(2_500L, PhantomBladeWeapon.refundExpiryWithFloor(
+                3_000L, 0L, PhantomBladeWeapon.flourishRefundFraction(3, 0.4, 2.5), 2.5));
     }
 
     @Test
@@ -151,5 +117,14 @@ class PhantomBladeWeaponTest {
 
         assertTrue(PhantomBladeWeapon.shouldRefuseBlinkForSanctuary(true));
         assertFalse(PhantomBladeWeapon.shouldRefuseBlinkForSanctuary(false));
+    }
+
+    @Test
+    void capturePhasingIncludesBlinkAndSnapbackButExcludesFlicker() {
+        assertTrue(PhantomBladeWeapon.isPhasedForCapture(true, false, false));
+        assertTrue(PhantomBladeWeapon.isPhasedForCapture(false, true, false));
+        assertFalse(PhantomBladeWeapon.isPhasedForCapture(false, false, true));
+        assertTrue(PhantomBladeWeapon.isPhasedForCapture(false, true, true));
+        assertFalse(PhantomBladeWeapon.isPhasedForCapture(false, false, false));
     }
 }

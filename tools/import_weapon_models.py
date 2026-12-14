@@ -809,8 +809,12 @@ def _find_texel(img: Image.Image, predicate):
 
 GINREI_NAME = "reskin_ginrei_kojaku"
 GINREI_R_OUTER = 13.5
-GINREI_PULL_DEPTHS = {"": 0.0, "_pulling_0": 1.2,
-                      "_pulling_1": 2.7, "_pulling_2": 4.3}
+# The bow construct stays almost completely flat while drawing (<= 0.08 px of
+# inward flex); only the Heilig Pfeil arrow nocks back inside the web.
+GINREI_PULL_DEPTHS = {"": 0.0, "_pulling_0": 0.0,
+                      "_pulling_1": 0.04, "_pulling_2": 0.08}
+GINREI_ARROW_PULL = {"": 0.0, "_pulling_0": 0.4,
+                     "_pulling_1": 0.9, "_pulling_2": 1.4}
 
 # 64x64 fully opaque energy atlas: four 32x32 quadrants, each a 2x2 block of
 # crisp 16x16 tiles.  The UV rects below sample the flat interior of a tile.
@@ -975,7 +979,7 @@ def _ginrei_web(pull: float):
     r_card, r_diag, r_dip = 8.5, 7.2, 6.5
     a_mid = math.radians(22.5)
     ctrl_r = (r_dip - 0.25 * (r_card + r_diag) * math.cos(a_mid)) / 0.5
-    shrink = 1.0 - 0.05 * (pull / GINREI_PULL_DEPTHS["_pulling_2"])
+    shrink = 1.0
     for k in range(8):
         a0 = math.radians(k * 45.0)
         a1 = math.radians(k * 45.0 + 45.0)
@@ -1005,9 +1009,9 @@ def _ginrei_bezier_xy(p0, c, p2, t):
             u * u * p0[1] + 2 * u * t * c[1] + t * t * p2[1])
 
 
-def _heilig_pfeil(pull: float, full_draw: bool):
+def _heilig_pfeil(arrow_pull: float, full_draw: bool):
     """3D Heilig Pfeil: white-hot core shaft, cyan prisms, stepped arrowhead."""
-    z_start = 8.0 + pull          # nocked at the pulled-back hub
+    z_start = 8.0 + arrow_pull    # decoupled nock pullback inside the flat web
     z_tip = -7.5                  # projects straight out the front (-Z)
     z_neck = z_tip + 2.6
     boxes = [
@@ -1093,7 +1097,8 @@ def build_ginrei_kojaku():
                     + _ginrei_cardinal(pull) + _ginrei_diagonals(pull)
                     + _ginrei_web(pull))
         if suffix:
-            elements += _heilig_pfeil(pull, full_draw=(suffix == "_pulling_2"))
+            elements += _heilig_pfeil(GINREI_ARROW_PULL.get(suffix, 0.0),
+                                      full_draw=(suffix == "_pulling_2"))
         data = {
             "textures": {
                 "0": "relicbound:item/" + GINREI_NAME,

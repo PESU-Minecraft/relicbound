@@ -16,7 +16,10 @@
         "damage_multiplier": 0.9,
         "angle": 180,
         "upswing": 0.52,
-        "animation": "bettercombat:two_handed_slash_horizontal_left"
+        "animation": "bettercombat:two_handed_slash_horizontal_left",
+        "swing_sound": {
+          "id": "bettercombat:hammer_slam"
+        }
       }
     ]
   }

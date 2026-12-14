@@ -7,7 +7,7 @@ import com.relicbound.util.RelicPersonality.AbilityKillKind;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -26,6 +26,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -37,17 +38,17 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Whisperwind ("Gae Bolg"): spear point dead-zone discipline, Momentum stacks,
- * a two-press Skyward Javelin (throw / zip) and Gae Bolg Impale.
+ * Whisperwind: horizontal Momentum stacks, single-hit Tailwind melee damage,
+ * and the two-press Skyward Javelin (throw / zip) with Impale.
  */
 public final class WhisperwindWeapon implements RelicWeaponHandler {
     private static final RelicTuning.View WHISPER = RelicTuning.w("whisperwind");
+    private static final RelicTuning.View GLOBAL = RelicTuning.w("global");
     private static final Identifier MOMENTUM_MODIFIER_ID =
             Identifier.fromNamespaceAndPath("relicbound", "whisperwind_momentum");
-    private static final DustParticleOptions AQUA_DUST =
-            new DustParticleOptions(0x66F0E0, 0.75f);
+    private static final net.minecraft.core.particles.DustParticleOptions AQUA_DUST =
+            new net.minecraft.core.particles.DustParticleOptions(0x66F0E0, 0.75f);
 
-    static final String TOO_CLOSE_MESSAGE = "Too close — use the point";
     static final String ROOTED_MESSAGE = "Rooted — cannot zip!";
 
     private final RelicWeaponContext ctx;
@@ -77,12 +78,9 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         return (int) Math.round(cfg(key, fallback));
     }
 
-    static double deadZoneRadius() {
-        return cfg("melee.dead_zone_radius", 1.2);
-    }
-
     static int windupTicks() {
-        return cfgI("javelin.windup_ticks", 6);
+        // Fast 3-tick throw; tolerate an older 6-tick config.
+        return Math.max(1, Math.min(3, cfgI("javelin.windup_ticks", 3)));
     }
 
     static int javelinFlightTicks() {
@@ -93,16 +91,12 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         return cfg("javelin.flight_speed", 2.2);
     }
 
+    static double javelinRange() {
+        return cfg("javelin.max_range", 18.0);
+    }
+
     static double javelinSubstep() {
         return cfg("javelin.substep_size", 0.45);
-    }
-
-    static int thirdHitRecoveryTicks() {
-        return cfgI("melee.third_hit_recovery_ticks", 4);
-    }
-
-    static int landingRecoveryTicks() {
-        return cfgI("zip.landing_recovery_ticks", 6);
     }
 
     static int arrivalFallImmunityTicks() {
@@ -122,9 +116,11 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
     }
 
     static int fullCooldownSeconds(boolean mythic) {
-        return mythic
-                ? cfgI("r.mythic_cooldown_seconds", 12)
-                : cfgI("r.cooldown_seconds", 12);
+        // Simplified 10s cooldown even if an older config still says 12s.
+        int configured = mythic
+                ? cfgI("r.mythic_cooldown_seconds", 10)
+                : cfgI("r.cooldown_seconds", 10);
+        return Math.max(1, Math.min(10, configured));
     }
 
     static int whiffCooldownFloorSeconds() {
@@ -133,6 +129,15 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
 
     static double combatTerrainRadius() {
         return cfg("javelin.combat_radius", 8.0);
+    }
+
+    static double tailwindPerStack() {
+        // +0.6 damage per Momentum stack (also tolerates older 0.5 configs).
+        return Math.max(0.6, cfg("momentum.physical_per_stack", 0.6));
+    }
+
+    static float tailwindBonusDamage(int stacks) {
+        return (float) (Math.max(0, stacks) * tailwindPerStack());
     }
 
     // ------------------------------------------------------------------
@@ -144,38 +149,12 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         return Math.hypot(delta.x, delta.z) * 20.0;
     }
 
-    static double deadZoneDistance(Vec3 playerPos, Vec3 eyePos, Vec3 targetCenter) {
-        double dx = targetCenter.x - playerPos.x;
-        double dz = targetCenter.z - playerPos.z;
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
-        double eye = eyePos.distanceTo(targetCenter);
-        return Math.min(horizontal, eye);
-    }
-
-    static boolean isInsideDeadZone(Vec3 playerPos, Vec3 eyePos, Vec3 targetCenter) {
-        return deadZoneDistance(playerPos, eyePos, targetCenter) < deadZoneRadius();
-    }
-
-    static boolean isOutsideDeadZone(Vec3 playerPos, Vec3 eyePos, Vec3 targetCenter) {
-        return !isInsideDeadZone(playerPos, eyePos, targetCenter);
-    }
-
     static final class MomentumState {
         int stacks;
         long lastGainTick = Long.MIN_VALUE;
         int fastTicks;
         int slowTicks;
         long suppressUntilTick = Long.MIN_VALUE;
-    }
-
-    static final class ComboState {
-        int hits;
-        long lastValidHitTick = Long.MIN_VALUE;
-    }
-
-    record MeleeHitPlan(boolean deadZone, float bonusDamage, boolean counterThrust,
-                        boolean lunge, float lungeDamage, int recoveryTicks,
-                        int momentumStacksAfter) {
     }
 
     static void resetMomentumState(MomentumState st) {
@@ -252,44 +231,8 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         return before != st.stacks;
     }
 
-    static MeleeHitPlan planMeleeHit(MomentumState mom, ComboState combo, long tick,
-                                     Vec3 playerPos, Vec3 eyePos, Vec3 targetCenter) {
-        if (isInsideDeadZone(playerPos, eyePos, targetCenter)) {
-            combo.hits = 0;
-            combo.lastValidHitTick = Long.MIN_VALUE;
-            return new MeleeHitPlan(true, 0.0f, false, false, 0.0f, 0, mom.stacks);
-        }
-        int maxStacks = cfgI("momentum.max_stacks", 3);
-        int stacksAtHit = mom.stacks;
-        float perStack = (float) cfg("momentum.physical_per_stack", 0.5);
-        boolean counter = stacksAtHit >= maxStacks;
-        float bonus = stacksAtHit * perStack;
-        if (counter) {
-            bonus += (float) cfg("momentum.counter_thrust_bonus", 2.0);
-            mom.stacks = 0;
-            mom.lastGainTick = tick;
-        } else {
-            tryGainMomentum(mom, tick);
-        }
-        long comboWindow = cfgI("melee.third_hit_combo_ticks", 40);
-        if (combo.lastValidHitTick == Long.MIN_VALUE
-                || tick - combo.lastValidHitTick > comboWindow) {
-            combo.hits = 0;
-        }
-        combo.hits++;
-        combo.lastValidHitTick = tick;
-        boolean lunge = false;
-        float lungeDamage = 0.0f;
-        int recovery = 0;
-        if (combo.hits >= cfgI("melee.third_hit_every", 3)) {
-            combo.hits = 0;
-            lunge = true;
-            lungeDamage = (float) cfg("melee.third_hit_bonus_damage", 1.0);
-            recovery = thirdHitRecoveryTicks();
-            grantMomentumStacks(mom, tick, cfgI("melee.third_hit_momentum_stacks", 1), true);
-        }
-        return new MeleeHitPlan(false, bonus, counter, lunge, lungeDamage, recovery,
-                mom.stacks);
+    static boolean isCounterThrust(int stacks) {
+        return stacks >= cfgI("momentum.max_stacks", 3);
     }
 
     enum PinOutcome {
@@ -303,9 +246,13 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
     }
 
     static int pinDurationTicks(PinOutcome outcome) {
-        if (outcome == PinOutcome.ENTITY_PIN) return cfgI("javelin.entity_pin_ticks", 30);
-        if (outcome == PinOutcome.SHIELD_BLOCK_TERRAIN_PIN) return cfgI("javelin.shield_pin_ticks", 50);
-        return cfgI("javelin.terrain_pin_ticks", 50);
+        if (outcome == PinOutcome.ENTITY_PIN) {
+            return Math.max(40, cfgI("javelin.entity_pin_ticks", 40));
+        }
+        if (outcome == PinOutcome.SHIELD_BLOCK_TERRAIN_PIN) {
+            return Math.max(50, cfgI("javelin.shield_pin_ticks", 50));
+        }
+        return Math.max(50, cfgI("javelin.terrain_pin_ticks", 50));
     }
 
     static boolean pinDealsDamage(PinOutcome outcome) {
@@ -374,9 +321,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
 
     private static final class PlayerRuntime {
         final MomentumState momentum = new MomentumState();
-        final ComboState combo = new ComboState();
         int appliedStacks;
-        long recoveryUntilTick = Long.MIN_VALUE;
         ServerPlayer player;
         ServerLevel level;
     }
@@ -389,10 +334,12 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         final Vec3 dir;
         int phase; // 0 = flying, 1 = pinned
         int flightTicks;
+        double travelled;
         long pinnedUntil;
         float spin;
         boolean terrainPin;
         boolean shieldBlocked;
+        boolean blockedRefunded;
         UUID pinnedEntity;
         final Set<UUID> hit = new java.util.HashSet<>();
 
@@ -466,7 +413,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         }
         int max = cfgI("momentum.max_stacks", 3);
         int clamped = Math.min(max, stacks);
-        double amount = cfg("momentum.speed_per_stack", 0.03) * clamped;
+        double amount = Math.min(0.09, cfg("momentum.speed_per_stack", 0.03) * clamped);
         instance.addOrUpdateTransientModifier(new AttributeModifier(
                 MOMENTUM_MODIFIER_ID, amount, AttributeModifier.Operation.ADD_MULTIPLIED_BASE));
     }
@@ -506,63 +453,50 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
 
     @Override
     public boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic) {
-        if (sp == null || sl == null || victim == null) return false;
+        // All melee damage is folded into the single primary swing below.
+        return false;
+    }
+
+    @Override
+    public float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim,
+                                            ServerLevel sl, float baseAmount, boolean mythic) {
+        if (attacker == null || victim == null || sl == null) return baseAmount;
+        if (!swingGateReady(attacker)) return baseAmount;
+        PlayerRuntime rt = runtime(attacker);
         long now = ctx.serverTick(sl);
-        PlayerRuntime rt = runtime(sp);
-        Vec3 targetCenter = victim.getBoundingBox().getCenter();
-        MeleeHitPlan plan = planMeleeHit(rt.momentum, rt.combo, now,
-                sp.position(), sp.getEyePosition(), targetCenter);
-        if (plan.deadZone()) {
-            sl.playSound(null, sp.blockPosition(), SoundEvents.WOOD_HIT, SoundSource.PLAYERS,
-                    0.8f, (float) cfg("melee.dead_zone_thud_pitch", 0.7));
-            sp.sendSystemMessage(Component.literal(TOO_CLOSE_MESSAGE)
-                    .withStyle(ChatFormatting.GRAY), true);
-            syncMomentumModifier(sp, rt);
-            return false;
+        MomentumState mom = rt.momentum;
+        int stacksAtHit = mom.stacks;
+        float bonus = tailwindBonusDamage(stacksAtHit);
+        boolean counter = isCounterThrust(stacksAtHit);
+        if (counter) {
+            bonus += (float) cfg("momentum.counter_thrust_bonus", 2.0);
+            mom.stacks = 0;
+            mom.lastGainTick = now;
+        } else {
+            tryGainMomentum(mom, now);
         }
-        boolean landed = false;
-        if (plan.bonusDamage() > 0.0f) {
-            landed |= ctx.dealPhysical(sp, sl, victim, plan.bonusDamage(), true);
-        }
-        if (plan.counterThrust()) {
+        syncMomentumModifier(attacker, rt);
+        if (counter) {
             victim.addEffect(new MobEffectInstance(MobEffects.SLOWNESS,
                     cfgI("momentum.counter_thrust_slowness_ticks", 10), 0, false, false, true));
             sl.sendParticles(ParticleTypes.GUST, victim.getX(), victim.getY() + 1.0,
                     victim.getZ(), 10, 0.25, 0.35, 0.25, 0.06);
-            sp.sendSystemMessage(Component.literal("Counter-Thrust!")
+            attacker.sendSystemMessage(Component.literal("Counter-Thrust!")
                     .withStyle(ChatFormatting.AQUA), true);
         }
-        if (plan.lunge()) {
-            lungeForward(sp, sl);
-            if (plan.lungeDamage() > 0.0f && victim.isAlive()) {
-                landed |= ctx.dealPhysical(sp, sl, victim, plan.lungeDamage(), true);
+        return baseAmount + bonus;
+    }
+
+    private static boolean swingGateReady(ServerPlayer attacker) {
+        double gate = 0.9;
+        try {
+            if (GLOBAL.has("melee_attack_strength_gate")) {
+                gate = GLOBAL.d("melee_attack_strength_gate");
             }
-            if (plan.recoveryTicks() > 0) {
-                rt.recoveryUntilTick = Math.max(rt.recoveryUntilTick, now + plan.recoveryTicks());
-            }
-            sl.playSound(null, sp.blockPosition(), SoundEvents.TRIDENT_HIT, SoundSource.PLAYERS,
-                    0.7f, 1.3f);
+        } catch (RuntimeException ignored) {
+            // Fall back to the shipped gate.
         }
-        syncMomentumModifier(sp, rt);
-        return landed;
-    }
-
-    @Override
-    public boolean shouldCancelMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
-        return isInRecovery(sp, sl);
-    }
-
-    @Override
-    public boolean isActionLocked(ServerPlayer sp, ServerLevel sl) {
-        return isInRecovery(sp, sl);
-    }
-
-    private boolean isInRecovery(ServerPlayer sp, ServerLevel sl) {
-        if (sp == null || sl == null) return false;
-        PlayerRuntime rt = runtimes.get(sp.getUUID());
-        if (rt == null) return false;
-        long now = ctx.serverTick(sl);
-        return now < rt.recoveryUntilTick;
+        return attacker.getAttackStrengthScale(0.5f) >= gate;
     }
 
     @Override
@@ -689,10 +623,12 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
     private void tickPlayerPassive(ServerPlayer sp, long now) {
         ServerLevel sl = (ServerLevel) sp.level();
         boolean holding = !sp.isDeadOrDying() && !sp.isSpectator()
-                && ctx.heldRelic(sp) == RelicType.WHISPERWIND;
+                && ctx.heldRelic(sp) == RelicType.WHISPERWIND
+                && ctx.canUseRelic(sp);
         PlayerRuntime rt = runtimes.get(sp.getUUID());
         if (!holding) {
             if (rt != null) resetMomentum(sp, rt);
+            else removeMomentumModifier(sp);
             return;
         }
         rt = runtime(sp);
@@ -700,53 +636,15 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         boolean snared = ctx.isImmobilizedOrSnared(sp);
         tickMomentum(rt.momentum, now, sp.getDeltaMovement(), snared);
         syncMomentumModifier(sp, rt);
-        if (now % cfgI("melee.dead_zone_ring_period_ticks", 4) == 0L) {
-            spawnDeadZoneRing(sl, sp);
-        }
-    }
-
-    private void spawnDeadZoneRing(ServerLevel sl, ServerPlayer sp) {
-        double radius = deadZoneRadius();
-        int points = 16;
-        double y = sp.getY() + 0.05;
-        for (int i = 0; i < points; i++) {
-            double angle = (Math.PI * 2.0 * i) / points;
-            double x = sp.getX() + Math.cos(angle) * radius;
-            double z = sp.getZ() + Math.sin(angle) * radius;
-            sl.sendParticles(AQUA_DUST, x, y, z, 1, 0.0, 0.0, 0.0, 0.0);
-        }
-    }
-
-    private void lungeForward(ServerPlayer sp, ServerLevel sl) {
-        double distance = cfg("melee.third_hit_lunge", 1.2);
-        if (distance <= 0.0) return;
-        Vec3 look = sp.getLookAngle();
-        Vec3 dir = new Vec3(look.x, 0.0, look.z);
-        if (dir.lengthSqr() < 1.0E-6) return;
-        dir = dir.normalize();
-        Vec3 start = sp.position();
-        Vec3 best = start;
-        double step = 0.15;
-        int maxSteps = (int) Math.ceil(distance / step);
-        for (int i = 1; i <= maxSteps; i++) {
-            Vec3 candidate = start.add(dir.scale(Math.min(distance, i * step)));
-            if (!playerBoxFits(sp, sl, candidate)) break;
-            best = candidate;
-        }
-        if (best.distanceToSqr(start) > 1.0E-6) {
-            ctx.grantGrimExemption(sp, 500L);
-            ctx.teleport(sp, sl, best, sp.getYRot(), sp.getXRot());
-        }
     }
 
     // ------------------------------------------------------------------
-    // Gae Bolg / Skyward Javelin
+    // Skyward Javelin
     // ------------------------------------------------------------------
 
     private void whisperwindPress(ServerPlayer sp, ServerLevel sl, boolean mythic) {
         if (sp == null || sl == null) return;
         if (activeZips.containsKey(sp.getUUID())) return;
-        if (isInRecovery(sp, sl)) return;
         long now = ctx.serverTick(sl);
         Javelin javelin = javelins.get(sp.getUUID());
         if (javelin != null && javelin.phase == 1) {
@@ -780,7 +678,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         windups.put(sp.getUUID(), new Windup(sp.getUUID(), sl, look));
         sl.playSound(null, sp.blockPosition(), SoundEvents.BREEZE_INHALE,
                 SoundSource.PLAYERS, 0.85f, 1.35f);
-        sp.sendSystemMessage(Component.literal("Gae Bolg — windup!")
+        sp.sendSystemMessage(Component.literal(brand(sp) + " — windup!")
                 .withStyle(ChatFormatting.AQUA), true);
     }
 
@@ -884,9 +782,32 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         double remaining = javelinFlightSpeed();
         double substep = Math.max(0.05, javelinSubstep());
         boolean pinned = false;
+        boolean exhausted = false;
         while (remaining > 1.0E-6 && !pinned) {
             double step = Math.min(substep, remaining);
             if (step <= 1.0E-6) break;
+            if (j.travelled + step >= javelinRange()) {
+                double left = Math.max(0.0, javelinRange() - j.travelled);
+                if (left > 1.0E-6) {
+                    Vec3 next = j.pos.add(j.dir.scale(left));
+                    LivingEntity victim = findJavelinVictim(sp, j, j.pos, next);
+                    if (victim != null) {
+                        handleJavelinEntityContact(sp, j, victim, now);
+                        pinned = true;
+                        break;
+                    }
+                    if (!ctx.isPassable(j.level, next)
+                            || !ctx.hasLineOfSight(j.level, j.pos, next)) {
+                        pinAsTerrain(j, j.pos, now, pinDurationTicks(PinOutcome.TERRAIN_PIN), false);
+                        pinned = true;
+                        break;
+                    }
+                    j.pos = next;
+                    j.travelled = javelinRange();
+                }
+                exhausted = true;
+                break;
+            }
             Vec3 next = j.pos.add(j.dir.scale(step));
             LivingEntity victim = findJavelinVictim(sp, j, j.pos, next);
             if (victim != null) {
@@ -900,16 +821,19 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
                 break;
             }
             j.pos = next;
+            j.travelled += step;
             remaining -= step;
         }
-        if (!pinned && j.flightTicks >= javelinFlightTicks()) {
+        int effectiveFlightTicks = Math.max(javelinFlightTicks(),
+                (int) Math.ceil(javelinRange() / Math.max(0.1, javelinFlightSpeed())));
+        if (!pinned && (exhausted || j.flightTicks >= effectiveFlightTicks)) {
             ctx.discardEntity(j.display);
             j.level.sendParticles(ParticleTypes.GUST, j.pos.x, j.pos.y, j.pos.z,
                     6, 0.15, 0.15, 0.15, 0.02);
             j.level.playSound(null, BlockPos.containing(j.pos), SoundEvents.BREEZE_WHIRL,
                     SoundSource.PLAYERS, 0.7f, 1.2f);
             setCooldownFloor(sp, whiffCooldownFloorSeconds());
-            sp.sendSystemMessage(Component.literal("Gae Bolg missed — cooldown 3s.")
+            sp.sendSystemMessage(Component.literal(brand(sp) + " missed — cooldown 3s.")
                     .withStyle(ChatFormatting.GRAY), true);
             return false;
         }
@@ -981,7 +905,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         ctx.setDisplay(j.display, j.pos, RelicWeaponContext.javelinRotation(j.dir, j.spin), 1.35f);
         PlayerRuntime rt = runtime(sp);
         if (tryGainMomentum(rt.momentum, now)) syncMomentumModifier(sp, rt);
-        sp.sendSystemMessage(Component.literal("Gae Bolg pinned! Press R to zip.")
+        sp.sendSystemMessage(Component.literal(brand(sp) + " pinned! Press R to zip.")
                 .withStyle(ChatFormatting.AQUA), true);
     }
 
@@ -1002,7 +926,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
             j.level.sendParticles(ParticleTypes.GUST, p.x, p.y, p.z,
                     5, 0.12, 0.12, 0.12, 0.02);
             setCooldownFloor(owner, whiffCooldownFloorSeconds());
-            owner.sendSystemMessage(Component.literal("Gae Bolg expired — cooldown 3s.")
+            owner.sendSystemMessage(Component.literal(brand(owner) + " expired — cooldown 3s.")
                     .withStyle(ChatFormatting.GRAY), true);
             return false;
         }
@@ -1029,6 +953,11 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
     private void zipToJavelin(ServerPlayer sp, ServerLevel sl, Javelin javelin) {
         long now = ctx.serverTick(sl);
         if (isZipBlocked(ctx.isImmobilizedOrSnared(sp), javelin.level != sl)) {
+            if (!javelin.blockedRefunded) {
+                javelin.blockedRefunded = true;
+                ctx.refundAbility(sp, RelicType.WHISPERWIND.ability2CooldownKey,
+                        interruptRefundFraction());
+            }
             sp.sendSystemMessage(Component.literal(ROOTED_MESSAGE)
                     .withStyle(ChatFormatting.RED), true);
             return;
@@ -1060,7 +989,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         sl.playSound(null, sp.blockPosition(),
                 com.relicbound.util.RelicboundSounds.WHISPERWIND_ZIP,
                 SoundSource.PLAYERS, 0.9f, 1.25f);
-        sp.sendSystemMessage(Component.literal("Gae Bolg — zip!")
+        sp.sendSystemMessage(Component.literal(brand(sp) + " — zip!")
                 .withStyle(ChatFormatting.AQUA), true);
     }
 
@@ -1090,7 +1019,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
                 discardJavelin(zip.owner);
                 sp.setDeltaMovement(Vec3.ZERO);
                 sp.hurtMarked = true;
-                sp.sendSystemMessage(Component.literal("Gae Bolg — zip ran out!")
+                sp.sendSystemMessage(Component.literal(brand(sp) + " — zip ran out!")
                         .withStyle(ChatFormatting.GRAY), true);
                 continue;
             }
@@ -1253,15 +1182,15 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
                     16, 0.3, 0.4, 0.3, 0.1);
             sl.playSound(null, pinnedVictim.blockPosition(), SoundEvents.TRIDENT_HIT,
                     SoundSource.PLAYERS, 1.0f, 1.0f);
-            sp.sendSystemMessage(Component.literal("Gae Bolg — Impale!")
+            sp.sendSystemMessage(Component.literal(brand(sp) + " — Impale!")
                     .withStyle(ChatFormatting.AQUA), true);
         } else if (outcome == ArrivalOutcome.COMBAT_TERRAIN) {
             sl.sendParticles(ParticleTypes.GUST, sp.getX(), sp.getY() + 0.6, sp.getZ(),
                     12, 0.25, 0.25, 0.25, 0.07);
-            sp.sendSystemMessage(Component.literal("Gae Bolg — terrain pin!")
+            sp.sendSystemMessage(Component.literal(brand(sp) + " — terrain pin!")
                     .withStyle(ChatFormatting.AQUA), true);
         } else {
-            sp.sendSystemMessage(Component.literal("Gae Bolg — escape!")
+            sp.sendSystemMessage(Component.literal(brand(sp) + " — escape!")
                     .withStyle(ChatFormatting.GRAY), true);
         }
 
@@ -1280,7 +1209,6 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
             ctx.refundAbility(sp, RelicType.WHISPERWIND.ability2CooldownKey, refund);
         }
 
-        rt.recoveryUntilTick = Math.max(rt.recoveryUntilTick, now + landingRecoveryTicks());
         sp.resetFallDistance();
         zipFallImmunity.put(sp.getUUID(), now + arrivalFallImmunityTicks());
         Vec3 at = sp.position();
@@ -1292,5 +1220,21 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
                 com.relicbound.util.RelicboundSounds.WHISPERWIND_ZIP,
                 SoundSource.PLAYERS, 1.0f, 1.25f);
         if (javelin != null) discardJavelin(sp.getUUID());
+    }
+
+    private static boolean hasGaeBolgReskin(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        CustomModelData model = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+        return model != null && model.strings().stream().anyMatch("gae_bolg"::equals);
+    }
+
+    /** Secret reskin name is shown only on a reskinned spear. */
+    private static String brand(ServerPlayer sp) {
+        if (sp == null) return "[Whisperwind] Skyward Javelin";
+        if (hasGaeBolgReskin(sp.getMainHandItem())
+                || hasGaeBolgReskin(sp.getOffhandItem())) {
+            return "Gae Bolg";
+        }
+        return "[Whisperwind] Skyward Javelin";
     }
 }

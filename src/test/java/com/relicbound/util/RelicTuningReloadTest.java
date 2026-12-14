@@ -35,6 +35,6 @@ class RelicTuningReloadTest {
             // Restore the shipped defaults for the rest of the test suite.
             RelicTuning.reloadFrom(null);
         }
-        assertEquals(8.0, RelicTuning.w("phantom_blade").d("blink.target_range"));
+        assertEquals(9.0, RelicTuning.w("phantom_blade").d("blink.target_range"));
     }
 }

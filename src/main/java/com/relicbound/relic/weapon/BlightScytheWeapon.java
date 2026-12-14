@@ -14,31 +14,32 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Display;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 /**
- * Blight Scythe ("Crescent Rose"): tip-sweetspot Blight stacks, Harvest Execute
- * and the Reaping Boomerang (windup -> outbound -> expanding apex -> accelerating
- * return with advancing catch recovery).
+ * Blight Scythe: tip-sweetspot Blight stacks, Harvest Execute and the
+ * simplified Reaping Boomerang (4t windup -> outbound -> 5t apex -> accelerating
+ * return, caught in 1.6b for a clean 30% cooldown refund).
  */
 public final class BlightScytheWeapon implements RelicWeaponHandler {
     private static final RelicTuning.View BLIGHT = RelicTuning.w("blight_scythe");
+    private static final RelicTuning.View GLOBAL = RelicTuning.w("global");
 
     private static final int PHASE_WINDUP = -1;
     private static final int PHASE_OUTBOUND = 0;
@@ -46,13 +47,13 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     private static final int PHASE_RETURN = 2;
 
     private static final int MAX_BLIGHT_STACKS = 3;
-    private static final float[] EXECUTE_DAMAGE_CURVE = {2.0f, 4.0f, 5.5f, 7.0f};
+    private static final double CATCH_REFUND_FRACTION = 0.30;
 
     private final RelicWeaponContext ctx;
     private final Map<UUID, Boomerang> boomerangs = new HashMap<>();
     private final Map<UUID, BlightState> blightStacks = new HashMap<>();
     private final Map<UUID, Long> lastExecuteMillis = new HashMap<>();
-    private final Map<UUID, PendingCatch> pendingCatch = new HashMap<>();
+    private final List<PendingHit> pendingHits = new ArrayList<>();
     /** Per-player victims that already chimed "Reap: READY" while below threshold. */
     private final Map<UUID, Set<UUID>> readyNotified = new HashMap<>();
 
@@ -74,7 +75,6 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         int outboundAge;
         int apexTicks;
         int returnAge;
-        int catchGraceTicks;
         double returnSpeedMultiplier = 1.0;
         float healedTotal;
         float spin;
@@ -92,31 +92,22 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         }
     }
 
-    /**
-     * A queued catch refund. Hostile damage before {@code resolveTick} interrupts
-     * it; otherwise the refund is applied when the 7-tick recovery window ends.
-     */
-    static final class PendingCatch {
-        final double refundFraction;
+    private static final class PendingHit {
+        final ServerPlayer attacker;
+        final LivingEntity victim;
+        final ServerLevel level;
         final long resolveTick;
-        boolean interrupted;
+        final float healthBefore;
+        final boolean tip;
 
-        PendingCatch(double refundFraction, long resolveTick) {
-            this.refundFraction = refundFraction;
+        PendingHit(ServerPlayer attacker, LivingEntity victim, ServerLevel level,
+                   long resolveTick, float healthBefore, boolean tip) {
+            this.attacker = attacker;
+            this.victim = victim;
+            this.level = level;
             this.resolveTick = resolveTick;
-        }
-
-        /** @return true when this hostile hit cancelled a still-pending refund. */
-        boolean interrupt(long nowTick) {
-            if (interrupted || nowTick >= resolveTick) return false;
-            interrupted = true;
-            return true;
-        }
-
-        /** @return the refund fraction due at {@code nowTick}, or 0 while pending/cancelled. */
-        double resolve(long nowTick) {
-            if (interrupted || nowTick < resolveTick) return 0.0;
-            return refundFraction;
+            this.healthBefore = healthBefore;
+            this.tip = tip;
         }
     }
 
@@ -132,44 +123,33 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
 
     @Override
     public boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic) {
-        if (victim == null || !victim.isAlive()) return false;
-        long now = System.currentTimeMillis();
-        boolean bonusHit = false;
-
-        if (isTipSweetspot(sp.getEyePosition(), victim.getBoundingBox(),
-                tune("tip.min_distance", 2.2))) {
-            bonusHit |= ctx.dealPhysical(sp, sl, victim,
-                    (float) tune("tip.bonus_damage", 1.5), false);
-            if (victim.isAlive()) {
-                applyBlightStack(sp, sl, victim, now, 1);
-            }
-        }
-        if (victim.isAlive() && tryHarvestExecute(sp, sl, victim, now)) {
-            bonusHit = true;
-        }
-        return bonusHit;
+        // Tip bonus and Harvest Execute fold into the single primary swing.
+        return false;
     }
 
     @Override
-    public void onPlayerDamaged(ServerPlayer victim, ServerLevel sl, DamageSource source, float amount) {
-        if (victim == null || source == null || amount <= 0) return;
-        PendingCatch pending = pendingCatch.get(victim.getUUID());
-        if (pending == null) return;
-        Entity attacker = source.getEntity();
-        // Only hostile damage cancels the catch: environmental/self damage does not.
-        if (attacker == null || attacker == victim || attacker.getUUID().equals(victim.getUUID())) {
-            return;
-        }
-        long nowTick = ctx.serverTick(sl);
-        if (pending.interrupt(nowTick)) {
-            pendingCatch.remove(victim.getUUID());
-            victim.sendSystemMessage(Component.literal("Catch interrupted!")
-                    .withStyle(ChatFormatting.RED), true);
-            if (sl != null) {
-                sl.playSound(null, victim.getX(), victim.getY(), victim.getZ(),
-                        SoundEvents.SHIELD_BLOCK.value(), SoundSource.PLAYERS, 0.6f, 0.7f);
+    public float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim,
+                                            ServerLevel sl, float baseAmount, boolean mythic) {
+        if (attacker == null || victim == null || sl == null) return baseAmount;
+        if (!swingGateReady(attacker)) return baseAmount;
+        boolean tip = isTipSweetspot(attacker.getEyePosition(), victim.getBoundingBox(),
+                tipMinDistance());
+        float bonus = tip ? (float) tune("tip.bonus_damage", 1.5) : 0.0f;
+        pendingHits.add(new PendingHit(attacker, victim, sl,
+                ctx.serverTick(sl) + 1L, victim.getHealth(), tip));
+        return baseAmount + bonus;
+    }
+
+    private static boolean swingGateReady(ServerPlayer attacker) {
+        double gate = 0.9;
+        try {
+            if (GLOBAL.has("melee_attack_strength_gate")) {
+                gate = GLOBAL.d("melee_attack_strength_gate");
             }
+        } catch (RuntimeException ignored) {
+            // Fall back to the shipped gate.
         }
+        return attacker.getAttackStrengthScale(0.5f) >= gate;
     }
 
     @Override
@@ -190,18 +170,42 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         if (server == null) return;
         long nowTick = server.getTickCount();
         tickBoomerangs(server, nowTick);
-        tickPendingCatches(server, nowTick);
+        tickPendingHits(server, nowTick);
         tickPassiveReady(server);
         long now = System.currentTimeMillis();
         blightStacks.entrySet().removeIf(e -> now > e.getValue().expiryMillis());
         lastExecuteMillis.entrySet().removeIf(e -> now - e.getValue() > 60_000L);
     }
 
+    private void tickPendingHits(MinecraftServer server, long nowTick) {
+        if (pendingHits.isEmpty()) return;
+        Iterator<PendingHit> it = pendingHits.iterator();
+        while (it.hasNext()) {
+            PendingHit p = it.next();
+            if (nowTick < p.resolveTick) continue;
+            it.remove();
+            if (p.level.getServer() != server) continue;
+            LivingEntity victim = p.victim;
+            boolean landed = victim != null
+                    && (!victim.isAlive()
+                    || victim.getHealth() < p.healthBefore - 1.0E-4f
+                    || victim.hurtTime > 0);
+            if (!landed) continue;
+            long nowMillis = System.currentTimeMillis();
+            if (p.tip && victim.isAlive()) {
+                applyBlightStack(p.attacker, p.level, victim, nowMillis, 1);
+            }
+            if (victim.isAlive()) {
+                tryHarvestExecute(p.attacker, p.level, victim, nowMillis);
+            }
+        }
+    }
+
     @Override
     public void cleanupOnDeath(UUID uuid) {
         Boomerang b = boomerangs.remove(uuid);
         if (b != null) ctx.discardEntity(b.display);
-        pendingCatch.remove(uuid);
+        pendingHits.removeIf(p -> p.attacker.getUUID().equals(uuid));
         readyNotified.remove(uuid);
     }
 
@@ -218,7 +222,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         boomerangs.clear();
         blightStacks.clear();
         lastExecuteMillis.clear();
-        pendingCatch.clear();
+        pendingHits.clear();
         readyNotified.clear();
     }
 
@@ -285,8 +289,21 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         return (float) (base + perStack * clampStacks(stacks));
     }
 
+    static double tipMinDistance() {
+        // 2.0b outer-reach sweetspot (tolerates older 2.2 config).
+        return Math.min(2.0, tune("tip.min_distance", 2.0));
+    }
+
+    static int windupTicksFor() {
+        return Math.max(1, Math.min(4, tuneInt("windup.ticks", 4)));
+    }
+
+    static int apexTicksFor() {
+        return Math.max(1, Math.min(5, tuneInt("apex.ticks", 5)));
+    }
+
     static float executeDamageForStacks(int stacks) {
-        return EXECUTE_DAMAGE_CURVE[clampStacks(stacks)];
+        return (float) (3.0 + 1.5 * clampStacks(stacks));
     }
 
     static float executeDamageForStacks(int stacks, boolean boss, double bossCap) {
@@ -316,25 +333,19 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         return minSpeed + (maxSpeed - minSpeed) * t;
     }
 
-    /** Horizontal player velocity dotted with the unit direction from player to blade. */
-    static double horizontalTowardsDot(Vec3 playerVelocity, Vec3 toBlade) {
-        if (playerVelocity == null || toBlade == null) return 0.0;
-        double dirX = toBlade.x;
-        double dirZ = toBlade.z;
-        double len = Math.sqrt(dirX * dirX + dirZ * dirZ);
-        if (len < 1.0E-6) return 0.0;
-        dirX /= len;
-        dirZ /= len;
-        return playerVelocity.x * dirX + playerVelocity.z * dirZ;
+    /** Simplifed catch reward: a crisp flat 30% cooldown refund. */
+    static double catchRefundFraction() {
+        return CATCH_REFUND_FRACTION;
     }
 
-    static double catchRefundFraction(Vec3 playerVelocity, Vec3 toBlade,
-                                      double advancingThreshold,
-                                      double advancingRefund,
-                                      double stationaryRefund) {
-        return horizontalTowardsDot(playerVelocity, toBlade) > advancingThreshold
-                ? advancingRefund
-                : stationaryRefund;
+    /** Closest distance from a point to a line segment (swept catch grace). */
+    static double distancePointToSegment(Vec3 point, Vec3 a, Vec3 b) {
+        if (point == null || a == null || b == null) return Double.MAX_VALUE;
+        Vec3 ab = b.subtract(a);
+        double lenSq = ab.lengthSqr();
+        if (lenSq < 1.0E-9) return point.distanceTo(a);
+        double t = Math.max(0.0, Math.min(1.0, point.subtract(a).dot(ab) / lenSq));
+        return point.distanceTo(a.add(ab.scale(t)));
     }
 
     static AABB segmentBox(Vec3 from, Vec3 to, double horizontal, double down, double up) {
@@ -392,9 +403,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     private void earlyRecall(ServerPlayer sp, ServerLevel sl, Boomerang b) {
         b.phase = PHASE_RETURN;
         b.returnAge = 0;
-        b.catchGraceTicks = 0;
         b.returnSpeedMultiplier = tune("returning.early_recall_speed_multiplier", 1.5);
-        queuePendingCatch(sp, sl, tune("returning.early_recall_refund_fraction", 0.15));
         sl.playSound(null, b.pos.x, b.pos.y, b.pos.z, RelicboundSounds.SCYTHE_BOOMERANG,
                 SoundSource.PLAYERS, 0.75f, 1.5f);
         sp.sendSystemMessage(Component.literal("Early Recall!")
@@ -430,7 +439,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                 b.pos = launchPos(owner, b.dir);
                 b.spin += spinRate * (1.0f + b.windupTicks * 0.2f);
                 telegraphGroundArc(owner, b);
-                int windup = Math.max(1, tuneInt("windup.ticks", 5));
+                int windup = windupTicksFor();
                 float progress = Math.min(1.0f, b.windupTicks / (float) windup);
                 b.level.playSound(null, owner.getX(), owner.getY(), owner.getZ(),
                         RelicboundSounds.SCYTHE_BOOMERANG, SoundSource.PLAYERS,
@@ -468,7 +477,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             } else if (b.phase == PHASE_APEX) {
                 b.apexTicks++;
                 b.spin += spinRate * 1.35f;
-                int apexTicks = Math.max(1, tuneInt("apex.ticks", 7));
+                int apexTicks = apexTicksFor();
                 double radius = tune("apex.radius", 2.2);
                 spawnExpandingRing(b, radius, apexTicks);
                 b.level.playSound(null, b.pos.x, b.pos.y, b.pos.z,
@@ -478,7 +487,6 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                 if (b.apexTicks >= apexTicks) {
                     b.phase = PHASE_RETURN;
                     b.returnAge = 0;
-                    b.catchGraceTicks = 0;
                 }
             } else if (b.phase == PHASE_RETURN) {
                 b.returnAge++;
@@ -497,33 +505,38 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                     b.pos = b.pos.add(to.normalize().scale(step));
                 }
 
-                // Blade-localised incoming whoosh every return tick.
-                float progress = Math.min(1.0f, b.returnAge / (float) maxTicks);
-                b.level.playSound(null, b.pos.x, b.pos.y, b.pos.z,
-                        RelicboundSounds.SCYTHE_BOOMERANG, SoundSource.PLAYERS,
-                        0.55f + 0.45f * progress, 1.65f - 0.55f * progress);
+                // Throttled blade-localised whoosh every 3 return ticks.
+                boolean whooshTick = b.returnAge % 3 == 0;
+                if (whooshTick) {
+                    float progress = Math.min(1.0f, b.returnAge / (float) maxTicks);
+                    b.level.playSound(null, b.pos.x, b.pos.y, b.pos.z,
+                            RelicboundSounds.SCYTHE_BOOMERANG, SoundSource.PLAYERS,
+                            0.55f + 0.45f * progress, 1.65f - 0.55f * progress);
+                }
 
                 sliceReturn(owner, b, prev, b.pos, nowMillis);
 
                 double catchRadius = tune("catch.radius", 1.6);
                 Vec3 playerCenter = owner.getEyePosition().subtract(0, 0.4, 0);
-                double catchDist = b.pos.distanceTo(playerCenter);
-                int grace = Math.max(0, tuneInt("catch.ping_grace_ticks", 2));
+                // Swept-segment catch grace prevents fast return tunnelling.
+                double catchDist = distancePointToSegment(playerCenter, prev, b.pos);
                 if (catchDist <= catchRadius) {
-                    b.catchGraceTicks = grace;
-                }
-                if (catchDist <= catchRadius || b.catchGraceTicks > 0) {
                     tryCatch(owner, b, b.level);
                     ctx.discardEntity(b.display);
                     it.remove();
                     continue;
                 }
-                if (b.catchGraceTicks > 0) b.catchGraceTicks--;
 
                 if (b.returnAge >= maxTicks) {
                     despawnLost(owner, b);
                     ctx.discardEntity(b.display);
                     it.remove();
+                    continue;
+                }
+                if (!whooshTick) {
+                    // Skip duplicate trail emission on non-whoosh return ticks.
+                    Quaternionf rot = scytheRotation(b.spin);
+                    ctx.setDisplay(b.display, b.pos, rot, (float) tune("display.scale", 1.4));
                     continue;
                 }
             }
@@ -603,7 +616,6 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             boolean landed = ctx.dealArmorPiercing(sp, b.level, e,
                     (float) tune("apex.damage", 1.5), true);
             if (landed) {
-                applyBlightStack(sp, b.level, e, nowMillis, 1);
                 b.level.sendParticles(ParticleTypes.SWEEP_ATTACK, e.getX(), e.getY() + 0.9, e.getZ(),
                         1, 0.0, 0.0, 0.0, 0.0);
                 b.level.sendParticles(ParticleTypes.ITEM_SLIME, e.getX(), e.getY() + 0.9, e.getZ(),
@@ -624,6 +636,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             ctx.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
             boolean landed = ctx.dealArmorPiercing(sp, b.level, e,
                     (float) tune("returning.damage", 4.5), true);
+            if (!landed) continue;
             harvestHeal(sp, b, e.getUUID());
             if (e.isAlive()) {
                 applyBlightStack(sp, b.level, e, nowMillis, 1);
@@ -638,54 +651,25 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                 }
                 tryHarvestExecute(sp, b.level, e, nowMillis);
             }
-            if (landed) {
-                b.level.sendParticles(ParticleTypes.ITEM_SLIME, e.getX(), e.getY() + 0.9, e.getZ(),
-                        10, 0.3, 0.45, 0.3, 0.03);
-                b.level.sendParticles(ParticleTypes.SWEEP_ATTACK, e.getX(), e.getY() + 0.9, e.getZ(),
-                        1, 0.0, 0.0, 0.0, 0.0);
-                b.level.playSound(null, e.blockPosition(), RelicboundSounds.SCYTHE_BOOMERANG,
-                        SoundSource.PLAYERS, 0.45f, 1.25f);
-            }
+            b.level.sendParticles(ParticleTypes.ITEM_SLIME, e.getX(), e.getY() + 0.9, e.getZ(),
+                    10, 0.3, 0.45, 0.3, 0.03);
+            b.level.sendParticles(ParticleTypes.SWEEP_ATTACK, e.getX(), e.getY() + 0.9, e.getZ(),
+                    1, 0.0, 0.0, 0.0, 0.0);
+            b.level.playSound(null, e.blockPosition(), RelicboundSounds.SCYTHE_BOOMERANG,
+                    SoundSource.PLAYERS, 0.45f, 1.25f);
         }
     }
 
     private void tryCatch(ServerPlayer sp, Boomerang b, ServerLevel sl) {
-        Vec3 toBlade = b.pos.subtract(sp.position());
-        double refund = catchRefundFraction(sp.getDeltaMovement(), toBlade,
-                tune("catch.advancing_dot_threshold", 0.08),
-                tune("catch.advancing_refund_fraction", 0.35),
-                tune("catch.stationary_refund_fraction", 0.15));
-        queuePendingCatch(sp, sl, refund);
+        double refund = catchRefundFraction();
+        ctx.refundAbility(sp, RelicType.BLIGHT_SCYTHE.ability2CooldownKey, refund);
+        sl.playSound(null, sp.getX(), sp.getY(), sp.getZ(),
+                SoundEvents.ANVIL_PLACE, SoundSource.PLAYERS, 0.65f, 1.5f);
         sl.sendParticles(ParticleTypes.ITEM_SLIME, b.pos.x, b.pos.y, b.pos.z,
                 8, 0.2, 0.2, 0.2, 0.02);
-    }
-
-    private void queuePendingCatch(ServerPlayer sp, ServerLevel sl, double refundFraction) {
-        long nowTick = ctx.serverTick(sl);
-        int recovery = Math.max(0, tuneInt("catch.recovery_ticks", 7));
-        pendingCatch.put(sp.getUUID(), new PendingCatch(refundFraction, nowTick + recovery));
-    }
-
-    private void tickPendingCatches(MinecraftServer server, long nowTick) {
-        Iterator<Map.Entry<UUID, PendingCatch>> it = pendingCatch.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, PendingCatch> entry = it.next();
-            PendingCatch pending = entry.getValue();
-            if (nowTick < pending.resolveTick) continue;
-            it.remove();
-            double fraction = pending.resolve(nowTick);
-            if (fraction <= 0.0) continue;
-            ServerPlayer owner = server.getPlayerList().getPlayer(entry.getKey());
-            if (owner == null) continue;
-            ctx.refundAbility(owner, RelicType.BLIGHT_SCYTHE.ability2CooldownKey, fraction);
-            if (owner.level() instanceof ServerLevel sl) {
-                sl.playSound(null, owner.getX(), owner.getY(), owner.getZ(),
-                        SoundEvents.ANVIL_PLACE, SoundSource.PLAYERS, 0.65f, 1.5f);
-            }
-            String pct = Math.round(fraction * 100.0) + "%";
-            owner.sendSystemMessage(Component.literal("Catch! -" + pct)
-                    .withStyle(ChatFormatting.DARK_GREEN), true);
-        }
+        String pct = Math.round(refund * 100.0) + "%";
+        sp.sendSystemMessage(Component.literal("Catch! -" + pct)
+                .withStyle(ChatFormatting.DARK_GREEN), true);
     }
 
     private void despawnLost(ServerPlayer owner, Boomerang b) {
@@ -754,14 +738,9 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     }
 
     private float executeDamage(int stacks, boolean boss) {
-        int s = clampStacks(stacks);
-        double raw = switch (s) {
-            case 0 -> tune("execute.damage_0", 2.0);
-            case 1 -> tune("execute.damage_1", 4.0);
-            case 2 -> tune("execute.damage_2", 5.5);
-            default -> tune("execute.damage_3", 7.0);
-        };
-        return capExecuteDamage((float) raw, boss, (float) tune("execute.boss_cap", 8.0));
+        // 3.0 + 1.5 per Blight stack, capped at 8.0 on bosses.
+        return capExecuteDamage(executeDamageForStacks(stacks), boss,
+                (float) tune("execute.boss_cap", 8.0));
     }
 
     /** Return-pass only sustain: 1.5 first hit, 0.75 per extra target, capped at 4.0. */

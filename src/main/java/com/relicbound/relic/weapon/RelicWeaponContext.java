@@ -11,6 +11,7 @@ import com.mojang.math.Transformation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -125,6 +126,37 @@ import java.util.concurrent.ConcurrentHashMap;
  * in the redesign (no offhand) — reflect that in tooltips and
  * {@code shouldCancelMeleeAttack}/offhand expectations.</p>
  *
+ * <h2>MC 26.2 client tooltip &amp; Shift check — verified via javap</h2>
+ * <ul>
+ *   <li><b>Item tooltip callback</b>
+ *       {@code net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback}:
+ *       {@code static final Event<ItemTooltipCallback> EVENT};
+ *       {@code void getTooltip(ItemStack stack, Item.TooltipContext context,
+ *       TooltipFlag flag, List<Component> lines)}. Register with
+ *       {@code ItemTooltipCallback.EVENT.register((stack, context, flag, lines) -> ...)}.</li>
+ *   <li><b>TooltipFlag</b> {@code net.minecraft.world.item.TooltipFlag}:
+ *       {@code boolean isAdvanced()} and {@code boolean isCreative()};
+ *       constants {@code TooltipFlag.NORMAL} and {@code TooltipFlag.ADVANCED}
+ *       (both {@code TooltipFlag.Default}).</li>
+ *   <li><b>Item.TooltipContext</b> {@code net.minecraft.world.item.Item.TooltipContext}:
+ *       {@code registries()}, {@code tickRate()},
+ *       {@code mapData(MapId)}, {@code isPeaceful()}, static
+ *       {@code of(Level)}, {@code of(HolderLookup.Provider)}, and
+ *       {@code Item.TooltipContext.EMPTY}.</li>
+ *   <li><b>Shift key in 26.2</b>: {@code net.minecraft.client.Minecraft} has
+ *       {@code public boolean hasShiftDown()} (instance method; use
+ *       {@code Minecraft.getInstance().hasShiftDown()}). There is NO
+ *       {@code Screen.hasShiftDown()} in 26.2. Low-level fallback:
+ *       {@code InputConstants.isKeyDown(Minecraft.getInstance().getWindow(),
+ *       InputConstants.KEY_LSHIFT)} (or {@code KEY_RSHIFT}).</li>
+ *   <li><b>Outgoing melee damage / hurtServer</b>:
+ *       {@code LivingEntity.hurtServer(ServerLevel, DamageSource, float)} is the
+ *       target; source type check is
+ *       {@code source.typeHolder().unwrapKey().orElse(null) == DamageTypes.PLAYER_ATTACK}
+ *       and attacker is {@code source.getEntity()}. Ability sub-hits are guarded
+ *       by {@link #isInternalAbilityHit()}.</li>
+ * </ul>
+ *
  * <h2>Soft-dep OPAC 0.34.1 — verified</h2>
  * <p>{@code OpenPACServerAPI.get(MinecraftServer)},
  * {@code getPartyManager()}, {@code IPartyManagerAPI.getPartyByMember(UUID)},
@@ -138,6 +170,30 @@ public final class RelicWeaponContext {
     public static final int MAX_STEP_ITERATIONS = 4096;
     /** Shared cross-weapon displacement lockout: 1.5s = 30 ticks. */
     public static final long DISPLACEMENT_LOCKOUT_TICKS = 30L;
+    /** Beam particle stride and hard point cap. */
+    public static final double BEAM_STRIDE = 0.75;
+    public static final int MAX_BEAM_POINTS = 40;
+
+    /**
+     * Marks damage packets emitted by the shared ability helpers so the
+     * outgoing-melee mixin never re-enters {@code modifyOutgoingMeleeDamage}.
+     */
+    private static final ThreadLocal<Boolean> INTERNAL_ABILITY_HIT =
+            ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    public static boolean isInternalAbilityHit() {
+        return Boolean.TRUE.equals(INTERNAL_ABILITY_HIT.get());
+    }
+
+    private static boolean withInternalAbilityHit(java.util.function.BooleanSupplier action) {
+        boolean previous = Boolean.TRUE.equals(INTERNAL_ABILITY_HIT.get());
+        INTERNAL_ABILITY_HIT.set(Boolean.TRUE);
+        try {
+            return action.getAsBoolean();
+        } finally {
+            INTERNAL_ABILITY_HIT.set(previous);
+        }
+    }
 
     private static final TagKey<net.minecraft.world.entity.EntityType<?>> BOSSES =
             TagKey.create(Registries.ENTITY_TYPE,
@@ -195,7 +251,7 @@ public final class RelicWeaponContext {
         relics.refundAbility(sp, key, fraction);
     }
 
-    public void refundAbilityToFloor(ServerPlayer sp, String key, double fraction, int floorSecs) {
+    public void refundAbilityToFloor(ServerPlayer sp, String key, double fraction, double floorSecs) {
         relics.refundAbilityToFloor(sp, key, fraction, floorSecs);
     }
 
@@ -224,6 +280,27 @@ public final class RelicWeaponContext {
         // R abilities and passives only dispatch from the main hand: an offhand
         // mythic must never upgrade the main-hand base relic.
         return relics.isMythicStack(sp.getMainHandItem());
+    }
+
+    /**
+     * Relic-aware mythic check. Main hand wins when it holds the target relic;
+     * the Soulreaper Bow may also be fired from the offhand while the main hand
+     * is not a relic.
+     */
+    public boolean isMythicStack(ServerPlayer sp, RelicType rt) {
+        if (sp == null || rt == null) return false;
+        ItemStack main = sp.getMainHandItem();
+        if (relics.getRelicType(main) == rt && relics.isMythicStack(main)) return true;
+        if (rt == RelicType.SOULREAPER_BOW && relics.getRelicType(main) == null) {
+            ItemStack off = sp.getOffhandItem();
+            return relics.getRelicType(off) == rt && relics.isMythicStack(off);
+        }
+        return false;
+    }
+
+    /** Coalesced action-bar feedback (priority 3 error > 2 ability > 1 proc). */
+    public void sendCombatFeedback(ServerPlayer sp, Component msg, int priority) {
+        relics.sendCombatFeedback(sp, msg, priority);
     }
 
     public RelicType heldRelic(ServerPlayer sp) {
@@ -332,8 +409,10 @@ public final class RelicWeaponContext {
     public boolean dealPhysical(ServerPlayer sp, ServerLevel sl, LivingEntity victim,
                                 float dmg, boolean clearIFrames) {
         if (sp == null || sl == null || victim == null || dmg <= 0) return false;
-        if (clearIFrames) victim.invulnerableTime = 0;
-        return victim.hurtServer(sl, sl.damageSources().playerAttack(sp), dmg);
+        return withInternalAbilityHit(() -> {
+            if (clearIFrames) victim.invulnerableTime = 0;
+            return victim.hurtServer(sl, sl.damageSources().playerAttack(sp), dmg);
+        });
     }
 
     /**
@@ -344,8 +423,10 @@ public final class RelicWeaponContext {
     public boolean dealArmorPiercing(ServerPlayer sp, ServerLevel sl, LivingEntity victim,
                                      float dmg, boolean clearIFrames) {
         if (sp == null || sl == null || victim == null || dmg <= 0) return false;
-        if (clearIFrames) victim.invulnerableTime = 0;
-        return victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), dmg);
+        return withInternalAbilityHit(() -> {
+            if (clearIFrames) victim.invulnerableTime = 0;
+            return victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), dmg);
+        });
     }
 
     /**
@@ -358,20 +439,22 @@ public final class RelicWeaponContext {
     public boolean dealSoulBeam(ServerPlayer sp, ServerLevel sl, LivingEntity victim,
                                 float dmg, Vec3 sourcePos, boolean clearIFrames) {
         if (sp == null || sl == null || victim == null || dmg <= 0) return false;
-        if (isTargetBlockingFrom(victim, sourcePos)) {
-            ItemStack shield = victim.getItemBlockingWith();
-            if (shield != null && !shield.isEmpty()) {
-                shield.hurtAndBreak(Math.max(1, (int) Math.ceil(dmg * 0.4f)),
-                        victim, victim.getUsedItemHand());
+        return withInternalAbilityHit(() -> {
+            if (isTargetBlockingFrom(victim, sourcePos)) {
+                ItemStack shield = victim.getItemBlockingWith();
+                if (shield != null && !shield.isEmpty()) {
+                    shield.hurtAndBreak(Math.max(1, (int) Math.ceil(dmg * 0.4f)),
+                            victim, victim.getUsedItemHand());
+                }
+                sl.playSound(null, victim.blockPosition(), SoundEvents.SHIELD_BLOCK.value(),
+                        SoundSource.PLAYERS, 1.0f, 0.8f);
+                if (clearIFrames) victim.invulnerableTime = 0;
+                return victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), dmg * 0.4f);
             }
-            sl.playSound(null, victim.blockPosition(), SoundEvents.SHIELD_BLOCK.value(),
-                    SoundSource.PLAYERS, 1.0f, 0.8f);
+            DamageSource source = soulBeamSource(sl, sp);
             if (clearIFrames) victim.invulnerableTime = 0;
-            return victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), dmg * 0.4f);
-        }
-        DamageSource source = soulBeamSource(sl, sp);
-        if (clearIFrames) victim.invulnerableTime = 0;
-        return victim.hurtServer(sl, source, dmg);
+            return victim.hurtServer(sl, source, dmg);
+        });
     }
 
     public boolean isTargetBlockingFrom(LivingEntity victim, Vec3 sourcePos) {
@@ -401,12 +484,18 @@ public final class RelicWeaponContext {
     // Shared geometry
     // ------------------------------------------------------------------
 
-    public LivingEntity findAimTarget(ServerPlayer sp, double range, double cone) {
+    /**
+     * True 3D angular cone aim test. {@code cone} is the total cone angle in
+     * radians (so 1.2 rad is a ~68° cone, ~34° half-angle). Targets within 3b
+     * get a small angular tolerance so close-range aiming feels responsive.
+     */
+    public LivingEntity findAimTarget(ServerPlayer sp, double range, double coneRadians) {
         ServerLevel sl = (ServerLevel) sp.level();
         Vec3 eye = sp.getEyePosition();
         Vec3 look = sp.getLookAngle();
         if (look.lengthSqr() < 1.0E-6) return null;
         look = look.normalize();
+        double halfAngle = Math.min(Math.PI * 0.49, Math.max(0.15, coneRadians * 0.5));
         AABB area = new AABB(
                 sp.getX() - range, sp.getY() - 3.0, sp.getZ() - range,
                 sp.getX() + range, sp.getY() + 4.0, sp.getZ() + range);
@@ -416,15 +505,22 @@ public final class RelicWeaponContext {
                 e -> e.isAlive() && !relics.isFriendly(sp, e))) {
             Vec3 center = e.getBoundingBox().getCenter();
             Vec3 to = center.subtract(eye);
-            double along = to.dot(look);
-            if (along < 0.5 || along > range) continue;
-            Vec3 closest = eye.add(look.scale(along));
-            double perp = closest.distanceTo(center);
-            if (perp > cone) continue;
+            double dist = to.length();
+            if (dist > range || dist < 0.5) continue;
+            Vec3 dir = to.scale(1.0 / dist);
+            double effectiveHalf = halfAngle;
+            if (dist <= 3.0) {
+                // Slight close-range tolerance (one body-width effectively).
+                effectiveHalf = Math.min(Math.PI * 0.49, effectiveHalf + Math.toRadians(18.0));
+            }
+            double dot = Math.max(-1.0, Math.min(1.0, dir.dot(look)));
+            if (dot < Math.cos(effectiveHalf)) continue;
             BlockHitResult los = sl.clip(new ClipContext(eye, center,
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, sp));
             if (los.getType() != HitResult.Type.MISS) continue;
-            double score = along + perp * 2.0;
+            double angle = Math.acos(dot);
+            // Score by smallest angular error first, then closest distance.
+            double score = angle * 10.0 + dist;
             if (score < bestScore) {
                 bestScore = score;
                 best = e;
@@ -502,8 +598,26 @@ public final class RelicWeaponContext {
         if (p.y <= sl.getMinY() + 1.0) return false;
         BlockPos feet = BlockPos.containing(p);
         if (isHazard(sl, feet) || isHazard(sl, feet.above())) return false;
+        if (!hasSupportWithin(sl, p, 1.5)) return false;
         Vec3 delta = p.subtract(sp.position());
         return sl.noCollision(sp, sp.getBoundingBox().move(delta));
+    }
+
+    /** Requires a solid block directly below or within {@code maxDrop} blocks. */
+    public boolean hasSupportWithin(ServerLevel sl, Vec3 p, double maxDrop) {
+        if (sl == null || p == null) return false;
+        BlockPos origin = BlockPos.containing(p);
+        int maxBlocks = (int) Math.ceil(Math.max(0.0, maxDrop)) + 1;
+        for (int dy = 1; dy <= maxBlocks; dy++) {
+            BlockPos below = origin.below(dy);
+            if (!sl.hasChunkAt(below)) continue;
+            BlockState state = sl.getBlockState(below);
+            var shape = state.getCollisionShape(sl, below);
+            if (shape.isEmpty()) continue;
+            double top = below.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
+            if (p.y - top <= maxDrop + 1.0E-4) return true;
+        }
+        return false;
     }
 
     public boolean isHazard(ServerLevel sl, BlockPos pos) {
@@ -545,15 +659,25 @@ public final class RelicWeaponContext {
     public void beam(ServerLevel sl, Vec3 from, Vec3 to,
                      net.minecraft.core.particles.ParticleOptions primary,
                      net.minecraft.core.particles.ParticleOptions secondary) {
+        if (sl == null || from == null || to == null) return;
         double dist = from.distanceTo(to);
-        int steps = Math.max(2, (int) (dist * 3));
+        int steps = Math.min(MAX_BEAM_POINTS,
+                Math.max(2, (int) Math.round(dist / BEAM_STRIDE)));
+        // Batch the primary line into evenly spaced points; only every third
+        // point gets the outer particle so overlapping duplicates are reduced.
+        Vec3 prev = null;
         for (int i = 0; i <= steps; i++) {
             double t = i / (double) steps;
             Vec3 p = from.lerp(to, t);
             sl.sendParticles(primary, p.x, p.y, p.z, 1, 0.0, 0.0, 0.0, 0.0);
-            if (i % 2 == 0) {
+            if (i % 3 == 0) {
                 sl.sendParticles(secondary, p.x, p.y, p.z, 1, 0.02, 0.02, 0.02, 0.0);
             }
+            prev = p;
+        }
+        if (prev != null && steps % 3 != 0) {
+            // Keep the beam's endpoint crisp without adding per-step chatter.
+            sl.sendParticles(secondary, to.x, to.y, to.z, 1, 0.02, 0.02, 0.02, 0.0);
         }
     }
 

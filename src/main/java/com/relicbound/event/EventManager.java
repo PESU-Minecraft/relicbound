@@ -5,6 +5,7 @@ import com.relicbound.relic.RelicType;
 import com.relicbound.tournament.TournamentManager;
 import com.relicbound.net.RelicboundHudPayload;
 import com.relicbound.util.ContentTargets;
+import com.relicbound.util.DiscordEventWebhook;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -14,6 +15,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderGetter;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -51,12 +53,15 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.Team;
@@ -98,13 +103,33 @@ public class EventManager {
     // Event-specific state
     private BlockPos eventPos = null;
     private boolean mythicBossSpawned = false;
-    private boolean mythicBossEnraged = false;
     private boolean mythicDropUnlocked = false;
     private long mythicSpawnAtTick = 0;
     private UUID activeBossUuid = null;
+    private String activeBossName = "";
     private final Map<UUID, Integer> bloodMoonKills = new HashMap<>();
-    private final Map<UUID, Float> bossDamage = new HashMap<>();
+    private final Map<UUID, Double> bossDamageByPlayer = new HashMap<>();
     private final Map<UUID, String> bossDamagerNames = new HashMap<>();
+
+    // Telegraphed Boss Raid phases:
+    // 0 = Normal, 1 = 50% Shockwave + Minions triggered, 2 = 25% Enrage active.
+    private static final double BOSS_PHASE_ONE_THRESHOLD = 0.50;
+    private static final double BOSS_PHASE_TWO_THRESHOLD = 0.25;
+    private static final long BOSS_SHOCKWAVE_TELEGRAPH_TICKS = 40L;
+    private static final double BOSS_SHOCKWAVE_RADIUS = 6.0;
+    private static final long ENRAGE_BLAST_INTERVAL_TICKS = 240L;
+    private static final long ENRAGE_BLAST_TELEGRAPH_TICKS = 20L;
+    private static final double ENRAGE_BLAST_RADIUS = 4.5;
+    private static final DustParticleOptions SHOCKWAVE_DUST =
+            new DustParticleOptions(0xFFC24A, 1.05f);
+    private static final DustParticleOptions ENRAGE_DUST =
+            new DustParticleOptions(0xFF2A2A, 1.25f);
+    private int bossPhase = 0;
+    private long shockwaveAtTick = -1L;
+    private BlockPos shockwaveCenter = null;
+    private long hazardBlastAtTick = -1L;
+    private BlockPos hazardBlastCenter = null;
+    private long nextEnrageBlastTick = 0L;
 
     private Item scavengerItem = null;
     private int scavengerCount = 0;
@@ -158,6 +183,27 @@ public class EventManager {
 
     public EventKind getActiveEvent() {
         return activeEvent;
+    }
+
+    /**
+     * Maps a boss health fraction (0..1) to its raid phase:
+     * 0 = Normal (&gt; 50%), 1 = 50% Shockwave + Minions, 2 = 25% Enrage.
+     */
+    public static int bossPhaseForHealthFraction(double healthFraction) {
+        if (Double.isNaN(healthFraction)) return 0;
+        if (healthFraction <= BOSS_PHASE_TWO_THRESHOLD) return 2;
+        if (healthFraction <= BOSS_PHASE_ONE_THRESHOLD) return 1;
+        return 0;
+    }
+
+    /** Current phase of the active boss (0 normal, 1 shockwave, 2 enrage). */
+    public int getBossPhase() {
+        return bossPhase;
+    }
+
+    /** Read-only snapshot of damage per player for the active boss. */
+    public Map<UUID, Double> getBossDamageByPlayer() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(bossDamageByPlayer));
     }
 
     public boolean isBountyActive() {
@@ -229,6 +275,7 @@ public class EventManager {
         long tick = server.getTickCount();
         servicePendingItemSweep(server, tick);
         tickPendingBlackoutRestores(server);
+        tickActiveBossPhases(server, tick);
         if (nextAutoEventTick < 0) {
             scheduleNextEvent(server);
         }
@@ -426,6 +473,284 @@ public class EventManager {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Telegraphed Boss Raid phases
+    // ------------------------------------------------------------------
+
+    private void tickActiveBossPhases(MinecraftServer server, long tick) {
+        if (activeBossUuid == null) return;
+        if (activeEvent != EventKind.BOSS_RAID && activeEvent != EventKind.MYTHIC_BOSS_RAID) return;
+        ServerLevel overworld = server.overworld();
+        if (!(overworld.getEntity(activeBossUuid) instanceof LivingEntity boss) || !boss.isAlive()) {
+            return;
+        }
+
+        float maxHp = Math.max(1.0f, boss.getMaxHealth());
+        double healthFraction = Math.max(0.0, Math.min(1.0, boss.getHealth() / (double) maxHp));
+        int wantedPhase = bossPhaseForHealthFraction(healthFraction);
+        if (bossPhase < 1 && wantedPhase >= 1) {
+            triggerBossPhaseOne(server, overworld, boss, tick);
+        }
+        if (bossPhase < 2 && wantedPhase >= 2) {
+            triggerBossPhaseTwo(server, overworld, boss, tick);
+        }
+
+        if (bossPhase >= 2 && tick % 8L == 0L) {
+            emitEnragePulse(overworld, boss);
+        }
+
+        // Phase 1: 40t expanding warning ring (r = 6.0b, pulse every 4t),
+        // then a jumpable shockwave plus 3 thematic minions.
+        if (shockwaveCenter != null && shockwaveAtTick > 0L) {
+            long remaining = shockwaveAtTick - tick;
+            if (remaining > 0L) {
+                if (remaining % 4L == 0L) {
+                    double progress = 1.0 - remaining / (double) BOSS_SHOCKWAVE_TELEGRAPH_TICKS;
+                    double innerRadius = Math.max(1.0, BOSS_SHOCKWAVE_RADIUS
+                            * Math.max(0.0, Math.min(1.0, progress)));
+                    spawnWarningRing(overworld, shockwaveCenter, BOSS_SHOCKWAVE_RADIUS,
+                            SHOCKWAVE_DUST, 32);
+                    spawnWarningRing(overworld, shockwaveCenter, innerRadius,
+                            SHOCKWAVE_DUST, 16);
+                }
+            } else {
+                resolveBossShockwave(server, overworld, shockwaveCenter, tick);
+                shockwaveCenter = null;
+                shockwaveAtTick = -1L;
+            }
+        }
+
+        // Phase 2: every 12s (240t), a 20t-telegraphed 4.5b ground hazard blast.
+        if (bossPhase >= 2) {
+            if (nextEnrageBlastTick <= 0L) {
+                nextEnrageBlastTick = tick + ENRAGE_BLAST_INTERVAL_TICKS;
+            }
+            if (hazardBlastCenter == null
+                    && tick >= nextEnrageBlastTick - ENRAGE_BLAST_TELEGRAPH_TICKS) {
+                hazardBlastAtTick = nextEnrageBlastTick;
+                hazardBlastCenter = pickEnrageBlastCenter(server, overworld, boss).immutable();
+                overworld.playSound(null, hazardBlastCenter, SoundEvents.BEACON_POWER_SELECT,
+                        SoundSource.HOSTILE, 0.9f, 0.65f);
+                overworld.sendParticles(ENRAGE_DUST, hazardBlastCenter.getX() + 0.5,
+                        hazardBlastCenter.getY() + 0.3, hazardBlastCenter.getZ() + 0.5,
+                        24, ENRAGE_BLAST_RADIUS * 0.35, 0.1, ENRAGE_BLAST_RADIUS * 0.35, 0.02);
+            }
+            if (hazardBlastCenter != null) {
+                long remaining = hazardBlastAtTick - tick;
+                if (remaining > 0L) {
+                    if (remaining % 4L == 0L) {
+                        spawnWarningRing(overworld, hazardBlastCenter, ENRAGE_BLAST_RADIUS,
+                                ENRAGE_DUST, 28);
+                    }
+                } else {
+                    resolveEnrageBlast(server, overworld, hazardBlastCenter);
+                    hazardBlastCenter = null;
+                    hazardBlastAtTick = -1L;
+                    nextEnrageBlastTick = tick + ENRAGE_BLAST_INTERVAL_TICKS;
+                }
+            }
+        }
+    }
+
+    private void triggerBossPhaseOne(MinecraftServer server, ServerLevel level,
+                                     LivingEntity boss, long tick) {
+        bossPhase = 1;
+        shockwaveCenter = boss.blockPosition().immutable();
+        shockwaveAtTick = tick + BOSS_SHOCKWAVE_TELEGRAPH_TICKS;
+        broadcast(server, "⚠ Mythic Boss gathers destructive energy — move back!", ChatFormatting.RED);
+        level.playSound(null, boss.blockPosition(), SoundEvents.WITHER_SPAWN,
+                SoundSource.HOSTILE, 1.2f, 1.15f);
+        level.playSound(null, boss.blockPosition(), SoundEvents.BEACON_POWER_SELECT,
+                SoundSource.HOSTILE, 0.9f, 0.65f);
+        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
+                boss.getX(), boss.getY() + 1.0, boss.getZ(), 2, 0.5, 0.5, 0.5, 0.0);
+        spawnWarningRing(level, shockwaveCenter, BOSS_SHOCKWAVE_RADIUS, SHOCKWAVE_DUST, 32);
+    }
+
+    private void triggerBossPhaseTwo(MinecraftServer server, ServerLevel level,
+                                     LivingEntity boss, long tick) {
+        bossPhase = 2;
+        hazardBlastAtTick = -1L;
+        hazardBlastCenter = null;
+        nextEnrageBlastTick = tick + ENRAGE_BLAST_INTERVAL_TICKS;
+        boss.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 20 * 600, 2, false, false));
+        boss.addEffect(new MobEffectInstance(MobEffects.SPEED, 20 * 600, 1, false, false));
+        level.playSound(null, boss.blockPosition(), SoundEvents.WITHER_SPAWN,
+                SoundSource.HOSTILE, 1.4f, 0.85f);
+        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
+                boss.getX(), boss.getY() + 1.0, boss.getZ(), 3, 0.6, 0.6, 0.6, 0.0);
+        level.sendParticles(ENRAGE_DUST, boss.getX(), boss.getY() + 1.1, boss.getZ(),
+                40, 1.2, 1.2, 1.2, 0.08);
+        emitEnragePulse(level, boss);
+        broadcast(server, "🔥 Mythic Boss is ENRAGED!", ChatFormatting.RED);
+    }
+
+    private void emitEnragePulse(ServerLevel level, LivingEntity boss) {
+        level.sendParticles(ENRAGE_DUST, boss.getX(), boss.getY() + 1.1, boss.getZ(),
+                16, 0.65, 0.9, 0.65, 0.02);
+        level.sendParticles(ParticleTypes.CRIMSON_SPORE, boss.getX(), boss.getY() + 1.0, boss.getZ(),
+                8, 0.55, 0.75, 0.55, 0.02);
+        level.sendParticles(ParticleTypes.FLAME, boss.getX(), boss.getY() + 0.9, boss.getZ(),
+                6, 0.5, 0.6, 0.5, 0.01);
+    }
+
+    private void spawnWarningRing(ServerLevel level, BlockPos center, double radius,
+                                  DustParticleOptions dust, int points) {
+        double cx = center.getX() + 0.5;
+        double cy = center.getY() + 0.35;
+        double cz = center.getZ() + 0.5;
+        int count = Math.max(8, points);
+        for (int i = 0; i < count; i++) {
+            double angle = (Math.PI * 2.0 * i) / count;
+            double x = cx + Math.cos(angle) * radius;
+            double z = cz + Math.sin(angle) * radius;
+            level.sendParticles(dust, x, cy, z, 1, 0.0, 0.0, 0.0, 0.0);
+            if (i % 4 == 0) {
+                level.sendParticles(ParticleTypes.CRIT, x, cy + 0.1, z, 1, 0.0, 0.02, 0.0, 0.0);
+            }
+        }
+    }
+
+    private void resolveBossShockwave(MinecraftServer server, ServerLevel level,
+                                      BlockPos center, long tick) {
+        double cx = center.getX() + 0.5;
+        double cy = center.getY();
+        double cz = center.getZ() + 0.5;
+        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, cx, cy + 0.4, cz, 2, 0.6, 0.2, 0.6, 0.0);
+        level.sendParticles(ParticleTypes.FLAME, cx, cy + 0.25, cz, 90,
+                BOSS_SHOCKWAVE_RADIUS * 0.55, 0.15, BOSS_SHOCKWAVE_RADIUS * 0.55, 0.03);
+        level.sendParticles(ParticleTypes.CRIT, cx, cy + 0.4, cz, 70,
+                BOSS_SHOCKWAVE_RADIUS * 0.6, 0.2, BOSS_SHOCKWAVE_RADIUS * 0.6, 0.05);
+        level.playSound(null, center, SoundEvents.GENERIC_EXPLODE.value(),
+                SoundSource.HOSTILE, 1.4f, 0.7f);
+
+        double radiusSq = BOSS_SHOCKWAVE_RADIUS * BOSS_SHOCKWAVE_RADIUS;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.level() != level || !isEligible(p)) continue;
+            double dx = p.getX() - cx;
+            double dz = p.getZ() - cz;
+            if (dx * dx + dz * dz > radiusSq) continue;
+            double dy = p.getY() - cy;
+            if (Math.abs(dy) > 2.0) continue;
+            // Jumpable: leaving the ground above the wave plane clears it.
+            if (!p.onGround() && dy > 0.5) continue;
+            if (!hasLineOfSight(level, p, cx, cy + 1.0, cz)) continue;
+            p.hurtServer(level, level.damageSources().magic(), 5.0f);
+            double len = Math.sqrt(dx * dx + dz * dz);
+            double nx = len < 0.001 ? 0.0 : dx / len;
+            double nz = len < 0.001 ? 1.0 : dz / len;
+            p.push(nx * 1.15, 0.45, nz * 1.15);
+            p.hurtMarked = true;
+        }
+
+        boolean mythic = activeEvent == EventKind.MYTHIC_BOSS_RAID;
+        spawnBossMinions(server, level, center, mythic);
+    }
+
+    private void spawnBossMinions(MinecraftServer server, ServerLevel level,
+                                  BlockPos center, boolean mythic) {
+        for (int i = 0; i < 3; i++) {
+            double angle = (Math.PI * 2.0 * i) / 3.0 + random.nextDouble() * 0.4;
+            double dist = 2.0 + random.nextDouble() * 2.0;
+            int x = center.getX() + (int) Math.round(Math.cos(angle) * dist);
+            int z = center.getZ() + (int) Math.round(Math.sin(angle) * dist);
+            level.getChunk(x >> 4, z >> 4);
+            int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+            if (y <= level.getMinY()) y = Math.max(level.getMinY(), center.getY());
+
+            LivingEntity minion = null;
+            if (mythic) {
+                if (i == 1) {
+                    minion = EntityTypes.BLAZE.create(level, EntitySpawnReason.EVENT);
+                } else {
+                    minion = EntityTypes.WITHER_SKELETON.create(level, EntitySpawnReason.EVENT);
+                }
+            } else {
+                if (i == 0) {
+                    minion = EntityTypes.ZOMBIE.create(level, EntitySpawnReason.EVENT);
+                } else if (i == 1) {
+                    minion = EntityTypes.SKELETON.create(level, EntitySpawnReason.EVENT);
+                } else {
+                    minion = EntityTypes.SPIDER.create(level, EntitySpawnReason.EVENT);
+                }
+            }
+            if (minion == null) continue;
+            minion.setPos(x + 0.5, y, z + 0.5);
+            minion.setCustomName(Component.literal(mythic ? "Mythic Minion" : "Boss Minion")
+                    .withStyle(ChatFormatting.DARK_RED, ChatFormatting.BOLD));
+            minion.setCustomNameVisible(true);
+            if (minion instanceof net.minecraft.world.entity.Mob mob) {
+                mob.setPersistenceRequired();
+                ServerPlayer nearest = nearestEligiblePlayer(server, level, minion);
+                if (nearest != null) mob.setTarget(nearest);
+            }
+            minion.addEffect(new MobEffectInstance(MobEffects.GLOWING, 20 * 30, 0, false, false));
+            level.addFreshEntity(minion);
+            eventGuardUuids.add(minion.getUUID());
+        }
+        writeEventMarker(server);
+    }
+
+    private BlockPos pickEnrageBlastCenter(MinecraftServer server, ServerLevel level,
+                                           LivingEntity boss) {
+        ServerPlayer nearest = nearestEligiblePlayer(server, level, boss);
+        if (nearest != null) {
+            return nearest.blockPosition();
+        }
+        return boss.blockPosition();
+    }
+
+    private ServerPlayer nearestEligiblePlayer(MinecraftServer server, ServerLevel level,
+                                               LivingEntity origin) {
+        ServerPlayer nearest = null;
+        double best = Double.MAX_VALUE;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.level() != level || !isEligible(p)) continue;
+            double d = p.distanceToSqr(origin);
+            if (d < best) {
+                best = d;
+                nearest = p;
+            }
+        }
+        return nearest;
+    }
+
+    private void resolveEnrageBlast(MinecraftServer server, ServerLevel level,
+                                    BlockPos center) {
+        double cx = center.getX() + 0.5;
+        double cy = center.getY();
+        double cz = center.getZ() + 0.5;
+        level.sendParticles(ParticleTypes.EXPLOSION_EMITTER, cx, cy + 0.4, cz, 2, 0.5, 0.2, 0.5, 0.0);
+        level.sendParticles(ENRAGE_DUST, cx, cy + 0.3, cz, 70,
+                ENRAGE_BLAST_RADIUS * 0.55, 0.2, ENRAGE_BLAST_RADIUS * 0.55, 0.05);
+        level.sendParticles(ParticleTypes.FLAME, cx, cy + 0.25, cz, 45,
+                ENRAGE_BLAST_RADIUS * 0.5, 0.15, ENRAGE_BLAST_RADIUS * 0.5, 0.04);
+        level.playSound(null, center, SoundEvents.GENERIC_EXPLODE.value(),
+                SoundSource.HOSTILE, 1.3f, 0.8f);
+
+        double radiusSq = ENRAGE_BLAST_RADIUS * ENRAGE_BLAST_RADIUS;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.level() != level || !isEligible(p)) continue;
+            double dx = p.getX() - cx;
+            double dz = p.getZ() - cz;
+            if (dx * dx + dz * dz > radiusSq) continue;
+            if (Math.abs(p.getY() - cy) > 2.0) continue;
+            if (!hasLineOfSight(level, p, cx, cy + 1.0, cz)) continue;
+            p.hurtServer(level, level.damageSources().magic(), 6.0f);
+            p.push(dx * 0.12, 0.3, dz * 0.12);
+            p.hurtMarked = true;
+        }
+    }
+
+    private static boolean hasLineOfSight(ServerLevel level, ServerPlayer player,
+                                          double tx, double ty, double tz) {
+        Vec3 from = player.getEyePosition();
+        Vec3 to = new Vec3(tx, ty, tz);
+        var hit = level.clip(new ClipContext(from, to,
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+        return hit.getType() == HitResult.Type.MISS;
+    }
+
     private void tickBossBar(MinecraftServer server, String label, long remSec) {
         ServerLevel overworld = server.overworld();
         if (activeBossUuid != null && overworld.getEntity(activeBossUuid) instanceof LivingEntity boss && boss.isAlive()) {
@@ -447,15 +772,6 @@ public class EventManager {
                         boss.getX(), boss.getY() + 1.0, boss.getZ(), 4, 0.5, 0.7, 0.5, 0.0);
             }
             float pct = Math.max(0f, Math.min(1f, boss.getHealth() / boss.getMaxHealth()));
-            // 50% HP Enrage phase for Mythic Boss
-            if (activeEvent == EventKind.MYTHIC_BOSS_RAID && !mythicBossEnraged && pct <= 0.5f) {
-                mythicBossEnraged = true;
-                boss.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 20 * 600, 2, false, false));
-                boss.addEffect(new MobEffectInstance(MobEffects.SPEED, 20 * 600, 1, false, false));
-                overworld.sendParticles(ParticleTypes.EXPLOSION_EMITTER, boss.getX(), boss.getY() + 1.0, boss.getZ(), 2, 0.5, 0.5, 0.5, 0.0);
-                overworld.playSound(null, boss.blockPosition(), SoundEvents.WITHER_SPAWN, SoundSource.HOSTILE, 1.0f, 1.1f);
-                broadcast(server, "THE MYTHIC BOSS IS ENRAGED (50% HP)! Watch out!", ChatFormatting.DARK_PURPLE);
-            }
             bossBar.setName(Component.literal(label + " at " + fmtPos(boss.blockPosition()) + " — HP: " + (int) boss.getHealth() + "/" + (int) boss.getMaxHealth() + " (" + formatTime(remSec) + ")").withStyle(ChatFormatting.DARK_RED, ChatFormatting.BOLD));
             bossBar.setProgress(pct);
         } else {
@@ -570,12 +886,18 @@ public class EventManager {
         activeEvent = kind;
         long tick = server.getTickCount();
         bloodMoonKills.clear();
-        bossDamage.clear();
+        bossDamageByPlayer.clear();
         bossDamagerNames.clear();
         activeBossUuid = null;
+        activeBossName = "";
+        bossPhase = 0;
+        shockwaveAtTick = -1L;
+        shockwaveCenter = null;
+        hazardBlastAtTick = -1L;
+        hazardBlastCenter = null;
+        nextEnrageBlastTick = 0L;
         lastBossPos = null;
         mythicBossSpawned = false;
-        mythicBossEnraged = false;
         mythicDropUnlocked = false;
         eventBlocks.clear();
         eventPos = null;
@@ -594,6 +916,7 @@ public class EventManager {
                 eventEndTick = tick + 15 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("BLOOD MOON"), BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
                 broadcast(server, "A BLOOD MOON rises! Hostile mobs are enraged and drop 2x loot for 15 minutes. Top slayer wins a Relic Shard!", ChatFormatting.RED);
+                DiscordEventWebhook.postBloodMoon(true);
             }
             case BLACKOUT -> {
                 eventEndTick = tick + 15 * 60 * 20;
@@ -644,11 +967,13 @@ public class EventManager {
                 eventPos = pickSafeSurfacePos(server.overworld());
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("MYTHIC BOSS INCOMING"), BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.NOTCHED_12);
                 broadcast(server, "MYTHIC BOSS RAID at " + fmtPos(eventPos) + " in " + (warnSec / 60) + " minutes! Gear up — guarantees a Server Relic if any are unclaimed!", ChatFormatting.LIGHT_PURPLE);
+                DiscordEventWebhook.postBossWarning("MYTHIC BOSS", Math.max(1, (warnSec + 59) / 60));
             }
             case MYTHIC_BLOOD_MOON -> {
                 eventEndTick = tick + 20 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("MYTHIC BLOOD MOON"), BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS);
                 broadcast(server, "MYTHIC BLOOD MOON! Mobs are hyper-enraged (Strength II + Speed II) for 20 minutes. Top slayer wins 3 Relic Shards + 12 Diamonds!", ChatFormatting.DARK_PURPLE);
+                DiscordEventWebhook.postBloodMoon(true);
             }
             case MYTHIC_SUPPLY_DROP -> {
                 mythicSpawnAtTick = tick + 60 * 20L; // 60s unlock timer
@@ -745,15 +1070,17 @@ public class EventManager {
         }
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!ServerPlayNetworking.canSend(p, RelicboundHudPayload.TYPE)) continue;
+            // Held-only relic HUD: stored inventory relics never advertise
+            // fake ability bars.
             RelicType rt = RelicboundMod.RELICS.getPrimaryRelic(p);
-            String rName = RelicboundMod.RELICS.getPrimaryRelicDisplayName(p);
+            String rName = rt != null ? RelicboundMod.RELICS.getPrimaryRelicDisplayName(p) : "";
             String a1 = rt != null ? rt.ability1Name : "";
             int a1Cd = rt != null ? RelicboundMod.RELICS.getCooldownRemainingSec(p, rt.ability1CooldownKey) : 0;
             int a1Max = rt != null ? RelicboundMod.RELICS.getEffectiveCooldownSec(p, rt, false) : 0;
             String a2 = rt != null ? rt.ability2Name : "";
             int a2Cd = rt != null ? RelicboundMod.RELICS.getCooldownRemainingSec(p, rt.ability2CooldownKey) : 0;
             int a2Max = rt != null ? RelicboundMod.RELICS.getEffectiveCooldownSec(p, rt, true) : 0;
-            String status = RelicboundMod.RELICS.getStatusLine(p);
+            String status = rt != null ? RelicboundMod.RELICS.getStatusLine(p) : "";
             ServerPlayNetworking.send(p, new RelicboundHudPayload(evTitle, evSub, rName,
                     a1, a1Cd, a1Max, a2, a2Cd, a2Max, status, eventKind));
         }
@@ -895,8 +1222,19 @@ public class EventManager {
         // purple Mythic bar is shown. Reflection stays optional/safe.
         suppressInternalBossBar(boss);
         activeBossUuid = boss.getUUID();
+        activeBossName = bossName;
+        bossPhase = 0;
+        bossDamageByPlayer.clear();
+        bossDamagerNames.clear();
+        shockwaveAtTick = -1L;
+        shockwaveCenter = null;
+        hazardBlastAtTick = -1L;
+        hazardBlastCenter = null;
+        nextEnrageBlastTick = 0L;
         writeEventMarker(server);
         broadcast(server, bossName + " spawned at " + fmtPos(eventPos) + " (" + (int) maxHp + " HP)!", nameColor);
+        DiscordEventWebhook.postBossSpawn(bossName,
+                (int) Math.floor(boss.getX()), (int) Math.floor(boss.getY()), (int) Math.floor(boss.getZ()));
     }
 
     private static String bossTitleFor(String entityId, boolean mythic) {
@@ -1619,6 +1957,8 @@ public class EventManager {
             if (RelicboundMod.RELICS.isMythicStack(stack)) {
                 broadcast(server, "MYTHIC DROP! " + deadPlayer.getName().getString()
                         + " fell carrying MYTHIC " + rt.displayName + " at " + fmtPos(dp) + "!", ChatFormatting.LIGHT_PURPLE);
+                DiscordEventWebhook.postMythicHolderChange(rt.displayName, "Unclaimed",
+                        "Dropped by " + deadPlayer.getName().getString());
             } else {
                 broadcast(server, deadPlayer.getName().getString()
                         + " fell carrying " + rt.displayName + " at " + fmtPos(dp) + "!", ChatFormatting.RED);
@@ -1636,7 +1976,7 @@ public class EventManager {
         if (activeBossUuid == null || damageTaken <= 0f) return;
         if (!entity.getUUID().equals(activeBossUuid)) return;
         if (!(source.getEntity() instanceof ServerPlayer sp) || !isEligible(sp)) return;
-        bossDamage.merge(sp.getUUID(), damageTaken, Float::sum);
+        bossDamageByPlayer.merge(sp.getUUID(), (double) damageTaken, Double::sum);
         bossDamagerNames.put(sp.getUUID(), sp.getName().getString());
     }
 
@@ -1659,7 +1999,7 @@ public class EventManager {
             credited = Math.min(incomingAmount, Math.max(1f, entity.getMaxHealth()));
         }
         if (credited <= 0f) return;
-        bossDamage.merge(sp.getUUID(), credited, Float::sum);
+        bossDamageByPlayer.merge(sp.getUUID(), (double) credited, Double::sum);
         bossDamagerNames.put(sp.getUUID(), sp.getName().getString());
     }
 
@@ -1678,11 +2018,16 @@ public class EventManager {
         if (activeBossUuid != null && entity.getUUID().equals(activeBossUuid)) {
             boolean mythic = (activeEvent == EventKind.MYTHIC_BOSS_RAID);
             float maxHp = Math.max(1.0f, entity.getMaxHealth());
+            String bossName = activeBossName != null && !activeBossName.isBlank()
+                    ? activeBossName
+                    : (entity.getCustomName() != null
+                            ? entity.getCustomName().getString()
+                            : (mythic ? "MYTHIC BOSS" : "RAID BOSS"));
 
-            List<Map.Entry<UUID, Float>> ranking = new ArrayList<>(bossDamage.entrySet());
-            ranking.sort(Map.Entry.<UUID, Float>comparingByValue().reversed());
+            List<Map.Entry<UUID, Double>> ranking = new ArrayList<>(bossDamageByPlayer.entrySet());
+            ranking.sort(Map.Entry.<UUID, Double>comparingByValue().reversed());
             ServerPlayer topDamager = null;
-            for (Map.Entry<UUID, Float> entry : ranking) {
+            for (Map.Entry<UUID, Double> entry : ranking) {
                 ServerPlayer candidate = server.getPlayerList().getPlayer(entry.getKey());
                 if (isEligible(candidate)) {
                     topDamager = candidate;
@@ -1690,17 +2035,45 @@ public class EventManager {
                 }
             }
 
+            // MVP is the top damage contributor; fall back to the killer when
+            // no player damage was recorded.
+            UUID mvpUuid = null;
+            String mvpName = "Unknown";
+            double mvpDamage = 0.0;
+            if (!ranking.isEmpty()) {
+                Map.Entry<UUID, Double> top = ranking.get(0);
+                mvpUuid = top.getKey();
+                mvpDamage = top.getValue();
+                ServerPlayer mvpOnline = server.getPlayerList().getPlayer(mvpUuid);
+                mvpName = mvpOnline != null
+                        ? mvpOnline.getName().getString()
+                        : bossDamagerNames.getOrDefault(mvpUuid, RelicboundMod.STATE.displayName(mvpUuid));
+            } else if (isEligible(killer)) {
+                mvpUuid = killer.getUUID();
+                mvpName = killer.getName().getString();
+            }
+
             // The killer gets full credit; if no eligible killer was resolved
             // (e.g. a DoT or a creative tester), the #1 damage dealer inherits
             // the kill rewards.
             ServerPlayer primary = isEligible(killer) ? killer : topDamager;
             if (primary != null) {
+                ServerPlayer creditedKiller = isEligible(killer) ? killer : primary;
+                if (creditedKiller != null) {
+                    RelicboundMod.STATE.recordBossKill(
+                            creditedKiller.getUUID(), creditedKiller.getName().getString());
+                }
+                if (mvpUuid != null) {
+                    RelicboundMod.STATE.recordBossMvp(mvpUuid, mvpName);
+                }
+                if (server != null) RelicboundMod.STATE.save(server);
                 giveOrDrop(primary, new ItemStack(Items.DIAMOND, mythic ? 16 : 8));
                 giveOrDrop(primary, new ItemStack(Items.GOLDEN_APPLE, mythic ? 4 : 2));
                 giveOrDrop(primary, RelicboundMod.RELICS.createShardStack(mythic ? 4 : 2));
                 boolean unlocked = RelicboundMod.STATE.areRelicsUnlocked(RelicboundMod.CONFIG);
                 if (unlocked) {
                     if (mythic && !RelicboundMod.STATE.getUnclaimedMythics().isEmpty()) {
+                        // giveSpecificMythic centralises the holder-change webhook post.
                         RelicboundMod.RELICS.awardUnclaimedMythic(server, primary);
                     } else if (RelicboundMod.RELICS.hasRelicAvailable()
                             && (mythic || random.nextDouble() < RelicboundMod.CONFIG.highStakesRelicDropChance)) {
@@ -1710,6 +2083,9 @@ public class EventManager {
                 broadcast(server, primary.getName().getString() + " slew the "
                         + (mythic ? "MYTHIC OVERLORD" : "RELICBOUND WARLORD") + "!", ChatFormatting.GOLD);
                 RelicboundMod.QUESTS.onBossDefeated(primary, mythic);
+            } else if (mvpUuid != null) {
+                RelicboundMod.STATE.recordBossMvp(mvpUuid, mvpName);
+                if (server != null) RelicboundMod.STATE.save(server);
             }
 
             // Clean top-3 damage breakdown.
@@ -1718,22 +2094,29 @@ public class EventManager {
                 broadcast(server, "No player damage was recorded.", ChatFormatting.GRAY);
             } else {
                 int shown = 0;
-                for (Map.Entry<UUID, Float> entry : ranking) {
+                for (Map.Entry<UUID, Double> entry : ranking) {
                     if (shown >= 3) break;
                     shown++;
                     String name = bossDamagerNames.getOrDefault(entry.getKey(), "Unknown");
-                    float dmg = entry.getValue();
+                    double dmg = entry.getValue();
                     double pct = Math.max(0.0, Math.min(100.0, dmg / maxHp * 100.0));
                     ChatFormatting color = shown == 1 ? ChatFormatting.GOLD : ChatFormatting.WHITE;
                     broadcast(server, " #" + shown + " " + name + " — " + String.format("%.1f", dmg)
                             + " dmg (" + String.format("%.1f", pct) + "%)", color);
                 }
             }
+            if (mvpUuid != null) {
+                broadcast(server, "★ BOSS MVP: " + mvpName + " — "
+                        + String.format("%.1f", mvpDamage) + " damage!", ChatFormatting.GOLD);
+            } else {
+                broadcast(server, "★ BOSS MVP: none recorded.", ChatFormatting.GRAY);
+            }
+            DiscordEventWebhook.postBossDefeated(bossName, mvpUuid != null ? mvpName : "No player");
 
             // Assist rewards: >= 10% of max HP. The primary/killer is skipped
             // because they already received the full kill reward above.
             float assistThreshold = maxHp * 0.10f;
-            for (Map.Entry<UUID, Float> entry : ranking) {
+            for (Map.Entry<UUID, Double> entry : ranking) {
                 if (entry.getValue() < assistThreshold) continue;
                 ServerPlayer p = server.getPlayerList().getPlayer(entry.getKey());
                 if (!isEligible(p)) continue;
@@ -1853,6 +2236,9 @@ public class EventManager {
     }
 
     public void finishCurrentEvent(MinecraftServer server, boolean silent) {
+        EventKind endingEvent = activeEvent;
+        boolean wasBloodMoon = endingEvent == EventKind.BLOOD_MOON
+                || endingEvent == EventKind.MYTHIC_BLOOD_MOON;
         if ((activeEvent == EventKind.BLOOD_MOON || activeEvent == EventKind.MYTHIC_BLOOD_MOON) && !silent && !bloodMoonKills.isEmpty()) {
             boolean mythic = (activeEvent == EventKind.MYTHIC_BLOOD_MOON);
             UUID top = bloodMoonKills.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
@@ -1900,6 +2286,13 @@ public class EventManager {
         }
         activeEvent = EventKind.NONE;
         activeBossUuid = null;
+        activeBossName = "";
+        bossPhase = 0;
+        shockwaveAtTick = -1L;
+        shockwaveCenter = null;
+        hazardBlastAtTick = -1L;
+        hazardBlastCenter = null;
+        nextEnrageBlastTick = 0L;
         eventPos = null;
         eventChestPos = null;
         kothHolder = null;
@@ -1910,8 +2303,11 @@ public class EventManager {
         structureHuntTarget = null;
         structureHuntBiome = false;
         bloodMoonKills.clear();
-        bossDamage.clear();
+        bossDamageByPlayer.clear();
         bossDamagerNames.clear();
+        if (wasBloodMoon) {
+            DiscordEventWebhook.postBloodMoon(false);
+        }
         // Clean end: terrain and event entities are already restored/removed,
         // so the crash marker must not survive into the next startup.
         deleteEventMarker(server);

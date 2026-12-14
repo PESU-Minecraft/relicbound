@@ -43,7 +43,14 @@ BOOT_SIDE_Y = range(26, 32)
 BOOT_SOLE_X = range(8, 12)
 BOOT_SOLE_Y = range(16, 20)
 GINREI_TEXTURE = ASSETS / "textures/item/reskin_ginrei_kojaku.png"
-GINREI_PULLING_2 = ASSETS / "models/item/reskin_ginrei_kojaku_pulling_2.json"
+GINREI_MODELS = ASSETS / "models/item"
+GINREI_BASES = {
+    "": 0.0,
+    "_pulling_0": 0.4,
+    "_pulling_1": 0.9,
+    "_pulling_2": 1.4,
+}
+GINREI_PULLING_2 = GINREI_MODELS / "reskin_ginrei_kojaku_pulling_2.json"
 WARHAMMER_MODELS = {"bloodfang_mace", "mythic_blackhand", "reskin_sulfuras"}
 HAND_SLOTS = {"thirdperson_righthand", "thirdperson_lefthand",
               "firstperson_righthand", "firstperson_lefthand"}
@@ -253,42 +260,99 @@ def validate_ginrei_texture(path: Path) -> None:
 
 
 def validate_ginrei_geometry(path: Path) -> None:
-    """Pulling-II must be a deep 3D voxel bow, not a stack of flat PNG planes."""
-    if not path.exists():
-        err(path, "missing Ginrei Kojaku pulling_2 model")
-        return
-    try:
-        data = json.loads(path.read_text())
-    except Exception as exc:  # noqa: BLE001
-        err(path, f"invalid Ginrei Kojaku pulling_2 JSON: {exc}")
-        return
-    elements = data.get("elements", [])
-    if len(elements) <= 40:
-        err(path, f"pulling_2 has only {len(elements)} cuboid elements; "
-                  f"expected > 40 for the 3D voxel bow")
-    zs = []
-    hub_z = []
-    for element in elements:
-        try:
-            frm, to = element["from"], element["to"]
-        except (KeyError, TypeError):
+    """Validate the flat-web bow plus decoupled Heilig Pfeil arrow pullback.
+
+    Wave B2 keeps the construct nearly flat while drawing: the hub flexes at
+    most 0.25 px (0.00 -> 0.04 -> 0.08 px) so the web never collapses inward,
+    while the Heilig Pfeil arrow nock pulls monotonically backward inside it
+    (0.40 -> 0.90 -> 1.40 px across the pulling states).
+    """
+    suffixes = ("", "_pulling_0", "_pulling_1", "_pulling_2")
+    pullbacks: list[tuple[str, float]] = []
+    arrow_nocks: list[tuple[str, float]] = []
+    for suffix in suffixes:
+        model_path = GINREI_MODELS / f"reskin_ginrei_kojaku{suffix}.json"
+        if not model_path.exists():
+            err(model_path, f"missing Ginrei Kojaku model ({model_path.name})")
             continue
-        zs.extend((frm[2], to[2]))
-        if str(element.get("name", "")).startswith("hub_"):
-            hub_z.append((frm[2] + to[2]) / 2.0)
-    # The hub is authored at z = 8 + pull, so its midpoint minus the arrow
-    # anchor (8) is the draw pullback. Keep it in the crisp 57% band.
-    if not hub_z:
-        err(path, "pulling_2 has no named hub_* cuboids; cannot measure draw pullback")
-    else:
+        try:
+            data = json.loads(model_path.read_text())
+        except Exception as exc:  # noqa: BLE001
+            err(model_path, f"invalid Ginrei Kojaku JSON: {exc}")
+            continue
+        elements = data.get("elements", [])
+        if not isinstance(elements, list) or len(elements) <= 40:
+            err(model_path, f"{model_path.stem} has only {len(elements) if isinstance(elements, list) else 0} "
+                            f"cuboid elements; expected > 40 for the 3D voxel bow")
+            elements = elements if isinstance(elements, list) else []
+        hub_z: list[float] = []
+        arrow_z: list[float] = []
+        zs: list[float] = []
+        for element in elements:
+            try:
+                frm, to = element["from"], element["to"]
+                if len(frm) != 3 or len(to) != 3:
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                continue
+            for axis in range(3):
+                for value in (frm[axis], to[axis]):
+                    if not isinstance(value, (int, float)) or isinstance(value, bool):
+                        err(model_path, f"element coordinate on axis {axis} is not numeric")
+                    elif not (-16.0 <= value <= 32.0):
+                        err(model_path, f"element coordinate {value} on axis {axis} "
+                                        f"outside [-16, 32]")
+            zs.extend((frm[2], to[2]))
+            name = str(element.get("name", ""))
+            if name.startswith("hub_"):
+                hub_z.append((frm[2] + to[2]) / 2.0)
+            if name.startswith("heilig_pfeil_"):
+                arrow_z.extend((frm[2], to[2]))
+        if not hub_z:
+            err(model_path, f"{model_path.stem} has no named hub_* cuboids; "
+                            f"cannot measure draw pullback")
+            continue
         pullback = max(hub_z) - 8.0
-        if pullback < 3.5 or pullback > 5.0:
-            err(path, f"pulling_2 hub pullback is {pullback:.2f} px; expected 3.5..5.0 px "
-                      f"(~57% of the old 7.5 px stretch)")
-    span = (max(zs) - min(zs)) if zs else 0.0
-    if span < 15.0:
-        err(path, f"pulling_2 total depth span is {span:.2f} px; the hub plus the "
-                  f"forward Heilig Pfeil arrow must span at least 15 px")
+        if pullback < -0.05 or pullback > 0.25:
+            err(model_path, f"{model_path.stem} hub pullback is {pullback:.2f} px; "
+                            f"expected <= 0.25 px flat-web flex")
+        pullbacks.append((suffix, max(0.0, pullback)))
+
+        expected_arrow = GINREI_BASES[suffix]
+        if expected_arrow > 0:
+            if not arrow_z:
+                err(model_path, f"{model_path.stem} has no heilig_pfeil_* cuboids")
+            else:
+                # The nock is the rearmost point of the arrow shaft/prisms in
+                # model +Z (the arrow projects forward toward -Z).
+                nock = max(arrow_z)
+                expected_nock = 8.0 + expected_arrow
+                if abs(nock - expected_nock) > 0.12:
+                    err(model_path, f"{model_path.stem} arrow nock z is {nock:.2f}; "
+                                    f"expected ~{expected_nock:.2f} (decoupled pullback "
+                                    f"{expected_arrow:.2f} px)")
+                arrow_nocks.append((suffix, nock))
+
+        if suffix == "_pulling_2":
+            span = (max(zs) - min(zs)) if zs else 0.0
+            if span < 15.0:
+                err(model_path, f"pulling_2 total depth span is {span:.2f} px; the hub "
+                                f"plus the forward Heilig Pfeil arrow must span at least 15 px")
+
+    if len(pullbacks) == len(suffixes):
+        for (prev_suffix, prev_pull), (next_suffix, next_pull) in zip(pullbacks, pullbacks[1:]):
+            if next_pull + 1e-6 < prev_pull:
+                err(path, f"hub pullback regresses from {prev_suffix or 'base'} "
+                          f"({prev_pull:.2f} px) to {next_suffix} ({next_pull:.2f} px)")
+        if max(p for _, p in pullbacks) < 0.04:
+            err(path, "Ginrei hub pullback never reaches the ~0.08 px draw flex; "
+                      "all pulling states are fully rigid")
+    if len(arrow_nocks) == 3:
+        for (prev_suffix, prev_nock), (next_suffix, next_nock) in zip(
+                arrow_nocks, arrow_nocks[1:]):
+            if next_nock + 1e-6 < prev_nock:
+                err(path, f"Heilig Pfeil arrow nock does not pull backward monotonically "
+                          f"from {prev_suffix} ({prev_nock:.2f}) to {next_suffix} ({next_nock:.2f})")
 
 
 def main() -> int:

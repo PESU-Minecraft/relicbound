@@ -27,7 +27,7 @@ public class RelicGameTest {
         helper.assertTrue(firstUid != null && !firstUid.isEmpty(), "first relic UID must be present");
         helper.assertTrue(secondUid != null && !secondUid.isEmpty(), "second relic UID must be present");
         helper.assertTrue(!firstUid.equals(secondUid), "relic instance UIDs must be unique");
-        helper.assertTrue(RelicTuning.w("phantom_blade").d("blink.target_range") == 8.0,
+        helper.assertTrue(RelicTuning.w("phantom_blade").d("blink.target_range") == 9.0,
                 "shipped tuning default must load");
         helper.succeed();
     }

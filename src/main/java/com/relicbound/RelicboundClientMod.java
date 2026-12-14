@@ -4,6 +4,7 @@ import com.relicbound.client.ArchitectScreen;
 import com.relicbound.quest.QuestScreen;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicManager;
+import com.relicbound.relic.RelicType;
 import com.relicbound.net.RelicboundHudPayload;
 import com.relicbound.net.QuestSyncPayload;
 import com.relicbound.net.ArchitectSyncPayload;
@@ -16,11 +17,13 @@ import com.relicbound.util.ModCheckRetryPolicy;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
@@ -30,9 +33,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -40,6 +45,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -79,6 +85,11 @@ public class RelicboundClientMod implements ClientModInitializer {
                 new KeyMapping("key.relicbound.relic_action", GLFW.GLFW_KEY_R, KeyMapping.Category.GAMEPLAY));
         openQuestsKey = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.relicbound.open_quests", GLFW.GLFW_KEY_J, KeyMapping.Category.GAMEPLAY));
+
+        // 5-Second Rule relic tooltip card: compact by default, exact details
+        // while Shift is held (verified MC 26.2 API: Minecraft#hasShiftDown()).
+        ItemTooltipCallback.EVENT.register((stack, context, flag, lines) ->
+                formatRelicTooltip(stack, lines));
 
         ClientPlayNetworking.registerGlobalReceiver(RelicboundHudPayload.TYPE, (payload, context) -> {
             context.client().execute(() -> {
@@ -226,44 +237,219 @@ public class RelicboundClientMod implements ClientModInitializer {
         int bottomY = screenH - 8;
 
         if (hasRelic) {
-            boolean hasA1 = hud.ability1Name() != null && !hud.ability1Name().isEmpty();
-            boolean hasA2 = hud.ability2Name() != null && !hud.ability2Name().isEmpty();
-            boolean hasStatus = hud.status() != null && !hud.status().isEmpty();
-            int abilityCount = (hasA1 ? 1 : 0) + (hasA2 ? 1 : 0);
-            int h = 18 + abilityCount * 14 + (hasStatus ? 12 : 0) + 3;
+            RelicType rt = hudRelicType(hud.relicName());
+            if (rt == null) {
+                rt = RelicType.fromStack(mc.player.getMainHandItem());
+                if (rt == null) rt = RelicType.fromStack(mc.player.getOffhandItem());
+                if (rt == null) {
+                    RelicType boots = RelicType.fromStack(mc.player.getItemBySlot(EquipmentSlot.FEET));
+                    if (boots == RelicType.ZEPHYR_BOOTS) rt = boots;
+                }
+            }
+            boolean mythic = hud.relicName().startsWith("MYTHIC ")
+                    || RelicType.isMythicStack(mc.player.getMainHandItem());
+            if (mythic && rt != null && !rt.hasRealMythic()) mythic = false;
+            int accent = mythic ? 0xFFFFD700 : (rt != null ? rt.argbColor() : 0xFFBB66FF);
 
-            int w = Math.max(160, font.width(hud.relicName()) + pad * 2);
-            if (hasStatus) w = Math.max(w, font.width(hud.status()) + pad * 2);
-            if (hasA1) w = Math.max(w, font.width(hud.ability1Name()) + pad * 2 + 38);
-            if (hasA2) w = Math.max(w, font.width(hud.ability2Name()) + pad * 2 + 38);
+            boolean showA1;
+            boolean showA2;
+            if (rt != null && rt.isCombat) {
+                // Combat relics: ability1Name is only the passive label — never
+                // draw a fake READY bar for it. One clean R-active bar + status.
+                showA1 = false;
+                showA2 = hud.ability2Name() != null && !hud.ability2Name().isEmpty();
+            } else if (rt == RelicType.ZEPHYR_BOOTS
+                    || rt == RelicType.FORGEHEART
+                    || rt == RelicType.ARCHITECT_SCEPTER) {
+                // Utility relic dual rows stay available only for these tools.
+                showA1 = hud.ability1Name() != null && !hud.ability1Name().isEmpty();
+                showA2 = hud.ability2Name() != null && !hud.ability2Name().isEmpty();
+            } else {
+                showA1 = hud.ability1Name() != null && !hud.ability1Name().isEmpty()
+                        && hud.ability1Max() > 0;
+                showA2 = hud.ability2Name() != null && !hud.ability2Name().isEmpty();
+            }
+            boolean hasStatus = hud.status() != null && !hud.status().isEmpty();
+            int abilityCount = (showA1 ? 1 : 0) + (showA2 ? 1 : 0);
+            int maxPanelW = Math.max(64, screenW - 16);
+
+            int desiredW = 160;
+            desiredW = Math.max(desiredW, font.width(hud.relicName()) + pad * 2);
+            if (hasStatus) desiredW = Math.max(desiredW,
+                    Math.min(font.width(hud.status()) + pad * 2, 280));
+            if (showA1) desiredW = Math.max(desiredW, font.width(hud.ability1Name()) + pad * 2 + 48);
+            if (showA2) desiredW = Math.max(desiredW, font.width(hud.ability2Name()) + pad * 2 + 48);
+
+            int w = Math.min(desiredW, maxPanelW);
+            int contentW = Math.max(20, w - pad * 2);
+            String header = fitText(font, hud.relicName(), contentW);
+            List<String> statusLines = hasStatus
+                    ? wrapText(font, hud.status(), contentW, 2)
+                    : List.of();
+            int h = 18 + abilityCount * 14 + statusLines.size() * 10 + 4;
 
             int x = screenW - w - 8;
-            int y = bottomY - h;
+            if (x + w > screenW - 4) x = screenW - w - 4;
+            if (x < 4) x = 4;
+            int y = Math.max(4, bottomY - h);
+
             g.fill(x, y, x + w, y + h, 0xAA101018);
-            g.fill(x, y, x + 2, y + h, 0xFFBB66FF);
-            g.text(font, hud.relicName(), x + pad, y + 4, 0xFFDDAAFF, true);
+            g.fill(x, y, x + 2, y + h, accent);
+            g.fill(x, y, x + w, y + 1, accent);
+            g.text(font, header, x + pad, y + 4, accent, true);
 
             int rowY = y + 17;
-            if (hasA1) rowY = drawAbility(g, font, hud.ability1Name(), hud.ability1Cd(), hud.ability1Max(), x, rowY, w, pad);
-            if (hasA2) rowY = drawAbility(g, font, hud.ability2Name(), hud.ability2Cd(), hud.ability2Max(), x, rowY, w, pad);
-            if (hasStatus) {
-                g.text(font, hud.status(), x + pad, rowY + 1, 0xFFB8B8C8, true);
+            if (showA1) rowY = drawAbility(g, font, hud.ability1Name(), hud.ability1Cd(),
+                    hud.ability1Max(), x, rowY, w, pad);
+            if (showA2) rowY = drawAbility(g, font, hud.ability2Name(), hud.ability2Cd(),
+                    hud.ability2Max(), x, rowY, w, pad);
+            for (String line : statusLines) {
+                g.text(font, line, x + pad, rowY + 1, 0xFFD8D8E8, true);
+                rowY += 10;
             }
             bottomY = y - 5;
         }
 
         if (hasEvent) {
-            int w = Math.max(font.width(hud.eventTitle()), font.width(hud.eventSubtitle())) + pad * 2;
+            int maxPanelW = Math.max(64, screenW - 16);
+            int desiredW = Math.max(font.width(hud.eventTitle()),
+                    font.width(hud.eventSubtitle())) + pad * 2;
+            int w = Math.min(Math.max(100, desiredW), maxPanelW);
+            int contentW = Math.max(20, w - pad * 2);
+            String title = fitText(font, hud.eventTitle(), contentW);
+            String subtitle = fitText(font, hud.eventSubtitle(), contentW);
             int x = screenW - w - 8;
-            int h = hud.eventSubtitle().isEmpty() ? 18 : 29;
-            int y = bottomY - h;
+            if (x + w > screenW - 4) x = screenW - w - 4;
+            if (x < 4) x = 4;
+            int h = subtitle.isEmpty() ? 18 : 29;
+            int y = Math.max(4, bottomY - h);
             g.fill(x, y, x + w, y + h, 0xAA101018);
             g.fill(x, y, x + 2, y + h, 0xFFFFAA00);
-            g.text(font, hud.eventTitle(), x + pad, y + 4, 0xFFFFCC44, true);
-            if (!hud.eventSubtitle().isEmpty()) {
-                g.text(font, hud.eventSubtitle(), x + pad, y + 15, 0xFFDDDDDD, true);
+            g.fill(x, y, x + w, y + 1, 0xFFFFAA00);
+            g.text(font, title, x + pad, y + 4, 0xFFFFD700, true);
+            if (!subtitle.isEmpty()) {
+                g.text(font, subtitle, x + pad, y + 15, 0xFFDDDDDD, true);
             }
         }
+    }
+
+    /** Resolves the relic type shown in the HUD payload (base name or MYTHIC prefix). */
+    private static RelicType hudRelicType(String relicName) {
+        if (relicName == null || relicName.isEmpty()) return null;
+        String base = relicName.startsWith("MYTHIC ")
+                ? relicName.substring("MYTHIC ".length()) : relicName;
+        for (RelicType rt : RelicType.values()) {
+            if (rt.displayName.equalsIgnoreCase(base)) return rt;
+        }
+        return null;
+    }
+
+    private static String fitText(Font font, String text, int maxWidth) {
+        if (text == null || text.isEmpty() || maxWidth <= 0) return "";
+        if (font.width(text) <= maxWidth) return text;
+        String suffix = "...";
+        int limit = maxWidth - font.width(suffix);
+        if (limit <= 0) return suffix;
+        int end = text.length();
+        while (end > 0 && font.width(text.substring(0, end)) > limit) end--;
+        return end <= 0 ? suffix : text.substring(0, end) + suffix;
+    }
+
+    private static List<String> wrapText(Font font, String text, int maxWidth, int maxLines) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.isEmpty() || maxWidth <= 0 || maxLines <= 0) return out;
+        String remaining = text.trim();
+        while (!remaining.isEmpty() && out.size() < maxLines) {
+            if (font.width(remaining) <= maxWidth) {
+                out.add(remaining);
+                break;
+            }
+            if (out.size() == maxLines - 1) {
+                out.add(fitText(font, remaining, maxWidth));
+                break;
+            }
+            int cut = remaining.length();
+            while (cut > 0 && font.width(remaining.substring(0, cut)) > maxWidth) cut--;
+            if (cut <= 0) {
+                out.add(fitText(font, remaining, maxWidth));
+                break;
+            }
+            int space = remaining.lastIndexOf(' ', cut);
+            if (space > 0) cut = space;
+            out.add(remaining.substring(0, cut).trim());
+            remaining = remaining.substring(cut).trim();
+        }
+        return out;
+    }
+
+    /**
+     * Replaces the bloated default lore with the 5-Second Rule card while
+     * preserving per-instance metadata (provenance, kills, secret Anvil
+     * subtitle). Shift expands the exact cooldowns/ranges/controls.
+     */
+    private static void formatRelicTooltip(ItemStack stack, List<Component> lines) {
+        RelicType rt = RelicType.fromStack(stack);
+        if (rt == null) return;
+
+        Component title = lines.isEmpty() ? null : lines.get(0);
+        Set<String> generated = new HashSet<>();
+        generated.addAll(rt.defaultLoreLines());
+        generated.addAll(rt.mythicLoreLines());
+        generated.add(rt.flavor);
+        generated.add(rt.description);
+        generated.add(rt.tradeoff);
+        generated.add(rt.roleSummary());
+        generated.add(rt.mythicPerkLine());
+        generated.add(RelicType.HOLD_SHIFT_HINT);
+
+        List<Component> metadata = new ArrayList<>();
+        Set<String> seenMeta = new HashSet<>();
+        for (int i = 1; i < lines.size(); i++) {
+            Component line = lines.get(i);
+            String text = line.getString();
+            if (generated.contains(text)
+                    || text.startsWith("Passive: ")
+                    || text.startsWith("Press R: ")
+                    || text.startsWith("Mythic: ")
+                    || text.startsWith("MYTHIC • 1-of-1")) {
+                continue;
+            }
+            if (seenMeta.add(text)) metadata.add(line);
+        }
+
+        boolean mythic = RelicType.isMythicStack(stack);
+        boolean realMythic = mythic && rt.hasRealMythic();
+        boolean shift = Minecraft.getInstance().hasShiftDown();
+
+        List<Component> rebuilt = new ArrayList<>();
+        if (title != null) rebuilt.add(title);
+        if (realMythic) {
+            rebuilt.add(Component.literal("MYTHIC • 1-of-1")
+                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+        } else {
+            rebuilt.add(Component.literal(rt.roleSummary()).withStyle(rt.color));
+        }
+        if (shift) {
+            for (String detail : rt.shiftDetails()) {
+                rebuilt.add(Component.literal(detail).withStyle(ChatFormatting.GRAY));
+            }
+        } else {
+            rebuilt.add(Component.literal("Passive: ").withStyle(ChatFormatting.GRAY)
+                    .append(Component.literal(rt.passiveSummary()).withStyle(ChatFormatting.WHITE)));
+            rebuilt.add(Component.literal("Press R: ").withStyle(ChatFormatting.YELLOW)
+                    .append(Component.literal(rt.activeSummary()).withStyle(ChatFormatting.WHITE)));
+            if (realMythic && !rt.mythicSummary().isEmpty()) {
+                rebuilt.add(Component.literal("Mythic: ").withStyle(ChatFormatting.LIGHT_PURPLE)
+                        .append(Component.literal(rt.mythicSummary())
+                                .withStyle(ChatFormatting.LIGHT_PURPLE)));
+            }
+            rebuilt.add(Component.literal(RelicType.HOLD_SHIFT_HINT)
+                    .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
+        }
+        rebuilt.addAll(metadata);
+
+        lines.clear();
+        lines.addAll(rebuilt);
     }
 
     private static void playAtmosphereCue(Minecraft mc, String kind) {
@@ -523,19 +709,23 @@ public class RelicboundClientMod implements ClientModInitializer {
 
     private static int drawAbility(GuiGraphicsExtractor g, Font font, String name, int cd, int max,
                                    int x, int y, int w, int pad) {
-        String label = cd <= 0 ? "READY" : cd + "s";
-        int color = cd <= 0 ? 0xFF55FF55 : 0xFFFF7755;
-        g.text(font, name, x + pad, y, 0xFFEEDDFF, true);
+        boolean passive = max <= 0 && cd <= 0;
+        String label = passive ? "PASSIVE" : (cd <= 0 ? "READY" : cd + "s");
+        int color = passive ? 0xFFAAAAAA : (cd <= 0 ? 0xFF55FF55 : 0xFFFF7755);
+        String nameText = fitText(font, name == null ? "" : name,
+                Math.max(20, w - pad * 2 - font.width(label) - 4));
+        g.text(font, nameText, x + pad, y, 0xFFEEDDFF, true);
         g.text(font, label, x + w - pad - font.width(label), y, color, true);
 
         int barX1 = x + pad;
         int barX2 = x + w - pad;
         int barY = y + 9;
         g.fill(barX1, barY, barX2, barY + 2, 0xFF333344);
-        float frac = (max <= 0 || cd <= 0) ? 1.0f
+        float frac = (passive || max <= 0 || cd <= 0) ? 1.0f
                 : Math.max(0.0f, Math.min(1.0f, 1.0f - (float) cd / max));
         int fillW = (int) ((barX2 - barX1) * frac);
-        g.fill(barX1, barY, barX1 + fillW, barY + 2, cd <= 0 ? 0xFF55FF55 : 0xFFBB66FF);
+        int barColor = passive ? 0xFF666677 : (cd <= 0 ? 0xFF55FF55 : 0xFFBB66FF);
+        g.fill(barX1, barY, barX1 + fillW, barY + 2, barColor);
         return y + 14;
     }
 

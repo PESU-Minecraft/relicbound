@@ -17,7 +17,7 @@ production copy is `server/config/relicbound.json`.
 | Performance / crash safety | Krypton, C2ME, VMP, ScalableLux, ServerCore, Neruina (+ Configurable), Get It Together Drops, Let Me Despawn (+ Almanac), Fabric Per-Player Spawns, Debugify, Ksyxis |
 | GrimAC | **Fabric 26.2 build exists and is included** (`2.3.75-078259b`), optional defence-in-depth; datastore history disabled via `config/GrimAC/database.yml`; Day-1 `config/GrimAC/punishments.yml` is alert-heavy and never auto-bans; PacketEvents modded-item guard lives in the mod so `/relic testkit` items do not trip checks |
 | EasyAuth | Included, server-side only, **required for Mode B**; hardened 24h sessions, 5 login tries, 6-char password floor, username-spoof checks, NAT-safe `ip-limit`, single custom-packet allowlist |
-| Discord | **Simple Discord Link 3.4.5 + CraterLib 26.2-3.1.3**, shipped **disabled** (`enabled = false`, blank token/webhooks/channel IDs); no Discord API traffic until an admin adds fresh S4 credentials |
+| Discord | **Simple Discord Link 3.4.5 + CraterLib 26.2-3.1.3**, shipped **disabled** (`enabled = false`, blank token/webhooks/channel IDs); plus Relicbound's **built-in event webhook** (`discordEventWebhookEnabled: false`, `discordEventWebhookUrl: ""` in `config/relicbound.json`) — strictly off by default, no Discord API traffic until an admin opts in |
 | Permissions / skins / QoL | LuckPerms (paste-ready groups in `config/luckperms/setup-groups.txt`), Skin Restorer, InvRestore, No Portals, Locator Bar Removed, Sparse Structures, Styled Player List, Voice Chat Interaction, AudioPlayer, Players Drop Heads, RightClickHarvest, Trade Cycling, Universal Shops, Image2Map, Sit! |
 | Chunky | Server-only `Chunky-Fabric-1.5.116.jar`; pre-gen commands in §8; border expands 5,000 → 7,500 → 10,000 blocks across over three weeks |
 | systemd | `server/pesu-mc-s4.service` — Java 25 Aikar G1GC, `-Xms6G -Xmx10G` template, `User=minecraft`, journald, graceful SIGINT stop |
@@ -27,7 +27,8 @@ production copy is `server/config/relicbound.json`.
 
 ```text
 server/
-├── server.properties              # production settings (whitelist/online-mode/border cap)
+├── server.properties              # production settings (whitelist/online-mode/border cap/MOTD)
+├── server-icon.png                # 64×64 RGBA server icon (gold/violet relic emblem, no title logo pack)
 ├── config/
 │   ├── relicbound.json         # production config (strict client allowlist)
 │   ├── relicbound/
@@ -162,6 +163,8 @@ Key values in the shipped file:
 | `pause-when-empty-seconds` | `60` | Saves CPU on an empty server |
 | `difficulty` | `hard` | Season difficulty |
 | `allow-flight` | `true` | Hang Glider and elytra-safe; GrimAC still checks movement |
+| `motd` | gold/diamond 2-line S4 Relicbound MOTD | Server-list greeting (`§`/`\u00A7` colours, `\n` second line); edit only this line |
+| `server-icon.png` | `64×64` RGBA PNG | Gold-bordered obsidian/violet crossed-relic emblem shown in the multiplayer list; no client resource pack or title-screen logo is used |
 
 `allow-flight=true` is required for Hang Glider and prevents false kicks; movement
 exploits remain covered by GrimAC plus the strict client allowlist.
@@ -737,6 +740,47 @@ even a mistakenly enabled bot does not announce joins until an operator opts in.
 The config key names are Simple Discord Link's own (`botConfig`, `channelsAndWebhooks`,
 `minecraftCommands`, etc.). Do not rename sections to the old `dcintegration` schema.
 
+### Relicbound built-in Discord event webhook (opt-in, no extra plugins)
+
+Separate from Simple Discord Link, Relicbound ships a tiny **outgoing event webhook** in
+`config/relicbound.json`. It needs no Discord bot, plugin or extra mod and is **strictly
+inactive by default**:
+
+```json
+{
+  "discordEventWebhookEnabled": false,
+  "discordEventWebhookUrl": ""
+}
+```
+
+Older config copies without the keys load with these defaults (the mod adds them on its next
+config save). `DiscordEventWebhook.isActive()` requires **both** `discordEventWebhookEnabled ==
+true` **and** a non-blank `https://` URL, so no network request is made while either is unset.
+When active, requests run fire-and-forget on a daemon thread (`relicbound-discord-webhook`)
+with a 5-second timeout; failures are swallowed and never stall server ticks.
+
+Events posted:
+
+* **Boss Raid:** 5-minute Mythic warning (`postBossWarning`), boss spawn with coordinates
+  (`postBossSpawn`), and defeat with MVP name (`postBossDefeated`).
+* **Blood Moon:** start and end (`postBloodMoon`, including Mythic Blood Moon).
+* **Tournaments:** match start (`postTournamentStart`) and winner + metric
+  (`postTournamentWinner`).
+* **Mythic holder changes:** when a Mythic Boss drops a 1-of-1 Mythic relic
+  (`postMythicHolderChange`).
+
+Enable on the live host only:
+
+1. Create a fresh Discord channel webhook for S4 (never reuse S3 URLs).
+2. Stop or edit the server only, then set both keys in the live
+   `/srv/minecraft/pesu-mc-s4/config/relicbound.json` — `"discordEventWebhookEnabled": true`
+   and the real `https://` Discord webhook endpoint URL.
+3. Restrict file permissions (`chmod 600` on the live config) and keep it out of commits,
+   screenshots and shared backups. Never commit the URL to git; the repo copy must keep the
+   webhook disabled/blank.
+4. Restart, trigger one event (e.g. `/relic start boss_raid`) and confirm one message lands.
+   Disable by setting the flag back to `false` (or clearing the URL) and restarting.
+
 ## 7. GrimAC — status and fallback
 
 **Confirmed: a Fabric 26.2 build exists.** Modrinth's `grimac` project publishes
@@ -956,7 +1000,8 @@ Expected:
   `relicbound/relics.json`, and `relicbound/loot.json`.
 * `relicbound.json` has `strictWhitelistMode=false`, `requireCoreJarIntegrity=true`,
   `enforceXaeroFairPlay=true`, `useStructureBuildPlots=true`, `parkourDurationMinutes=10`,
-  158 allowed IDs and 78 hashes.
+  158 allowed IDs and 78 hashes; the Discord event webhook stays disabled/blank by default
+  (`discordEventWebhookEnabled=false`, `discordEventWebhookUrl=""`).
 * `server/mods` contains **88** jars; `ready-mods` contains the extras/cache.
 * `sync-mods.sh` ends with `Server mods are complete.`
 
@@ -1008,6 +1053,8 @@ startup.
 - [ ] `config/relicbound/relics.json` / `loot.json` reviewed; `/relic reload` tested.
 - [ ] Simple Discord Link left disabled (blank token/webhooks/channel IDs) or freshly
   configured for S4; no S3 Discord credentials in the repo.
+- [ ] Relicbound Discord event webhook left disabled (`discordEventWebhookEnabled=false`,
+  blank URL) or freshly enabled on the live host only; no webhook URL committed.
 - [ ] `config/EasyAuth/{main,extended}.conf` reviewed (24h session, 5 tries,
   `min-password-length=6`, `teleportation-timeout-ms=500`, verified `world-spawn`,
   `allowed-custom-packets=["relicbound:mod_check"]`, NAT-safe `ip-limit`).
@@ -1041,6 +1088,7 @@ startup.
 | GrimAC false positives | Remove the GrimAC jar (fallback) or tune `max-transaction-time`; test before punishments. If `/relic testkit` flags appear, confirm the PacketEvents modded-item guard is present (see §7). |
 | `SQLite JDBC driver missing` / `no v2 routes installed` | Expected with the shipped `config/GrimAC/database.yml` (`database.enabled: false`). The Fabric jar has no sqlite-jdbc; live checks still run, only `/grim history` is unavailable. |
 | Discord bot offline / no messages | This is expected while `general.enabled = false` in `config/simple-discord-link/simple-discord-link.toml`. To opt in, add fresh S4 credentials and set `enabled = true`; see §6. |
+| Relicbound event webhook silent | Expected unless `discordEventWebhookEnabled: true` AND `discordEventWebhookUrl` is a non-blank `https://` URL in `config/relicbound.json`. Check the live config and server log for `[DiscordWebhook]` debug lines; see §6. |
 | Simple Discord Link config ignored / migrated | The file must stay under `config/simple-discord-link/` with the `[general]`/`[botConfig]`/`[channelsAndWebhooks]`/`[accessControl]`/`[minecraftCommands]` sections. Do not use the old `dcintegration` schema. |
 | Portals still work (or are locked) unexpectedly | `no-portals` reads `<world>/noportals.json`, not `config/`. Check `/noportals option <nether|end|endGateway>`; defaults are `false` (portals enabled). |
 | A ticking entity is quarantined | Neruina logged and isolated a repeatedly-throwing ticking object. Inspect the log, fix/remove the source, then restart; `auto_kill_ticking_entities` and `kill_players_instead` ship `false`. |
@@ -1068,6 +1116,14 @@ ls server/mods/*.jar | wc -l
 # Chunky is server-only
 grep -rni chunky server/client-allowlist-sha256.tsv server/config/relicbound.json pack/extracted || echo "chunky absent from client files (good)"
 
+# Server icon is a 64x64 RGBA PNG
+python3 - <<'PY'
+from PIL import Image
+im = Image.open('server/server-icon.png')
+assert im.size == (64, 64) and im.mode == 'RGBA' and im.format == 'PNG'
+print('server-icon OK', im.size, im.mode)
+PY
+
 # YAML/JSON syntax
 python3 - <<'PY'
 import json, yaml
@@ -1076,3 +1132,68 @@ yaml.safe_load(open('server/config/GrimAC/punishments.yml'))
 print('configs parse OK')
 PY
 ```
+
+## 14. Relicbound raid phases, leaderboards and weapon mechanics
+
+### Telegraphed Boss Raid phases
+
+`EventManager` tracks per-boss state for both normal and Mythic raids and resets it at event
+start/finish. Phase thresholds are pure helpers (`EventManager.bossPhaseForHealthFraction`):
+`> 0.50` = phase **0** (normal), `<= 0.50` = phase **1**, `<= 0.25` = phase **2**.
+
+* **Phase 1 (HP ≤ 50%):** broadcasts `⚠ Mythic Boss gathers destructive energy — move back!`
+  with a wither/beacon sound, then schedules a **40-tick (2.0s) expanding 6.0b warning ring**
+  pulsing every 4t. On impact it resolves a **jumpable 6.0b shockwave** (±2.0y vertical
+  envelope, **5.0 damage** + knockback, line-of-sight checked) and spawns **3 thematic
+  minions** nearby (tracked as event guards and cleaned up with the event).
+* **Phase 2 (HP ≤ 25%):** broadcasts `🔥 Mythic Boss is ENRAGED!`, applies Strength/Speed,
+  emits red/glowing dust pulses every **8t**, and every **12s (240t)** starts a **20t
+  warning ring** followed by a **4.5b ground hazard blast** (line-of-sight checked). Pending
+  telegraphs clear on boss death/event end.
+* **Boss death:** `bossDamageByPlayer` (`Map<UUID, Double>`) determines the **MVP** (top
+  damage contributor). The kill is recorded with `RelicboundMod.STATE.recordBossKill(uuid,
+  name)` and MVP with `recordBossMvp(uuid, name)`, announced in chat, and posted to the
+  opt-in Discord hook (`postBossDefeated`). Mythic drops also call `postMythicHolderChange`.
+
+### Leaderboard hooks (`/relic leaderboard`)
+
+`TournamentManager` persists parkour best times and tournament wins in
+`world/data/relicbound_tournament_stats.json` and exposes read-only helpers for the command
+layer:
+
+```java
+public List<Map.Entry<String, Double>> topParkourBestSeconds(String courseId, int limit)
+public List<Map.Entry<String, Integer>> topTournamentWins(int limit)
+```
+
+`topParkourBestSeconds` returns `(playerName, seconds)` sorted fastest/ascending (`line`,
+`spiral`, or `sky_gauntlet` fallback course ids); `topTournamentWins` returns
+`(playerName, wins)` sorted descending. UUIDs resolve through online player cache,
+persisted leaderboard names, then `RelicboundState.displayName`. Solo parkour practice
+finishes count for best times; only completed tournament wins count for win totals.
+
+### Simplified 5-Second Rule weapon summary
+
+All seven combat relics are **Two-Handed (no offhand)**; melee passives require a ≥85%
+full-charge swing and share an 8-tick per-attacker gate. `R` is Ability 2.
+
+* **Arcanite Reaper:** Storm Charge 0→5 (Mythic 6); 3+ charges → 120° Arcing Cleave with
+  2.2–4.0b outer sweetspot; `R` → 4t 10b Chain Tempest (no Slowness), Mythic Afterstorm.
+* **Phantom Blade:** rear Ambush +3 and Focus (3 stacks → +3.5); `R` → 5t Blink behind
+  target, 3t materialise lock, 4s Snapback; kills grant Flicker + refund.
+* **Blackhand:** 3 hits (Mythic 2) light Cinder brand; `R` → Molten Vault into 4.5b
+  Seismic Slam (1.8b vertical, 9t recovery), shield halves, ceilings refund.
+* **Soulreaper Bow:** full/perfect draw applies 1/2 Soul Marks; `R` → 8t Soul Piercer
+  (28b/34b, 0.55× per wall max 2, obsidian stops, shield blocks 60%); close Repulse.
+* **Dawnbreaker:** every 3rd hit Radiant Brand + ally heal 4.0; `R` → 8s 4.5b Sunspire
+  (ramping Sunburn, ally buffs, no Blindness, recall 35%, 3-hit Desecrate).
+* **Whisperwind:** 1.2b dead zone, horizontal Momentum ×3; `R` → 6t spear throw pins 1.5s
+  entity/2.5s terrain, `R` again to zip (step-assist), impale refunds 35%.
+* **Blight Scythe:** ≥2.2b tip Blight (max 3), Execute 25%→37% (8.0 boss cap); `R` →
+  boomerang with return-only heal (cap 4.0) and advancing-catch 35% refund.
+* **Utility/tool (3):** Forgeheart (tree felling up to 32 logs + auto-smelt, sneak normal),
+  Zephyr Boots (Speed I, no fall damage, Wind Dash double-jump, `Shift+R` Updraft), and
+  Architect's Scepter (free Competitor tool, exempt from the 1C+1U slot, build GUI/undo).
+
+The player-facing quick sheet is [`docs/PLAYER_GUIDE.md`](PLAYER_GUIDE.md). Anvil-renaming
+relics hides cosmetic Easter eggs; do not document the secret reskin names in player docs.

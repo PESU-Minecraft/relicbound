@@ -31,13 +31,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * There is no {@code onStoppedUsing} in 26.2 Mojmap; {@code releaseUsing} is the
  * sole release hook. {@code heldTicks = getUseDuration(stack, entity) - timeLeft}.</p>
  *
- * <p>Draw windows:</p>
+ * <p>Draw windows (5-second rule):</p>
  * <ul>
- *   <li>{@code < 0.85} pull (held 0..17): snap shot — vanilla arrow, no mark.</li>
- *   <li>{@code >= 0.85} pull: Full Draw — 1 Soul Mark stack.</li>
- *   <li>18..22 held ticks (0.9s..1.1s): Perfect Draw — 2 Soul Mark stacks.</li>
- *   <li>&gt; 32 held ticks: Overdraw — no mark and 0.85x arrow velocity.</li>
+ *   <li>{@code < 0.85} pull: snap shot — vanilla arrow damage only, no mark.</li>
+ *   <li>{@code >= 0.85} pull: Full Draw — applies 1 Soul Mark (or detonates one).</li>
  * </ul>
+ *
+ * <p>There is no Perfect Draw or Overdraw micromanagement.</p>
  *
  * <p>The meta is stamped on the shooter at release and associated with the
  * spawned {@link AbstractArrow} on {@code ENTITY_LOAD} through
@@ -45,13 +45,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * first association so a follow-up arrow can never inherit it.</p>
  */
 public class SoulreaperBowItem extends BowItem {
-    public static final int PERFECT_DRAW_MIN_TICKS = 18;
-    public static final int PERFECT_DRAW_MAX_TICKS = 22;
-    public static final int OVERDRAW_TICKS = 32;
     public static final float FULL_DRAW_PULL = 0.85f;
-    public static final float OVERDRAW_VELOCITY_SCALE = 0.85f;
     public static final float MIN_POWER_PULL = 0.1f;
-    /** Internal tag for Seele Schneider continuation arrows (skip release meta). */
+    /** Internal tag for Licht continuation arrows (skip release meta). */
     public static final String SYNTHETIC_ARROW_TAG = "relicbound_synthetic_arrow";
 
     /** Hard caps so a long uptime server can never grow these maps without bound. */
@@ -73,46 +69,38 @@ public class SoulreaperBowItem extends BowItem {
      * Immutable snapshot of one draw. {@code serverTick} is the level game time
      * at release, used to reject stale associations with arrows spawned later.
      */
-    public record BowShotMeta(float pull, int heldTicks, boolean perfectDraw,
-                              boolean overdrawn, long serverTick) {
+    public record BowShotMeta(float pull, int heldTicks, long serverTick) {
         /** True when the shot reached the 0.85 full-draw threshold. */
         public boolean fullDraw() {
             return pull >= FULL_DRAW_PULL;
         }
 
-        /**
-         * True when this shot must not add or detonate Soul Marks (snap shot or
-         * overdraw). Overdraw additionally scales the arrow velocity.
-         */
+        /** True for snap shots, which deal vanilla arrow damage only. */
         public boolean cannotMark() {
-            return overdrawn || !fullDraw();
+            return !fullDraw();
         }
 
-        /** 0 for snap/overdraw, 1 for Full Draw, 2 for Perfect Draw (18..22t). */
+        /** 0 for snap shots, 1 for Full Draw. */
         public int marksToApply() {
-            if (overdrawn || !fullDraw()) return 0;
-            return perfectDraw ? 2 : 1;
+            return fullDraw() ? 1 : 0;
         }
 
-        /** Only real Full Draw / Perfect Draw arrows may detonate existing marks. */
+        /** Only full-draw arrows apply or detonate Soul Marks. */
         public boolean detonateAllowed() {
-            return !overdrawn && fullDraw();
+            return fullDraw();
         }
 
-        /** Overdraw weakens the arrow to 85% velocity on spawn. */
+        /** Draw length never penalises arrow velocity. */
         public double velocityScale() {
-            return overdrawn ? 0.85 : 1.0;
+            return 1.0;
         }
     }
 
-    /** Pure helper so the draw windows can be unit-tested without a level. */
+    /** Pure helper so the draw window can be unit-tested without a level. */
     public static BowShotMeta newMeta(int heldTicks, long serverTick) {
         int clamped = Math.max(0, heldTicks);
         float pull = BowItem.getPowerForTime(clamped);
-        boolean perfect = clamped >= PERFECT_DRAW_MIN_TICKS
-                && clamped <= PERFECT_DRAW_MAX_TICKS;
-        boolean overdraw = clamped > OVERDRAW_TICKS;
-        return new BowShotMeta(pull, clamped, perfect, overdraw, serverTick);
+        return new BowShotMeta(pull, clamped, serverTick);
     }
 
     @Override

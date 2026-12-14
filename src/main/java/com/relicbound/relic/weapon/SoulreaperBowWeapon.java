@@ -62,9 +62,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * Soulreaper Bow ("Ginrei Kojaku"): draw-rhythm Soul Marks, shooter-owned
- * point-blank Soul Repulse, interrupted Soul Piercer and the Mythic Licht
- * Regen / Soul Rail twist.
+ * Soulreaper Bow: full-draw Soul Marks, shooter-owned point-blank Soul Repulse,
+ * interrupted Soul Piercer and the Mythic Licht Regen asterism.
  */
 public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private static final RelicTuning.View SOULREAPER = RelicTuning.w("soulreaper_bow");
@@ -76,16 +75,16 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
     // Shipped redesign defaults. Keep these in lockstep with
     // tools/weapon_tuning_fragments/soulreaper_bow.json.
-    private static final double DEFAULT_PIERCER_COOLDOWN = 14.0;
-    private static final double DEFAULT_MYTHIC_PIERCER_COOLDOWN = 12.0;
-    private static final double DEFAULT_MARK_MAX_STACKS = 2.0;
-    private static final double DEFAULT_MYTHIC_MARK_MAX_STACKS = 3.0;
+    private static final double DEFAULT_PIERCER_COOLDOWN = 13.0;
+    private static final double DEFAULT_MYTHIC_PIERCER_COOLDOWN = 11.0;
+    private static final double DEFAULT_MARK_MAX_STACKS = 1.0;
+    private static final double DEFAULT_MYTHIC_MARK_MAX_STACKS = 1.0;
     private static final double DEFAULT_MARK_DURATION_MS = 6000.0;
     private static final double DEFAULT_MYTHIC_MARK_DURATION_MS = 8000.0;
     private static final double DEFAULT_MARK_REVEAL_TICKS = 30.0;
     private static final double DEFAULT_MARK_WITHER_TICKS = 40.0;
-    private static final double DEFAULT_MARK_DETONATE_PER_STACK = 2.0;
-    private static final double DEFAULT_MYTHIC_MARK_DETONATE_PER_STACK = 2.5;
+    private static final double DEFAULT_MARK_DETONATE_PER_STACK = 3.0;
+    private static final double DEFAULT_MYTHIC_MARK_DETONATE_PER_STACK = 4.0;
     private static final double DEFAULT_MARK_RICOCHET_RADIUS = 5.0;
     private static final double DEFAULT_MARK_RICOCHET_DAMAGE = 1.5;
     private static final double DEFAULT_MYTHIC_MARK_RICOCHET_DAMAGE = 2.0;
@@ -97,7 +96,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private static final double DEFAULT_REPULSE_PUSH_HORIZONTAL = 0.6;
     private static final double DEFAULT_REPULSE_PUSH_LIFT = 0.2;
     private static final double DEFAULT_REPULSE_DAMAGE = 1.0;
-    private static final double DEFAULT_WINDUP_TICKS = 8.0;
+    private static final double DEFAULT_WINDUP_TICKS = 6.0;
     private static final double DEFAULT_WINDUP_SLOW_FRACTION = 0.45;
     private static final double DEFAULT_WINDUP_LASER_RANGE = 24.0;
     private static final double DEFAULT_WINDUP_CANCEL_DAMAGE = 4.0;
@@ -122,12 +121,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private static final double DEFAULT_PIERCER_ARROW_COST = 1.0;
     private static final double DEFAULT_LICHT_DURATION_TICKS = 80.0;
     private static final double DEFAULT_LICHT_ARROWS = 3.0;
-    private static final double DEFAULT_LICHT_EXTRA_STACKS = 1.0;
     private static final double DEFAULT_LICHT_EXTRA_PIERCE = 1.0;
-    private static final double DEFAULT_RAIL_DURATION_TICKS = 60.0;
-    private static final double DEFAULT_RAIL_ORIGIN_RADIUS = 1.5;
-    private static final double DEFAULT_RAIL_ALIGNMENT_DEGREES = 15.0;
-    private static final double DEFAULT_RAIL_VELOCITY_MULTIPLIER = 1.5;
+    private static final double DEFAULT_LICHT_VELOCITY_MULTIPLIER = 1.35;
 
     private final RelicWeaponContext ctx;
     private final Map<MarkKey, SoulMark> soulMarks = new HashMap<>();
@@ -135,7 +130,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private final List<PendingArrow> pendingArrows = new ArrayList<>();
     private final Map<UUID, PiercerWindup> windups = new HashMap<>();
     private final Map<UUID, LichtRegen> lichtRegen = new HashMap<>();
-    private final Map<UUID, SoulRail> soulRails = new HashMap<>();
     private final Map<UUID, Long> repulseReadyAt = new HashMap<>();
     private final List<CeroBeam> ceroBeams = new ArrayList<>();
 
@@ -164,13 +158,16 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     }
 
     private static int piercerCooldownSeconds(boolean mythic) {
-        return (int) Math.round(tune("piercer.cooldown_seconds", mythic,
-                mythic ? DEFAULT_MYTHIC_PIERCER_COOLDOWN : DEFAULT_PIERCER_COOLDOWN));
+        int fallback = (int) Math.round(mythic
+                ? DEFAULT_MYTHIC_PIERCER_COOLDOWN : DEFAULT_PIERCER_COOLDOWN);
+        int configured = (int) Math.round(tune("piercer.cooldown_seconds", mythic, fallback));
+        // Simplified 13s / 11s (Mythic) cooldown even if an older config ships 14/12.
+        return Math.max(1, Math.min(fallback, configured));
     }
 
     private static int markMaxStacks(boolean mythic) {
-        return (int) Math.round(tune("mark.max_stacks", mythic,
-                mythic ? DEFAULT_MYTHIC_MARK_MAX_STACKS : DEFAULT_MARK_MAX_STACKS));
+        // Simplified mark rule: exactly one mark stack per target.
+        return (int) Math.round(DEFAULT_MARK_MAX_STACKS);
     }
 
     private static long markDurationMs(boolean mythic) {
@@ -187,8 +184,10 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     }
 
     private static double markDetonatePerStack(boolean mythic) {
-        return tune("mark.detonate_per_stack", mythic,
-                mythic ? DEFAULT_MYTHIC_MARK_DETONATE_PER_STACK : DEFAULT_MARK_DETONATE_PER_STACK);
+        double fallback = mythic ? DEFAULT_MYTHIC_MARK_DETONATE_PER_STACK
+                : DEFAULT_MARK_DETONATE_PER_STACK;
+        // Older tuning shipped 2.0/2.5; the simplified detonation is 3.0/4.0.
+        return Math.max(fallback, tune("mark.detonate_per_stack", mythic, fallback));
     }
 
     private static double markRicochetRadius() {
@@ -230,7 +229,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     }
 
     private static int windupTicks() {
-        return (int) Math.round(tune("windup.ticks", false, DEFAULT_WINDUP_TICKS));
+        // Simplified 6-tick (0.3s) telegraph even if an older config ships 8.
+        return Math.max(1, Math.min(6,
+                (int) Math.round(tune("windup.ticks", false, DEFAULT_WINDUP_TICKS))));
     }
 
     private static double windupSlowFraction() {
@@ -317,61 +318,40 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         return (int) Math.round(tune("licht.arrows", false, DEFAULT_LICHT_ARROWS));
     }
 
-    private static int lichtExtraStacks() {
-        return (int) Math.round(tune("licht.extra_mark_stacks", false, DEFAULT_LICHT_EXTRA_STACKS));
-    }
-
     private static int lichtExtraPierce() {
         return (int) Math.round(tune("licht.extra_pierce", false, DEFAULT_LICHT_EXTRA_PIERCE));
     }
 
-    private static int railDurationTicks() {
-        return (int) Math.round(tune("soul_rail.duration_ticks", false, DEFAULT_RAIL_DURATION_TICKS));
-    }
-
-    private static double railOriginRadius() {
-        return tune("soul_rail.origin_radius", false, DEFAULT_RAIL_ORIGIN_RADIUS);
-    }
-
-    private static double railAlignmentDegrees() {
-        return tune("soul_rail.alignment_degrees", false, DEFAULT_RAIL_ALIGNMENT_DEGREES);
-    }
-
-    private static double railVelocityMultiplier() {
-        return tune("soul_rail.velocity_multiplier", false, DEFAULT_RAIL_VELOCITY_MULTIPLIER);
+    private static double lichtVelocityMultiplier() {
+        return tune("licht.velocity_multiplier", false, DEFAULT_LICHT_VELOCITY_MULTIPLIER);
     }
 
     // ------------------------------------------------------------------
     // Pure math helpers (unit-tested without a server)
     // ------------------------------------------------------------------
 
-    public static final int PERFECT_DRAW_MIN_TICKS = 18;
-    public static final int PERFECT_DRAW_MAX_TICKS = 22;
-    public static final int OVERDRAW_TICKS = 32;
     public static final float FULL_DRAW_PULL = 0.85f;
-    public static final float OVERDRAW_VELOCITY_SCALE = 0.85f;
 
     /** Pure mirror of {@code SoulreaperBowItem.BowShotMeta} for unit tests. */
-    public record DrawProfile(float pull, int heldTicks, boolean perfectDraw, boolean overdrawn) {
+    public record DrawProfile(float pull, int heldTicks) {
         public boolean fullDraw() {
             return pull >= FULL_DRAW_PULL;
         }
 
         public boolean cannotMark() {
-            return overdrawn || !fullDraw();
+            return !fullDraw();
         }
 
         public int marksToApply() {
-            if (overdrawn || !fullDraw()) return 0;
-            return perfectDraw ? 2 : 1;
+            return fullDraw() ? 1 : 0;
         }
 
         public boolean detonateAllowed() {
-            return !overdrawn && fullDraw();
+            return fullDraw();
         }
 
         public double velocityScale() {
-            return overdrawn ? 0.85 : 1.0;
+            return 1.0;
         }
     }
 
@@ -384,11 +364,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
     public static DrawProfile drawProfile(int heldTicks) {
         int clamped = Math.max(0, heldTicks);
-        float pull = drawPowerForTicks(clamped);
-        boolean perfect = clamped >= PERFECT_DRAW_MIN_TICKS
-                && clamped <= PERFECT_DRAW_MAX_TICKS;
-        boolean overdraw = clamped > OVERDRAW_TICKS;
-        return new DrawProfile(pull, clamped, perfect, overdraw);
+        return new DrawProfile(drawPowerForTicks(clamped), clamped);
     }
 
     public static int maxMarkStacks(boolean mythic) {
@@ -397,7 +373,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
     public static float markDetonationDamage(boolean mythic, int stacks, double fraction) {
         if (stacks <= 0 || fraction <= 0) return 0.0f;
-        return (float) (stacks * markDetonatePerStack(mythic) * fraction);
+        int clamped = Math.min(maxMarkStacks(mythic), stacks);
+        return (float) (clamped * markDetonatePerStack(mythic) * fraction);
     }
 
     public static int nextMarkStacks(int existing, int incoming, int maxStacks) {
@@ -461,20 +438,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         return lichtArrows();
     }
 
-    public static double railOriginRadiusFor() {
-        return railOriginRadius();
-    }
-
-    public static double railAlignmentDegreesFor() {
-        return railAlignmentDegrees();
-    }
-
-    public static double railVelocityMultiplierFor() {
-        return railVelocityMultiplier();
-    }
-
-    public static int railDurationTicksFor() {
-        return railDurationTicks();
+    public static double lichtVelocityMultiplierFor() {
+        return lichtVelocityMultiplier();
     }
 
     /**
@@ -559,24 +524,24 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         final UUID shooter;
         final boolean mythic;
         final boolean seele;
-        final boolean railBoosted;
         final int marksToApply;
         final boolean detonateAllowed;
         final int pierceRemaining;
         final long createdMs;
+        final UUID excludedVictim;
 
         ArrowState(AbstractArrow arrow, UUID shooter, boolean mythic, boolean seele,
-                   boolean railBoosted, int marksToApply, boolean detonateAllowed,
-                   int pierceRemaining, long createdMs) {
+                   int marksToApply, boolean detonateAllowed,
+                   int pierceRemaining, long createdMs, UUID excludedVictim) {
             this.arrow = arrow;
             this.shooter = shooter;
             this.mythic = mythic;
             this.seele = seele;
-            this.railBoosted = railBoosted;
             this.marksToApply = marksToApply;
             this.detonateAllowed = detonateAllowed;
             this.pierceRemaining = pierceRemaining;
             this.createdMs = createdMs;
+            this.excludedVictim = excludedVictim;
         }
     }
 
@@ -588,18 +553,18 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         final Vec3 start;
         final Vec3 velocity;
         final boolean crit;
-        final boolean noGravity;
         final boolean mythic;
         final boolean seele;
-        final boolean railBoosted;
         final int marksToApply;
         final boolean detonateAllowed;
         final int pierceRemaining;
+        final UUID excludedVictim;
 
         PendingArrow(UUID owner, ServerLevel level, ItemStack pickupStack, ItemStack weaponStack,
-                     Vec3 start, Vec3 velocity, boolean crit, boolean noGravity,
-                     boolean mythic, boolean seele, boolean railBoosted,
-                     int marksToApply, boolean detonateAllowed, int pierceRemaining) {
+                     Vec3 start, Vec3 velocity, boolean crit,
+                     boolean mythic, boolean seele,
+                     int marksToApply, boolean detonateAllowed, int pierceRemaining,
+                     UUID excludedVictim) {
             this.owner = owner;
             this.level = level;
             this.pickupStack = pickupStack;
@@ -607,13 +572,12 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             this.start = start;
             this.velocity = velocity;
             this.crit = crit;
-            this.noGravity = noGravity;
             this.mythic = mythic;
             this.seele = seele;
-            this.railBoosted = railBoosted;
             this.marksToApply = marksToApply;
             this.detonateAllowed = detonateAllowed;
             this.pierceRemaining = pierceRemaining;
+            this.excludedVictim = excludedVictim;
         }
     }
 
@@ -624,27 +588,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         LichtRegen(int arrowsRemaining, long expiresAtMs) {
             this.arrowsRemaining = arrowsRemaining;
             this.expiresAtMs = expiresAtMs;
-        }
-    }
-
-    private static final class SoulRail {
-        final UUID owner;
-        final ServerLevel level;
-        final Vec3 origin;
-        final Vec3 dir;
-        final double length;
-        final long expiresAtTick;
-        final boolean ginrei;
-
-        SoulRail(UUID owner, ServerLevel level, Vec3 origin, Vec3 dir,
-                 double length, long expiresAtTick, boolean ginrei) {
-            this.owner = owner;
-            this.level = level;
-            this.origin = origin;
-            this.dir = dir;
-            this.length = length;
-            this.expiresAtTick = expiresAtTick;
-            this.ginrei = ginrei;
         }
     }
 
@@ -741,7 +684,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     public void onArrowShot(ServerPlayer shooter, AbstractArrow arrow,
                             BowShotMeta meta, boolean mythic) {
         if (shooter == null || arrow == null || meta == null) return;
-        // Synthetic Seele Schneider continuation arrows are pre-registered.
+        // Synthetic Licht continuation arrows are pre-registered.
         if (arrowStates.containsKey(arrow.getUUID())) return;
         if (arrowStates.size() > 4096) arrowStates.clear();
 
@@ -756,32 +699,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
         ServerLevel sl = (ServerLevel) shooter.level();
         Vec3 delta = arrow.getDeltaMovement();
-        if (meta.overdrawn()) {
-            delta = delta.scale(meta.velocityScale());
-        }
-
-        boolean railBoosted = false;
-        SoulRail rail = soulRails.get(shooter.getUUID());
-        if (rail != null) {
-            long nowTick = ctx.serverTick(sl);
-            if (rail.level != sl || nowTick > rail.expiresAtTick) {
-                soulRails.remove(shooter.getUUID(), rail);
-            } else if (ctx.canUseRelic(shooter)) {
-                boolean nearOrigin = arrow.position().distanceTo(rail.origin) <= railOriginRadius();
-                double alignCos = Math.cos(Math.toRadians(railAlignmentDegrees()));
-                boolean aligned = delta.lengthSqr() > 1.0E-6
-                        && delta.normalize().dot(rail.dir) >= alignCos;
-                if (nearOrigin && aligned) {
-                    arrow.setNoGravity(true);
-                    delta = delta.scale(railVelocityMultiplier());
-                    railBoosted = true;
-                    sl.sendParticles(new DustParticleOptions(GINREI_CYAN, 0.9f),
-                            arrow.getX(), arrow.getY(), arrow.getZ(), 6, 0.1, 0.1, 0.1, 0.02);
-                }
-            }
-        }
-        arrow.setDeltaMovement(delta);
-        arrow.hurtMarked = true;
 
         boolean seele = false;
         if (ctx.canUseRelic(shooter)) {
@@ -789,30 +706,26 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             if (licht != null) {
                 if (System.currentTimeMillis() > licht.expiresAtMs || licht.arrowsRemaining <= 0) {
                     lichtRegen.remove(shooter.getUUID());
-                } else if (meta.marksToApply() > 0) {
+                } else if (meta.fullDraw()) {
                     licht.arrowsRemaining--;
                     if (licht.arrowsRemaining <= 0) lichtRegen.remove(shooter.getUUID());
                     seele = true;
+                    // Licht arrows keep normal ballistic gravity; only speed + trail change.
+                    delta = delta.scale(lichtVelocityMultiplier());
                     sl.playSound(null, shooter.blockPosition(),
                             SoundEvents.AMETHYST_BLOCK_RESONATE, SoundSource.PLAYERS, 0.8f, 1.5f);
-                    shooter.sendSystemMessage(Component.literal("Seele Schneider")
-                            .withStyle(ChatFormatting.AQUA), true);
+                    shooter.sendSystemMessage(Component.literal(weaponPrefix(fired, bowMythic)
+                                    + " Licht Arrow").withStyle(ChatFormatting.AQUA), true);
                 }
             }
-            if (meta.perfectDraw()) {
-                sl.playSound(null, shooter.blockPosition(),
-                        SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.9f, 1.35f);
-                sl.playSound(null, shooter.blockPosition(),
-                        SoundEvents.SCULK_CATALYST_BLOOM, SoundSource.PLAYERS, 0.45f, 1.15f);
-                shooter.sendSystemMessage(Component.literal("Perfect Draw")
-                        .withStyle(ChatFormatting.AQUA), true);
-            }
         }
+        arrow.setDeltaMovement(delta);
+        arrow.hurtMarked = true;
 
-        int marks = meta.marksToApply() + (seele ? lichtExtraStacks() : 0);
+        int marks = meta.marksToApply();
         int pierce = seele ? Math.max(0, arrow.getPierceLevel()) + lichtExtraPierce() : 0;
-        ArrowState state = new ArrowState(arrow, shooter.getUUID(), bowMythic, seele, railBoosted,
-                marks, meta.detonateAllowed(), pierce, System.currentTimeMillis());
+        ArrowState state = new ArrowState(arrow, shooter.getUUID(), bowMythic, seele,
+                marks, meta.detonateAllowed(), pierce, System.currentTimeMillis(), null);
         arrowStates.put(arrow.getUUID(), state);
     }
 
@@ -844,8 +757,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     public String statusLine(ServerPlayer sp, boolean mythic) {
         long now = System.currentTimeMillis();
         int marked = 0;
-        for (SoulMark mark : soulMarks.values()) {
-            if (mark.expiresAtMs > now) marked++;
+        for (Map.Entry<MarkKey, SoulMark> entry : soulMarks.entrySet()) {
+            if (!entry.getKey().shooter().equals(sp.getUUID())) continue;
+            if (entry.getValue().expiresAtMs > now) marked++;
         }
         int cd = ctx.relics().getCooldownRemainingSec(sp, RelicType.SOULREAPER_BOW.ability2CooldownKey);
         String base = "Marks: " + marked + " | " + (cd > 0 ? "Piercer: " + cd + "s" : "Piercer: ready");
@@ -891,7 +805,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         arrowStates.clear();
         pendingArrows.clear();
         lichtRegen.clear();
-        soulRails.clear();
         repulseReadyAt.clear();
         SoulreaperBowItem.clearAll();
     }
@@ -911,7 +824,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         arrowStates.entrySet().removeIf(e -> e.getValue().shooter.equals(uuid));
         pendingArrows.removeIf(p -> p.owner.equals(uuid));
         lichtRegen.remove(uuid);
-        soulRails.remove(uuid);
         repulseReadyAt.remove(uuid);
         discardOwnerCeroBeams(uuid);
         SoulreaperBowItem.forgetShooter(uuid);
@@ -922,9 +834,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         processPendingArrows(server);
         tickCeroBeams();
         tickWindups(server);
-        tickMarks(server);
+        pruneMarks();
         tickArrows();
-        tickSoulRails(server);
         pruneTimedState();
     }
 
@@ -934,6 +845,15 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
     private void onProjectileHit(ServerPlayer shooter, LivingEntity victim, AbstractArrow arrow) {
         if (shooter == null || victim == null || arrow == null) return;
+        ArrowState existingState = arrowStates.get(arrow.getUUID());
+        if (existingState != null && existingState.excludedVictim != null
+                && existingState.excludedVictim.equals(victim.getUUID())) {
+            // Continuation arrows explicitly never double-hit the original victim.
+            arrowStates.remove(arrow.getUUID());
+            SoulreaperBowItem.forgetArrow(arrow.getUUID());
+            arrow.discard();
+            return;
+        }
         ArrowState state = arrowStates.remove(arrow.getUUID());
         BowShotMeta meta = state == null ? SoulreaperBowItem.arrowMeta(arrow.getUUID()) : null;
         SoulreaperBowItem.forgetArrow(arrow.getUUID());
@@ -947,8 +867,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             }
             boolean bowMythic = fired.is(RelicboundItems.MYTHIC_SOULREAPER_BOW)
                     || ctx.relics().isMythicStack(fired);
-            state = new ArrowState(arrow, shooter.getUUID(), bowMythic, false, false,
-                    meta.marksToApply(), meta.detonateAllowed(), 0, System.currentTimeMillis());
+            state = new ArrowState(arrow, shooter.getUUID(), bowMythic, false,
+                    meta.marksToApply(), meta.detonateAllowed(), 0,
+                    System.currentTimeMillis(), null);
         }
         if (!ctx.canUseRelic(shooter)) return;
         if (ctx.isFriendly(shooter, victim)) return;
@@ -1016,9 +937,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                         markRevealTicks(), 0, false, false, true));
                 victim.addEffect(new MobEffectInstance(MobEffects.WITHER,
                         markWitherTicks(), 0, false, false, true));
-                if (ctx.hasLineOfSight(sl, shooter.getEyePosition(), victim.getEyePosition())) {
-                    drawSoulThread(sl, shooter.getEyePosition(), victim.getBoundingBox().getCenter());
-                }
                 spawnMarkApplyFx(sl, victim);
                 sl.playSound(null, victim.blockPosition(), SoundEvents.SOUL_ESCAPE.value(),
                         SoundSource.PLAYERS, 0.45f, 1.25f);
@@ -1044,8 +962,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             }
         }
 
-        // Seele Schneider pierceLevel +1: emulate a single extra piercing hit by
-        // continuing the same arrow from the victim along its flight vector.
+        // Licht pierceLevel +1: continue the same arrow from just outside the
+        // original victim's hitbox, explicitly excluding that victim.
         if (state.seele && state.pierceRemaining > 0 && sl.getServer() != null) {
             ItemStack weapon = arrow.getWeaponItem();
             ItemStack pickup = arrow.getPickupItemStackOrigin();
@@ -1053,12 +971,17 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                 Vec3 vel = arrow.getDeltaMovement();
                 Vec3 dir = vel.lengthSqr() > 1.0E-6 ? vel.normalize() : arrow.getLookAngle();
                 if (dir.lengthSqr() < 1.0E-6) dir = new Vec3(0, 0, 1);
-                Vec3 startPos = victim.getBoundingBox().getCenter().add(dir.scale(0.85));
+                AABB bb = victim.getBoundingBox();
+                double extent = Math.abs(dir.x) * (bb.maxX - bb.minX) * 0.5
+                        + Math.abs(dir.y) * (bb.maxY - bb.minY) * 0.5
+                        + Math.abs(dir.z) * (bb.maxZ - bb.minZ) * 0.5;
+                Vec3 startPos = bb.getCenter().add(dir.scale(extent + 0.35));
                 pendingArrows.add(new PendingArrow(shooter.getUUID(), sl,
                         pickup == null ? ItemStack.EMPTY : pickup.copy(), weapon.copy(),
-                        startPos, vel, arrow.isCritArrow(), arrow.isNoGravity(),
-                        mythic, true, state.railBoosted, state.marksToApply,
-                        state.detonateAllowed, state.pierceRemaining - 1));
+                        startPos, vel, arrow.isCritArrow(),
+                        mythic, true, state.marksToApply,
+                        state.detonateAllowed, state.pierceRemaining - 1,
+                        victim.getUUID()));
                 arrow.discard();
             }
         }
@@ -1068,9 +991,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
                 victim.getX(), victim.getY() + 1.0, victim.getZ(),
                 6, 0.25, 0.3, 0.25, 0.02);
-        sl.sendParticles(new DustParticleOptions(CYAN, 0.8f),
-                victim.getX(), victim.getY() + 1.1, victim.getZ(),
-                5, 0.22, 0.25, 0.22, 0.01);
     }
 
     private void spawnMarkDetonationFx(ServerLevel sl, LivingEntity victim) {
@@ -1082,12 +1002,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                 8, 0.28, 0.35, 0.28, 0.02);
     }
 
-    private void drawSoulThread(ServerLevel sl, Vec3 from, Vec3 to) {
-        if (from.distanceToSqr(to) < 0.01) return;
-        ctx.beam(sl, from, to, new DustParticleOptions(CYAN, 0.75f), ParticleTypes.END_ROD);
-    }
-
-    private void tickMarks(MinecraftServer server) {
+    /** Lifetime upkeep: prune expired/dead marks only (no per-tick redraw). */
+    private void pruneMarks() {
         if (soulMarks.isEmpty()) return;
         long now = System.currentTimeMillis();
         Iterator<Map.Entry<MarkKey, SoulMark>> it = soulMarks.entrySet().iterator();
@@ -1103,14 +1019,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             if (!(victimEntity instanceof LivingEntity victim)
                     || !victim.isAlive() || victim.isRemoved()) {
                 it.remove();
-                continue;
-            }
-            if (server == null) continue;
-            ServerPlayer owner = server.getPlayerList().getPlayer(key.shooter());
-            if (owner == null || !owner.isAlive() || owner.level() != mark.level) continue;
-            if (ctx.hasLineOfSight(mark.level, owner.getEyePosition(), victim.getEyePosition())) {
-                drawSoulThread(mark.level, owner.getEyePosition(),
-                        victim.getBoundingBox().getCenter());
             }
         }
     }
@@ -1424,7 +1332,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
         if (mythic && anyMarkDetonated) {
             grantLichtRegen(sp, sl);
-            createSoulRail(sp, sl, start, dir, Math.max(0.0, effectiveDist), ginrei);
         }
     }
 
@@ -1449,51 +1356,13 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         lichtRegen.put(sp.getUUID(), new LichtRegen(arrows, expires));
         sl.playSound(null, sp.blockPosition(), SoundEvents.AMETHYST_BLOCK_RESONATE,
                 SoundSource.PLAYERS, 1.0f, 1.5f);
-        sp.sendSystemMessage(Component.literal("[Ginrei Kojaku] Licht Regen — Seele Schneider x"
-                        + arrows).withStyle(ChatFormatting.AQUA), true);
-    }
-
-    private void createSoulRail(ServerPlayer sp, ServerLevel sl, Vec3 origin, Vec3 dir,
-                                double length, boolean ginrei) {
-        long expires = ctx.serverTick(sl) + railDurationTicks();
-        soulRails.put(sp.getUUID(), new SoulRail(sp.getUUID(), sl, origin, dir,
-                Math.max(0.0, length), expires, ginrei));
-    }
-
-    private void tickSoulRails(MinecraftServer server) {
-        if (soulRails.isEmpty() || server == null) return;
-        long nowTick = server.getTickCount();
-        Iterator<Map.Entry<UUID, SoulRail>> it = soulRails.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, SoulRail> entry = it.next();
-            SoulRail rail = entry.getValue();
-            if (nowTick > rail.expiresAtTick) {
-                it.remove();
-                continue;
-            }
-            drawRail(rail);
-        }
-    }
-
-    private void drawRail(SoulRail rail) {
-        if (rail.length < 0.15) return;
-        Vec3 end = rail.origin.add(rail.dir.scale(rail.length));
-        int steps = Math.max(2, (int) (rail.length / 0.9));
-        DustParticleOptions dust = new DustParticleOptions(
-                rail.ginrei ? GINREI_CYAN : CYAN, 0.7f);
-        for (int i = 0; i <= steps; i++) {
-            Vec3 p = rail.origin.lerp(end, i / (double) steps);
-            rail.level.sendParticles(ParticleTypes.END_ROD, p.x, p.y, p.z,
-                    1, 0.0, 0.0, 0.0, 0.0);
-            if (i % 2 == 0) {
-                rail.level.sendParticles(dust, p.x, p.y, p.z,
-                        1, 0.0, 0.0, 0.0, 0.0);
-            }
-        }
+        sp.sendSystemMessage(Component.literal(weaponPrefix(activeBow(sp), isMythicBow(sp))
+                        + " Licht Regen — Licht Arrow x" + arrows)
+                .withStyle(ChatFormatting.AQUA), true);
     }
 
     // ------------------------------------------------------------------
-    // Arrow state upkeep / Seele Schneider continuation
+    // Arrow state upkeep / Licht continuation
     // ------------------------------------------------------------------
 
     private void processPendingArrows(MinecraftServer server) {
@@ -1508,11 +1377,10 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             arrow.setPos(p.start.x, p.start.y, p.start.z);
             arrow.setDeltaMovement(p.velocity);
             arrow.setCritArrow(p.crit);
-            arrow.setNoGravity(p.noGravity);
             arrow.addTag(SoulreaperBowItem.SYNTHETIC_ARROW_TAG);
             ArrowState state = new ArrowState(arrow, p.owner, p.mythic, p.seele,
-                    p.railBoosted, p.marksToApply, p.detonateAllowed,
-                    p.pierceRemaining, System.currentTimeMillis());
+                    p.marksToApply, p.detonateAllowed,
+                    p.pierceRemaining, System.currentTimeMillis(), p.excludedVictim);
             arrowStates.put(arrow.getUUID(), state);
             p.level.addFreshEntity(arrow);
         }
@@ -1531,17 +1399,12 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                 SoulreaperBowItem.forgetArrow(entry.getKey());
                 continue;
             }
-            if ((state.seele || state.railBoosted) && arrow.level() instanceof ServerLevel sl) {
+            if (state.seele && arrow.level() instanceof ServerLevel sl) {
                 Vec3 pos = arrow.position();
-                if (state.seele) {
-                    sl.sendParticles(new DustParticleOptions(GINREI_CYAN, 0.85f),
-                            pos.x, pos.y, pos.z, 2, 0.03, 0.03, 0.03, 0.0);
-                    sl.sendParticles(ParticleTypes.END_ROD, pos.x, pos.y, pos.z,
-                            1, 0.02, 0.02, 0.02, 0.0);
-                } else {
-                    sl.sendParticles(new DustParticleOptions(CYAN, 0.65f),
-                            pos.x, pos.y, pos.z, 1, 0.02, 0.02, 0.02, 0.0);
-                }
+                sl.sendParticles(new DustParticleOptions(GINREI_CYAN, 0.85f),
+                        pos.x, pos.y, pos.z, 2, 0.03, 0.03, 0.03, 0.0);
+                sl.sendParticles(ParticleTypes.END_ROD, pos.x, pos.y, pos.z,
+                        1, 0.02, 0.02, 0.02, 0.0);
             }
         }
     }
@@ -1782,5 +1645,11 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         CustomModelData model = stack.get(DataComponents.CUSTOM_MODEL_DATA);
         return model != null && !model.strings().isEmpty()
                 && "ginrei_kojaku".equals(model.strings().get(0));
+    }
+
+    /** Default messages never leak the secret reskin name. */
+    private static String weaponPrefix(ItemStack stack, boolean mythic) {
+        if (hasGinreiKojakuReskin(stack)) return "[Ginrei Kojaku]";
+        return mythic ? "[MYTHIC Soulreaper Bow]" : "[Soulreaper]";
     }
 }

@@ -15,120 +15,60 @@
     "ability2_cooldown_seconds": 9,
     "mythic_ability2_cooldown_seconds": 8,
     "charge": {
-      "max": 5,
-      "mythic_max": 6,
+      "cap": 3,
+      "mythic_cap": 4,
       "melee_gain": 1,
-      "conductive_bonus_gain": 1,
-      "arc_threshold": 3,
-      "arc_cost": 3,
-      "whiff_cost": 1,
-      "whiff_cooldown_ticks": 30,
-      "conductive_icd_ticks": 20,
-      "decay_idle_ticks": 160,
-      "decay_interval_ticks": 40
+      "out_of_combat_ticks": 200
     },
     "arc": {
       "range": 4.0,
-      "mythic_full_range": 4.5,
-      "inner_range": 2.2,
+      "mythic_range": 4.5,
       "cone_degrees": 120.0,
-      "inner_bonus": 1.1,
-      "mythic_inner_bonus": 1.2,
-      "outer_bonus": 4.4,
-      "mythic_outer_bonus": 4.8,
-      "outer_refund": 1,
-      "decal_ticks": 5
-    },
-    "conductive": {
-      "base_hit": 11.0,
-      "mythic_base_hit": 12.0,
-      "bonus_fraction": 0.1,
-      "arc_duration_ticks": 60,
-      "tempest_duration_ticks": 80
+      "bonus_damage": 3.0,
+      "mythic_bonus_damage": 3.5
     },
     "tempest": {
-      "cast_telegraph_ticks": 4,
-      "cast_slow_fraction": 0.3,
+      "cast_ticks": 2,
       "range": 10.0,
       "cone_radians": 1.6,
-      "incoming_half_width": 2.0,
-      "damage_base": 2.0,
-      "damage_per_charge": 1.4,
+      "primary_base": 3.0,
+      "primary_per_charge": 1.5,
       "chain_falloff": 0.6,
       "chain_radius": 5.0,
       "max_targets": 3,
       "mythic_max_targets": 4,
-      "mythic_whiff_retain": 2,
-      "afterstorm_window_ticks": 40,
-      "afterstorm_damage_multiplier": 0.5,
-      "afterstorm_max_targets": 3,
-      "afterstorm_range": 10.0
+      "afterstorm_seconds": 3.0,
+      "afterstorm_damage_multiplier": 0.5
     }
   },
   "phantom_blade": {
     "ability2_cooldown_seconds": 8,
     "mythic_ability2_cooldown_seconds": 7,
-    "blink": {
-      "target_range": 8.0,
-      "mythic_target_range": 9.5,
-      "target_cone": 1.2,
-      "behind_offset": 1.3,
-      "forward_range": 6.0,
-      "mythic_forward_range": 7.5,
-      "primed_backstab_millis": 1200
-    },
-    "backstab_damage": 3.0,
-    "mythic_backstab_damage": 4.0,
-    "kill_effect_ticks": 40,
-    "mythic_kill_effect_ticks": 60,
-    "kill_refund_fraction": 0.25,
-    "mythic_kill_refund_fraction": 0.5,
     "shadow_blink": {
       "cooldown_seconds": 8,
-      "mythic_cooldown_seconds": 7,
-      "target_range": 8.0,
-      "mythic_target_range": 9.5,
-      "forward_range": 6.0,
-      "mythic_forward_range": 7.5,
-      "target_cone": 1.2,
-      "behind_offset": 1.3,
-      "flank_offset": 3.0,
-      "turn_out_yaw_degrees": 135.0,
-      "turn_out_move_distance": 10.0,
-      "turn_out_punish_millis": 1500,
-      "cast_ticks": 5,
-      "materialise_ticks": 3,
-      "primed_backstab_millis": 1200,
-      "grim_exemption_millis": 350,
-      "sanctuary_penalty_seconds": 2,
-      "cast_interrupt_mute_millis": 3000,
-      "marker_ticks": 80
+      "mythic_cooldown_seconds": 7
     },
-    "passive": {
+    "shadow_strike": {
       "rear_arc_dot": -0.57,
       "attacker_facing_dot": 0.5,
-      "behind_bonus_damage": 3.0,
-      "mythic_behind_bonus_damage": 4.0
+      "bonus_damage": 3.5,
+      "mythic_bonus_damage": 4.5,
+      "primed_millis": 1500
     },
-    "sever": {
-      "duration_millis": 2000,
-      "bonus_damage": 2.0
-    },
-    "focus": {
-      "max_stacks": 3,
-      "decay_interval_ticks": 160,
-      "consume_damage": 3.5,
-      "mythic_consume_damage": 4.5,
-      "consume_slowness_ticks": 8
-    },
-    "flicker": {
-      "duration_ticks": 40,
-      "mythic_duration_ticks": 60,
-      "refund_fraction": 0.25,
-      "mythic_refund_fraction": 0.5,
-      "refund_floor_seconds": 3
+    "blink": {
+      "cast_ticks": 4,
+      "target_range": 9.0,
+      "mythic_target_range": 10.5,
+      "cone_radians": 1.2,
+      "forward_range": 6.5,
+      "mythic_forward_range": 8.0,
+      "behind_offset": 1.3,
+      "grim_exemption_millis": 350,
+      "cast_interrupt_mute_millis": 3000,
+      "sanctuary_penalty_seconds": 2
     },
     "snapback": {
+      "marker_ticks": 80,
       "recast_ticks": 2,
       "grim_exemption_millis": 350,
       "cut_scar_ticks": 60,
@@ -136,23 +76,28 @@
       "cut_scar_damage": 1.0,
       "cut_scar_tick_interval": 10
     },
-    "judgement_cut": {
+    "flourish": {
+      "duration_ticks": 50,
+      "mythic_duration_ticks": 70,
+      "refund_fraction": 0.4,
+      "mythic_refund_fraction": 0.6,
+      "refund_floor_seconds": 2.5
+    },
+    "judgement_slash": {
       "delay_ticks": 6,
       "arc_degrees": 120.0,
       "radius": 2.5,
-      "damage": 4.0,
-      "perfect_damage": 6.0,
-      "perfect_attack_scale_threshold": 0.85,
-      "perfect_refund_seconds": 4.0,
-      "perfect_refund_floor_seconds": 3
+      "damage": 4.0
     }
   },
   "bloodfang_mace": {
-    "ability2_cooldown_seconds": 14,
-    "mythic_ability2_cooldown_seconds": 12,
+    "ability2_cooldown_seconds": 13,
+    "mythic_ability2_cooldown_seconds": 11,
     "fall_cap": 4.5,
     "spam_fall_cap": 2.0,
     "vault": {
+      "cooldown_seconds": 13,
+      "mythic_cooldown_seconds": 11,
       "jump_forward": 0.55,
       "jump_up": 0.75,
       "mythic_jump_up": 0.85,
@@ -180,7 +125,6 @@
       "push_lift": 0.35,
       "fire_ticks": 40,
       "shield_damage_multiplier": 0.5,
-      "landing_lock_ticks": 9,
       "fissure_length": 7
     },
     "cinder": {
@@ -188,8 +132,7 @@
       "expiry_millis": 6000,
       "base_hits": 3,
       "mythic_base_hits": 2,
-      "fuse_ticks": 7,
-      "mythic_fuse_ticks": 9,
+      "fuse_blast_ticks": 6,
       "charge_gate": 0.95,
       "detonation_icd_millis": 1200,
       "radius": 2.8,
@@ -200,8 +143,6 @@
       "fire_ticks": 40,
       "mythic_fire_ticks": 60,
       "edge_falloff": 0.5,
-      "maim_multiplier": 1.1,
-      "maim_min_brands": 2,
       "slag_duration_ticks": 80,
       "slag_pulse_interval_ticks": 10,
       "slag_damage": 1.0,
@@ -220,17 +161,17 @@
     }
   },
   "soulreaper_bow": {
-    "ability2_cooldown_seconds": 14,
-    "mythic_ability2_cooldown_seconds": 12,
+    "ability2_cooldown_seconds": 13,
+    "mythic_ability2_cooldown_seconds": 11,
     "mark": {
-      "max_stacks": 2,
-      "mythic_max_stacks": 3,
-      "duration_ms": 6000,
-      "mythic_duration_ms": 8000,
+      "max_stacks": 1,
+      "mythic_max_stacks": 1,
+      "duration_ms": 6000.0,
+      "mythic_duration_ms": 8000.0,
       "reveal_ticks": 30,
       "wither_duration_ticks": 40,
-      "detonate_per_stack": 2.0,
-      "mythic_detonate_per_stack": 2.5,
+      "detonate_per_stack": 3.0,
+      "mythic_detonate_per_stack": 4.0,
       "ricochet_radius": 5.0,
       "ricochet_damage": 1.5,
       "mythic_ricochet_damage": 2.0,
@@ -246,15 +187,15 @@
       "damage": 1.0
     },
     "windup": {
-      "ticks": 8,
+      "ticks": 6,
       "slow_fraction": 0.45,
       "laser_range": 24.0,
       "cancel_damage": 4.0,
       "refund_fraction": 0.5
     },
     "piercer": {
-      "cooldown_seconds": 14,
-      "mythic_cooldown_seconds": 12,
+      "cooldown_seconds": 13,
+      "mythic_cooldown_seconds": 11,
       "max_range": 28.0,
       "mythic_max_range": 34.0,
       "ray_step": 0.5,
@@ -277,79 +218,16 @@
     "licht": {
       "duration_ticks": 80,
       "arrows": 3,
-      "extra_mark_stacks": 1,
-      "extra_pierce": 1
-    },
-    "soul_rail": {
-      "duration_ticks": 60,
-      "origin_radius": 1.5,
-      "alignment_degrees": 15.0,
-      "velocity_multiplier": 1.5
-    }
-  },
-  "dawnbreaker": {
-    "ability2_cooldown_seconds": 20,
-    "mythic_ability2_cooldown_seconds": 20,
-    "brand": {
-      "every_hits": 3,
-      "bonus_damage": 2.0,
-      "burst_radius": 2.5,
-      "burst_damage": 2.5,
-      "ally_heal": 4.0,
-      "ally_radius": 6.0,
-      "solo_spark": 1.5
-    },
-    "smite": {
-      "bonus_damage": 4.0,
-      "burn_ticks": 40
-    },
-    "weakness": {
-      "duration_ticks": 40,
-      "icd_ticks": 30
-    },
-    "sunspire": {
-      "cooldown_seconds": 20,
-      "windup_ticks": 10,
-      "cast_range": 4.0,
-      "arm_ticks": 20,
-      "duration_ticks": 160,
-      "radius": 4.5,
-      "box_down": 3.0,
-      "box_up": 2.0,
-      "max_zones_per_world": 8,
-      "leash_radius": 12.0,
-      "leash_grace_ticks": 60,
-      "ally_anchor_range": 8.0,
-      "ally_anchor_radius_multiplier": 0.8,
-      "ally_damage_bonus": 2.0,
-      "ally_armor_bonus": 1.0,
-      "bearer_armor_bonus": 1.0,
-      "cleanse_icd_ticks": 160,
-      "entry_resistance_ticks": 40,
-      "entry_resistance_icd_ticks": 120,
-      "exit_speed_ticks": 60,
-      "enemy_initial_slow_ticks": 30,
-      "enemy_initial_slow_amplifier": 1,
-      "enemy_inside_slow_amplifier": 0,
-      "sunburn_interval_ticks": 20,
-      "sunburn_max_stacks": 3,
-      "desecrate_hits": 3,
-      "desecrate_window_ticks": 60,
-      "broken_oath_penalty_seconds": 4,
-      "recall_refund_fraction": 0.35,
-      "recall_speed_ticks": 60,
-      "interaction_width": 1.2,
-      "interaction_height": 2.0,
-      "display_scale": 1.5,
-      "preview_ring_fraction": 0.5
+      "extra_pierce": 1,
+      "velocity_multiplier": 1.35
     }
   },
   "whisperwind": {
-    "ability2_cooldown_seconds": 12,
-    "mythic_ability2_cooldown_seconds": 12,
+    "ability2_cooldown_seconds": 10,
+    "mythic_ability2_cooldown_seconds": 10,
     "r": {
-      "cooldown_seconds": 12,
-      "mythic_cooldown_seconds": 12
+      "cooldown_seconds": 10,
+      "mythic_cooldown_seconds": 10
     },
     "momentum": {
       "max_stacks": 3,
@@ -361,28 +239,18 @@
       "slow_grace_ticks": 30,
       "damage_loss_threshold": 4.0,
       "zephyr_suppress_ticks": 40,
-      "physical_per_stack": 0.5,
+      "physical_per_stack": 0.6,
       "speed_per_stack": 0.03,
       "counter_thrust_bonus": 2.0,
       "counter_thrust_slowness_ticks": 10
     },
-    "melee": {
-      "dead_zone_radius": 1.2,
-      "dead_zone_ring_period_ticks": 4,
-      "dead_zone_thud_pitch": 0.7,
-      "third_hit_every": 3,
-      "third_hit_combo_ticks": 40,
-      "third_hit_lunge": 1.2,
-      "third_hit_bonus_damage": 1.0,
-      "third_hit_recovery_ticks": 4,
-      "third_hit_momentum_stacks": 1
-    },
     "javelin": {
-      "windup_ticks": 6,
+      "windup_ticks": 3,
       "flight_speed": 2.2,
       "flight_ticks": 8,
+      "max_range": 18.0,
       "substep_size": 0.45,
-      "entity_pin_ticks": 30,
+      "entity_pin_ticks": 40,
       "terrain_pin_ticks": 50,
       "shield_pin_ticks": 50,
       "throw_damage": 3.0,
@@ -417,8 +285,58 @@
       "damage_step": 0.45,
       "arrival_fall_immunity_ticks": 40,
       "interrupt_fall_immunity_ticks": 20,
-      "interrupt_refund_fraction": 0.5,
-      "landing_recovery_ticks": 6
+      "interrupt_refund_fraction": 0.5
+    }
+  },
+  "dawnbreaker": {
+    "ability2_cooldown_seconds": 18,
+    "mythic_ability2_cooldown_seconds": 18,
+    "brand": {
+      "every_hits": 3,
+      "bonus_damage": 2.5,
+      "burst_radius": 2.5,
+      "burst_damage": 2.5,
+      "ally_heal": 4.0,
+      "ally_radius": 6.0,
+      "solo_spark": 1.5
+    },
+    "smite": {
+      "bonus_damage": 4.0,
+      "burn_ticks": 40
+    },
+    "sunspire": {
+      "cooldown_seconds": 18,
+      "windup_ticks": 6,
+      "cast_range": 4.0,
+      "arm_ticks": 0,
+      "duration_ticks": 160,
+      "radius": 4.5,
+      "box_down": 3.0,
+      "box_up": 2.0,
+      "max_zones_per_world": 8,
+      "leash_radius": 12.0,
+      "leash_grace_ticks": 60,
+      "ally_anchor_range": 8.0,
+      "ally_anchor_radius_multiplier": 0.8,
+      "ally_damage_bonus": 2.0,
+      "ally_armor_bonus": 1.0,
+      "bearer_armor_bonus": 1.0,
+      "exit_speed_ticks": 60,
+      "enemy_initial_slow_ticks": 30,
+      "enemy_initial_slow_amplifier": 1,
+      "sunburn_interval_ticks": 20,
+      "sunburn_max_stacks": 3,
+      "desecrate_hits": 3,
+      "desecrate_window_ticks": 60,
+      "desecrate_icd_ticks": 10,
+      "broken_oath_penalty_seconds": 4,
+      "recall_refund_fraction": 0.35,
+      "recall_speed_ticks": 60,
+      "interaction_width": 1.2,
+      "interaction_height": 2.0,
+      "display_scale": 1.5,
+      "preview_ring_fraction": 0.5,
+      "visual_interval_ticks": 5
     }
   },
   "blight_scythe": {
@@ -427,7 +345,7 @@
     "cooldown_seconds": 9,
     "mythic_cooldown_seconds": 9,
     "tip": {
-      "min_distance": 2.2,
+      "min_distance": 2.0,
       "bonus_damage": 1.5
     },
     "blight": {
@@ -441,14 +359,14 @@
       "base_threshold": 0.25,
       "threshold_per_stack": 0.04,
       "icd_millis": 1500.0,
-      "damage_0": 2.0,
-      "damage_1": 4.0,
-      "damage_2": 5.5,
-      "damage_3": 7.0,
+      "damage_0": 3.0,
+      "damage_1": 4.5,
+      "damage_2": 6.0,
+      "damage_3": 7.5,
       "boss_cap": 8.0
     },
     "windup": {
-      "ticks": 5,
+      "ticks": 4,
       "warning_radius": 2.0
     },
     "outbound": {
@@ -461,7 +379,7 @@
       "hitbox_up": 1.7
     },
     "apex": {
-      "ticks": 7,
+      "ticks": 5,
       "radius": 2.2,
       "damage": 1.5,
       "ring_particles": 12
@@ -472,13 +390,13 @@
       "max_ticks": 14,
       "damage": 4.5,
       "early_recall_speed_multiplier": 1.5,
-      "early_recall_refund_fraction": 0.15,
       "wither_ticks": 100,
       "pull_horizontal": 0.35,
       "pull_lift": 0.1,
       "hitbox_horizontal": 1.7,
       "hitbox_down": 1.5,
-      "hitbox_up": 1.7
+      "hitbox_up": 1.7,
+      "sound_interval_ticks": 3
     },
     "heal": {
       "first": 1.5,
@@ -487,11 +405,7 @@
     },
     "catch": {
       "radius": 1.6,
-      "ping_grace_ticks": 2,
-      "advancing_dot_threshold": 0.08,
-      "advancing_refund_fraction": 0.35,
-      "stationary_refund_fraction": 0.15,
-      "recovery_ticks": 7
+      "refund_fraction": 0.3
     },
     "display": {
       "scale": 1.4,

@@ -42,6 +42,9 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -74,6 +77,12 @@ public class RelicboundMod implements ModInitializer {
     /** Players already logged as verified, so retries do not spam INFO. */
     private static final java.util.Set<java.util.UUID> verifiedClients =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** First-join onboarding cards scheduled for ~40t after login. */
+    private static final java.util.List<PendingWelcome> pendingWelcomes =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private record PendingWelcome(java.util.UUID uuid, long deliverTick) {
+    }
 
     @Override
     public void onInitialize() {
@@ -147,6 +156,7 @@ public class RelicboundMod implements ModInitializer {
             // Clear every runtime map on boot: an integrated-server reload reuses
             // this JVM and must never keep stale ServerLevel / VFX references.
             RELICS.cleanupAllEffects(server);
+            pendingWelcomes.clear();
             STATE = RelicboundState.load(server);
             QUESTS.load(server);
             TOURNAMENTS.cleanupArenaMarker(server);
@@ -192,6 +202,7 @@ public class RelicboundMod implements ModInitializer {
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (STATE == null) return;
+            deliverPendingWelcomes(server);
             EVENTS.tick(server);
             TOURNAMENTS.tick(server);
             DUELS.tick(server);
@@ -203,6 +214,16 @@ public class RelicboundMod implements ModInitializer {
             if (server.getTickCount() % 40 == 0) {
                 QUESTS.tickPlayers(server);
             }
+        });
+
+        // Action-lock gate MUST run before every attack handler, including the
+        // Dawnbreaker Interaction-entity path below.
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (player instanceof ServerPlayer sp && ProgressionGuard.isActionLocked(sp)) {
+                ProgressionGuard.syncInventory(sp);
+                return InteractionResult.FAIL;
+            }
+            return InteractionResult.PASS;
         });
 
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
@@ -227,21 +248,23 @@ public class RelicboundMod implements ModInitializer {
                     ? InteractionResult.SUCCESS : InteractionResult.PASS;
         });
 
-        UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
-            if (!(player instanceof ServerPlayer sp) || !(world instanceof ServerLevel sl)) return InteractionResult.PASS;
-            if (!(entity instanceof net.minecraft.world.entity.Interaction)) return InteractionResult.PASS;
-            return RELICS.onInteractEntity(sp, sl, entity, false)
-                    ? InteractionResult.CONSUME : InteractionResult.PASS;
-        });
-
         // Entity interactions (villagers, item frames, mounts, leashed mobs,
-        // modded right-click entities) are locked during the same sessions.
+        // modded right-click entities, and Dawnbreaker Interaction hitboxes)
+        // are locked during the same sessions. This runs BEFORE the Interaction
+        // handler so the sanctuary path cannot bypass an action lock.
         UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
             if (player instanceof ServerPlayer sp && ProgressionGuard.isActionLocked(sp)) {
                 ProgressionGuard.syncInventory(sp);
                 return InteractionResult.FAIL;
             }
             return InteractionResult.PASS;
+        });
+
+        UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (!(player instanceof ServerPlayer sp) || !(world instanceof ServerLevel sl)) return InteractionResult.PASS;
+            if (!(entity instanceof net.minecraft.world.entity.Interaction)) return InteractionResult.PASS;
+            return RELICS.onInteractEntity(sp, sl, entity, false)
+                    ? InteractionResult.CONSUME : InteractionResult.PASS;
         });
 
         // Duel item gate runs before parkour/relic handlers: SOUP heals, ender
@@ -511,6 +534,12 @@ public class RelicboundMod implements ModInitializer {
                 pendingModChecks.put(handler.player.getUUID(),
                         System.currentTimeMillis() + MOD_CHECK_TIMEOUT_MILLIS);
             }
+            if (STATE != null && STATE.markWelcomedIfNew(
+                    handler.player.getUUID(), handler.player.getName().getString())) {
+                STATE.save(server);
+                pendingWelcomes.add(new PendingWelcome(
+                        handler.player.getUUID(), server.getTickCount() + 40L));
+            }
         });
 
         // Re-send the Fair-Play notice after any dimension change so it is not
@@ -522,6 +551,7 @@ public class RelicboundMod implements ModInitializer {
             java.util.UUID uuid = handler.player.getUUID();
             pendingModChecks.remove(uuid);
             verifiedClients.remove(uuid);
+            pendingWelcomes.removeIf(w -> w.uuid().equals(uuid));
             WaystoneGuard.clearPlayer(uuid);
             RELICS.onPlayerDisconnect(server, uuid);
             EVENTS.onPlayerDisconnect(server, uuid);
@@ -530,6 +560,61 @@ public class RelicboundMod implements ModInitializer {
                 TOURNAMENTS.leave(server, handler.player);
             }
         });
+    }
+
+    private static void deliverPendingWelcomes(net.minecraft.server.MinecraftServer server) {
+        if (pendingWelcomes.isEmpty()) return;
+        long now = server.getTickCount();
+        for (PendingWelcome welcome : pendingWelcomes) {
+            if (now < welcome.deliverTick()) continue;
+            if (!pendingWelcomes.remove(welcome)) continue;
+            ServerPlayer player = server.getPlayerList().getPlayer(welcome.uuid());
+            if (player != null) sendWelcomeCard(player);
+        }
+    }
+
+    /** Crisp 4-line PESU MC S4 onboarding card sent once per player. */
+    private static void sendWelcomeCard(ServerPlayer sp) {
+        String name = sp.getName().getString();
+        sp.sendSystemMessage(Component.literal("[PESU MC S4] ")
+                .withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD)
+                .append(Component.literal("Welcome, " + name + "!")
+                        .withStyle(net.minecraft.ChatFormatting.WHITE)), false);
+
+        sp.sendSystemMessage(Component.literal("[J] ").withStyle(net.minecraft.ChatFormatting.YELLOW)
+                .append(Component.literal("Quests").withStyle(net.minecraft.ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[M] ").withStyle(net.minecraft.ChatFormatting.YELLOW))
+                .append(Component.literal("Map & Claims").withStyle(net.minecraft.ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[V] ").withStyle(net.minecraft.ChatFormatting.YELLOW))
+                .append(Component.literal("Voice").withStyle(net.minecraft.ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[R] ").withStyle(net.minecraft.ChatFormatting.YELLOW))
+                .append(Component.literal("Relic Active").withStyle(net.minecraft.ChatFormatting.WHITE)),
+                false);
+
+        Component guide = Component.literal("[/relic guide]")
+                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.AQUA)
+                        .withClickEvent(new ClickEvent.RunCommand("/relic guide"))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to open the Relic guide"))));
+        Component leaderboard = Component.literal("[/relic leaderboard]")
+                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.LIGHT_PURPLE)
+                        .withClickEvent(new ClickEvent.RunCommand("/relic leaderboard"))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to view the leaderboard"))));
+        sp.sendSystemMessage(Component.literal("Relicbound: ").withStyle(net.minecraft.ChatFormatting.GRAY)
+                .append(guide)
+                .append(Component.literal("  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
+                .append(leaderboard), false);
+
+        Component duel = Component.literal("[/duel]")
+                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.GREEN)
+                        .withClickEvent(new ClickEvent.RunCommand("/duel"))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click for safe practice duels"))));
+        sp.sendSystemMessage(Component.literal("New here? Try ").withStyle(net.minecraft.ChatFormatting.GRAY)
+                .append(duel)
+                .append(Component.literal(" for safe practice in the arena.")
+                        .withStyle(net.minecraft.ChatFormatting.GRAY)), false);
     }
 
     private static void verifyClientMods(ServerPlayer player, ModCheckPayload payload) {

@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Pure rule tests for the Dawnbreaker ("Radiance") redesign. */
+/** Pure rule tests for the simplified Dawnbreaker redesign. */
 class DawnbreakerWeaponTest {
 
     @Test
@@ -50,45 +50,33 @@ class DawnbreakerWeaponTest {
     }
 
     @Test
-    void weaknessIsGatedAndRespects30TickIcd() {
-        int icd = DawnbreakerWeapon.weaknessIcdTicks();
-        int duration = DawnbreakerWeapon.weaknessDurationTicks();
-        assertEquals(30, icd);
-        assertEquals(40, duration);
-
-        assertFalse(DawnbreakerWeapon.shouldApplyWeakness(false, false, -1L, 100L, icd),
-                "open 1v1 versus a normal player never gets Weakness");
-        assertTrue(DawnbreakerWeapon.shouldApplyWeakness(true, false, -1L, 100L, icd),
-                "undead/boss target qualifies");
-        assertTrue(DawnbreakerWeapon.shouldApplyWeakness(false, true, -1L, 100L, icd),
-                "target inside a Dawnbreaker sanctuary qualifies");
-
-        assertFalse(DawnbreakerWeapon.shouldApplyWeakness(true, false, 100L, 129L, icd),
-                "29 ticks after last application is still on ICD");
-        assertTrue(DawnbreakerWeapon.shouldApplyWeakness(true, false, 100L, 130L, icd),
-                "30 ticks after last application is ready");
-    }
-
-    @Test
-    void desecrateRequiresThreeHitsWithin60TicksAndShatterAddsBrokenOath() {
+    void desecrateRequiresThreeHitsWithin60TicksAndTenTickIcd() {
         DawnbreakerWeapon.DesecrateWindow window = new DawnbreakerWeapon.DesecrateWindow();
-        assertEquals(1, window.record(100L, 60));
-        assertEquals(2, window.record(140L, 60));
-        assertEquals(3, window.record(160L, 60), "third hit inside 60t shatters");
+        assertEquals(1, window.record(100L, 60, 10));
+        assertEquals(1, window.record(104L, 60, 10), "same-tick/spam clicks are ignored on 10t ICD");
+        assertEquals(2, window.record(110L, 60, 10));
+        assertEquals(2, window.record(114L, 60, 10));
+        assertEquals(3, window.record(120L, 60, 10), "third hit after 3x 10t ICD shatters");
 
         DawnbreakerWeapon.DesecrateWindow stale = new DawnbreakerWeapon.DesecrateWindow();
         assertEquals(1, stale.record(0L, 60));
         assertEquals(2, stale.record(50L, 60));
         assertEquals(1, stale.record(61L, 60), "hits outside the 60t window restart at 1");
 
-        assertEquals(4, DawnbreakerWeapon.brokenOathPenaltySeconds(),
-                "shattering the Sunspire applies Broken Oath (+4s cooldown)");
+        assertEquals(10, DawnbreakerWeapon.desecrateIcdTicks());
+        assertEquals(4, DawnbreakerWeapon.brokenOathPenaltySeconds());
     }
 
     @Test
     void recallRefunds35PercentAndGrants60TickSpeed() {
         assertEquals(0.35, DawnbreakerWeapon.recallRefundFraction(), 1.0E-9);
         assertEquals(60, DawnbreakerWeapon.recallSpeedTicks());
+    }
+
+    @Test
+    void sunspireCooldownAndPlantTimingsMatchSpec() {
+        assertEquals(18, DawnbreakerWeapon.sunspireCooldownSeconds());
+        assertEquals(6, DawnbreakerWeapon.sunspireWindupTicks());
     }
 
     @Test
@@ -156,7 +144,6 @@ class DawnbreakerWeaponTest {
         assertEquals(3, merged.size(), "bearer adds only the extra +1 armor id");
         assertEquals(1.0, merged.get(DawnbreakerWeapon.SUNSPIRE_BEARER_ARMOR_ID).amount());
 
-        // A second overlapping Dawnbreaker updates the same identifiers.
         merged.putAll(DawnbreakerWeapon.allyAttributeModifiers(true, 2.0, 1.0, 1.0));
         assertEquals(3, merged.size(), "two Dawnbreakers never double-stack modifiers");
         assertEquals(2.0, merged.get(DawnbreakerWeapon.SUNSPIRE_DAMAGE_ID).amount());

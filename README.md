@@ -141,8 +141,17 @@ Generated at build/run time and not committed: `.gradle/`, `build/`, `run/`,
 ### Boss raids & assists
 - **Boss Summon Totem:** craft with `/relics craft totem` (Shard cost in
   config) and right-click in the Overworld to start a Boss Raid on demand.
-- Boss damage is tracked on a leaderboard; the top damage dealers and assisting
-  players receive bonus Shards, Diamonds, and event rewards.
+- **Telegraphed raid phases:** at **50% HP** the boss warns chat, plays a
+  wither/beacon cue and paints a 40-tick expanding 6.0b warning ring (pulsing
+  every 4t); impact unleashes a jumpable 6.0b shockwave (±2.0y, 5.0 damage +
+  knockback, LOS-checked) and spawns 3 thematic minions. At **25% HP** the boss
+  enrages (Strength/Speed), emits red/glowing pulses every 8t and every 12s
+  telegraphs a 4.5b ground hazard blast with a 20t warning ring first.
+- Boss damage is tracked on a leaderboard (`bossDamageByPlayer`); the top
+  damage contributor is announced as **MVP** and recorded with the kill
+  (`recordBossKill` / `recordBossMvp`). The killer and assisting players (≥10%
+  max HP) receive bonus Shards, Diamonds, and event rewards. View career stats
+  with `/relic leaderboard`.
 - Boss raids can drop uncollected **End Remastered** eyes: 5% per Normal Boss
   Raid and 50% per Mythic Boss Raid. **Eye hints are locked by default**;
   unlock one for **1 Relic Shard** with the **Hint** button in the Quest Book
@@ -165,7 +174,7 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
 | Blackhand | Weapon | Two-Handed: 3-hit Cinder fuse (+10% Maim risk), Molten Vault + Seismic Slam (4.5b, 1.8b vertical, 9t recovery), fireless fissure |
 | Soulreaper Bow | Weapon | Two-Handed bow: draw rhythm (snap/full/perfect Soul Marks, 1.5s Glow, 50% cross-archer), 8t Soul Piercer (wall 0.55×, obsidian stop, 60% shield block), Repulse |
 | Dawnbreaker | Weapon | Two-Handed: 3rd-hit Radiant Brand ally heal, 8s Sunspire (4.5b ramping Sunburn 1→3, no Blindness), Recall 35%, 3-hit Desecrate +4s |
-| Whisperwind | Weapon | Two-Handed: 1.2b dead zone, horizontal Momentum, 6t Gae Bolg entity/terrain pin + zip (step-assist), impale 35% refund |
+| Whisperwind | Weapon | Two-Handed: 1.2b dead zone, horizontal Momentum, 6t spear throw entity/terrain pin + zip (step-assist), impale 35% refund |
 | Blight Scythe | Weapon | Two-Handed: ≥2.2b tip Blight, Execute 25%→37% (8.0 boss cap), boomerang return-only heal (cap 4.0), advancing catch 35% |
 | Forgeheart | Utility | Fells up to 32 logs, auto-smelts iron/copper/gold (Silk/Fortune aware) |
 | Architect's Scepter | Tool | Free in Competitor quest; rebuyable; no loadout slot |
@@ -217,7 +226,7 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   and **Fortune** scales the smelted ingot count with vanilla ore bonus rolls.
   Hold sneak to mine normally. It counts as your Utility slot and mines 22%
   slower than dedicated netherite tools.
-- **Whisperwind** is a two-handed Gae Bolg spear: hits inside 1.2b are a
+- **Whisperwind** is a two-handed spear: hits inside 1.2b are a
   0-bonus dead zone, while horizontal Momentum (up to 3 stacks, ignoring fall
   and Zephyr burst) powers the counter-thrust. Press `R` for a 6-tick windup
   throw that pins entities (1.5s) or terrain (2.5s); press `R` again to zip to
@@ -396,7 +405,7 @@ journalctl -u pesu-mc-s4 -f          # logs
 | Permissions | `server/config/luckperms/setup-groups.txt` | Paste the `default` / `mod` / `admin` groups into the console; minecraft command levels still come from `ops.json` (OP 2 for event staff). |
 | Anticheat | `server/config/GrimAC/punishments.yml` | Keep the Day-1 campus Wi-Fi rules alert-heavy (`[alert]`/`[log]`) with **no auto-ban**; review flags manually. |
 | Mod config | `server/config/relicbound.json` | Option A defaults (`strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds`), expanded `blockedModIds`, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), `parkourDurationMinutes=10`, and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). Set `strictWhitelistMode=true` only for an exact-pack event. |
-| Discord | `server/config/simple-discord-link/simple-discord-link.toml` | **MUST stay disabled/blank in git** (`enabled=false`, empty token/webhooks/IDs); add the bot token and channel IDs **only on the live host**, never in a commit. |
+| Discord | `server/config/simple-discord-link/simple-discord-link.toml` + `server/config/relicbound.json` | **MUST stay disabled/blank in git**: Simple Discord Link ships `enabled=false` with empty token/webhooks/IDs; add credentials only on the live host. Relicbound's built-in event webhook defaults to `discordEventWebhookEnabled: false` + `discordEventWebhookUrl: ""` (strictly no network traffic) — flip it on per-host to post Boss Raid warnings/spawns/defeats, tournaments, Blood Moons and Mythic holder changes without extra plugins. |
 | Pre-generation | console | `chunky world minecraft:overworld`, then `chunky center <x> <z>`, `chunky radius <blocks>`, `chunky start`. Chunky is server-only and must not enter the client allowlist or pack. |
 | Public address | `pack/extracted/overrides/servers.dat` + `.mrpack` | Stamp the real host/domain with `python3 tools/set-pack-server.py "<Name>" "<host[:port]>"`, then ship the regenerated pack. Commit only the `play.example.invalid` placeholder. |
 
@@ -502,6 +511,9 @@ Perfection Legacy** (CC-BY-4.0) and recolored to the relic palette. See
 
 ### Players
 ```
+/relic guide                 In-game quick reference
+/relic info <name>           Exact relic kit and numbers
+/relic leaderboard           Boss MVPs, parkour records, tournament wins
 /quests                      Open the quest book
 /quests eyes                 Eye checklist: collected vs missing + hints
 /quests unlockhint <eye_id>  Unlock one Eye hint for 1 Relic Shard
@@ -555,7 +567,9 @@ or `/kit reset`.
 
 ## Configuration
 
-`config/relicbound.json` is generated on first launch. Useful settings:
+`config/relicbound.json` is generated on first launch. Useful settings (the
+Discord event webhook below is strictly inactive until both fields are set by
+an admin):
 
 ```json
 {
@@ -575,6 +589,8 @@ or `/kit reset`.
     "biomesoplenty:mystic_grove"
   ],
   "personalRelics": true,
+  "discordEventWebhookEnabled": false,
+  "discordEventWebhookUrl": "",
   "relicShardCraftCost": 16,
   "bossTotemShardCost": 12,
   "bossTotemCooldownMinutes": 10,
@@ -660,6 +676,32 @@ copying straight into `mods/`.
 `enforceXaeroFairPlay` makes the server request Xaero Fair-Play mode, hiding the
 global player radar and cave maps while leaving OPAC party/mutual-ally markers
 shared through the claim/party system.
+
+### Discord event webhook (built-in, off by default)
+
+Relicbound can post world-event summaries straight to a Discord channel
+webhook with **no extra plugin or bot**:
+
+```json
+{
+  "discordEventWebhookEnabled": false,
+  "discordEventWebhookUrl": ""
+}
+```
+
+Both fields default to off/blank, so no HTTP request is ever made until an
+admin deliberately opts in on the host. To enable, paste a fresh channel
+webhook URL (the `https://` endpoint supplied by Discord) into
+`config/relicbound.json` on the server only (never commit it), set
+`discordEventWebhookEnabled: true`, and restart. Posts are fire-and-forget on a
+daemon thread with a 5s timeout and every failure is swallowed. Hooks cover
+Mythic Boss 5-minute warnings, boss spawns/defeats with MVP, tournament starts
+and winners (with mode/metric), Blood Moon start/end, and Mythic relic holder
+changes when a boss drops a Mythic. The shipped `server/config/relicbound.json`
+keeps the webhook disabled.
+
+`docs/SERVER_OPS.md` §6 documents the operational enable/disable flow and
+secret-handling rules.
 
 ### Weapon tuning (`relics.json`)
 

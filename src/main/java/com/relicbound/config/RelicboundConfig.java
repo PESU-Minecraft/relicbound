@@ -116,6 +116,15 @@ public class RelicboundConfig {
     public boolean enableGrimExemptions = true;
     public int grimExemptionMillis = 1200;
 
+    /**
+     * Optional outgoing Discord event webhook. Strictly inactive unless BOTH
+     * {@link #discordEventWebhookEnabled} is {@code true} AND
+     * {@link #discordEventWebhookUrl} is a non-blank {@code https://} URL.
+     * Defaults keep all network traffic off.
+     */
+    public boolean discordEventWebhookEnabled = false;
+    public String discordEventWebhookUrl = "";
+
     // World event distances
     public int minEventRadius = 200;
     public int maxEventRadius = 550;
@@ -275,6 +284,9 @@ public class RelicboundConfig {
         }
         if (arenaStructures == null) {
             arenaStructures = new java.util.ArrayList<>(def.arenaStructures);
+        }
+        if (discordEventWebhookUrl == null) {
+            discordEventWebhookUrl = "";
         }
         // The old bundled "castle" map was broken and has been deleted; migrate
         // upgraded configs to the courses.json manifest instead of logging a

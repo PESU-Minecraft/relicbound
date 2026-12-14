@@ -307,7 +307,7 @@
     "f6c31bd291d1d19322dd0a7ec344df2c88e2d516d1985f09ffe50ef33a34afdc",
     "f75148aa7206910400db860e1094a4872d8116912fe0fec744e39bc6a389222a",
     "f7cdaffdbd2904f5e59d53b1f3631193b6f800e1e78722612c0de1eed8821965",
-    "5479f7acd72bee9faf6b9a6c1d3c92eb06b15e4a3ea20f69f642f6cfdc3b37fa",
+    "b52df56d840fa7c851d56b939d64fcccb5f6c9e4287d683ae8c31f56db664a9e",
     "fdde92e238e8075f89ad7f701f2a3d5854af88ba9a67657184a4407b104ac563",
     "ff981d212b39c2e9031dc6dd7c2cd8ad4dc471101feb52bb870a3705502817bf",
     "ffa2f5e68a189edd301a5f924b3f66d683a79bf590af06ba51ffb079f57ddf64",
@@ -359,5 +359,7 @@
   "buildPlotSlots": 20,
   "enforceXaeroFairPlay": true,
   "allowedOptionalModIds": [],
-  "parkourDurationMinutes": 10
+  "parkourDurationMinutes": 10,
+  "discordEventWebhookEnabled": false,
+  "discordEventWebhookUrl": ""
 }

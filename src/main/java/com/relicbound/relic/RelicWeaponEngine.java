@@ -112,14 +112,23 @@ public final class RelicWeaponEngine {
         // allowed to fire R from the offhand when the main hand is not another
         // reworked combat relic (so it can be paired with a utility item).
         RelicType target = relics.getRelicType(sp.getMainHandItem());
+        boolean offhandBow = false;
         if (!isReworkedWeapon(target)) {
             RelicType off = relics.getRelicType(sp.getOffhandItem());
-            target = off == RelicType.SOULREAPER_BOW ? off : null;
+            if (off == RelicType.SOULREAPER_BOW) {
+                target = off;
+                offhandBow = true;
+            } else {
+                target = null;
+            }
         }
         if (!isReworkedWeapon(target)) return false;
         RelicWeaponHandler h = handler(target);
         if (h == null) return false;
-        h.handleAbility(sp, sl, context.isMythic(sp));
+        boolean mythic = offhandBow
+                ? relics.isMythicStack(sp.getOffhandItem())
+                : context.isMythic(sp);
+        h.handleAbility(sp, sl, mythic);
         return true;
     }
 
@@ -165,6 +174,17 @@ public final class RelicWeaponEngine {
             out = h.modifyIncomingDamage(victim, sl, source, out);
         }
         return out;
+    }
+
+    float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim, ServerLevel sl, float amount) {
+        if (attacker == null || victim == null || sl == null || amount <= 0.0f) return amount;
+        if (attacker.getUUID().equals(victim.getUUID())) return amount;
+        RelicType rt = relics.getRelicType(attacker.getMainHandItem());
+        RelicWeaponHandler h = rt == null ? null : handler(rt);
+        if (h == null) return amount;
+        if (!relics.canUseRelicQuietly(attacker)) return amount;
+        if (relics.isFriendly(attacker, victim)) return amount;
+        return h.modifyOutgoingMeleeDamage(attacker, victim, sl, amount, context.isMythic(attacker));
     }
 
     void onEntityKilled(ServerPlayer killer, LivingEntity killed) {

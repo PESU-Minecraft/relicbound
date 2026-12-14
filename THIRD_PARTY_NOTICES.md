@@ -87,26 +87,13 @@ digests; `server/sync-mods.sh` downloads and verifies them at deploy time.
 
 Weapon geometries/textures are imported and recolored from **Zerotekz's Blades
 of War 2** for private-server use. See `docs/REFERENCES.md` for the source and
-the importer script at `tools/import_weapon_models.py`. This includes the
-secret Anvil cosmetic reskins (`reskin_*`) added for the private server:
-
-- **Yamato** (`swords/yamato` + animated `yamato3`/`yamato5` sheets)
-- **Gorehowl** (`swords/greataxe`, pruned to the single-sided notched crescent
-  with three punched howling holes and a jagged iron back-spike)
-- **Sulfuras** (local `bloodfang_mace` geometry, obsidian/lava recolor, five
-  tapered 3D molten spikes)
-- **Ginrei Kojaku** (fully procedurally generated in
-  `tools/import_weapon_models.py`: a face-on 8-spoke reishi spiderweb atlas plus
-  three stacked X-Y planes with a crystalline hub and 3D `Heilig Pfeil` arrows;
-  not derived from the source pack)
-- **Gae Bolg** (`swords/scarlet_piercer`, blood-crimson woven haft)
-- **Deep Silk** (`tools/deep_silk_pickaxe`, sculk/amethyst recolor with lifted
-  cyan edge veins)
-- **Crescent Rose** (`swords/crimson_scythe`, original red geometry)
-- **Terraspark Boots** (local `zephyr_boots` silhouette, hand-painted 16×16
-  palette with white-gold wing tips)
-- **Radiance** (`swords/excalibur`, remapped to a luminous ivory blade with a
-  blazing pale-gold crossguard and five 3D sun-crown rays)
+the importer script at `tools/import_weapon_models.py`. The importer also builds
+the private server's secret Anvil cosmetic reskins (`reskin_*`): three recolored
+source-pack blade/axe/maul silhouettes, one fully procedurally generated energy
+bow with 3D arrows, one recolored spear and scythe, one sculpted pickaxe, one
+hand-painted boot silhouette, and one sword with added 3D sun-crown rays. The
+in-game reskin names are intentionally undocumented outside the secret Anvil
+easter eggs.
 
 All recolors are deterministic transforms in `tools/import_weapon_models.py`
 and are reproducible with `--reskins-only`. No files from the pack are

@@ -426,7 +426,100 @@ first-day false ban is worse than a missed cheat.
 
 ---
 
-## 4. Rollback plan
+## 4. 30-Minute Multi-Player Dress Rehearsal Checklist
+
+Run this on the production host **before** opening whitelist admission to the whole cohort.
+Use **5–10 friends** (including **1 Lunar Fabric user** with the exported client-mods zip and
+**1 low-end laptop** with 6 GB RAM / integrated graphics). The whole rehearsal fits in 30
+minutes; keep the server log (`journalctl`) and `/spark` open in a second terminal.
+
+### 4.1 Pre-flight (0–5 min)
+
+- [ ] **Whitelist verification:** every rehearsal username (exact cracked/SKLauncher spelling) is
+      in `server/whitelist.json`; `whitelist list` matches the participant list; a
+      non-whitelisted test name is rejected; `whitelist reload` removes a kicked name and
+      re-adds it cleanly.
+- [ ] **Chunky 5,000-block pre-gen verified:** Week 1 border is `worldborder set 5000` (5,000
+      blocks across / radius 2,500) and `chunky world minecraft:overworld; chunky center 0 0;
+      chunky radius 2500; chunky start` reaches **100%** (`chunky progress`); Nether/End pre-gen
+      matches §1.8; `worldborder get` reports 5000 and `df -h` still has ≥ 10 GB free.
+- [ ] All 5–10 players complete EasyAuth `/register` + `/login`; wrong-password lockout tested
+      once; Lunar user joins through the official `dist/PESU-MC-S4-26.2-client-mods.zip` with
+      no `Mod not in server whitelist` / `Modified or unapproved mod JAR` error (expected
+      `[ModCheck] AUDIT` is fine for non-core mods).
+- [ ] Low-end laptop joins at view/simulation distance 10, reports playable FPS, and can open
+      **`J`** (Quest Book), **`M`** (Xaero map/claims), **`V`** (voice menu), **`R`** and
+      **`Shift+R`** (relic abilities).
+- [ ] `/relic guide` lists the controls; `/relic info <name>` works for an example weapon
+      (e.g. `/relic info Phantom Blade`); `/relic leaderboard` renders without errors;
+      `/duel` opens the safe practice menu and one 2-round practice duel completes with
+      inventories restored.
+- [ ] Backups ran within the last hour; `server/config/relicbound.json` still has
+      `discordEventWebhookEnabled=false` and blank URL unless you are deliberately testing the
+      opt-in webhook on the live host.
+- [ ] Staff ops have `/grim alerts` on and `/spark` available; `/relic selftest` reports
+      `[Relicbound] Self-test PASSED` including the `relicbound:parkour` `line` and `spiral`
+      courses.
+
+### 4.2 Back-to-back gameplay run (5–25 min)
+
+Run the events **back-to-back** with 5–10 players so state transitions and cleanup overlap:
+
+1. **Boss Raid (5–11 min)** — `/relic start boss_raid` (and optionally a Mythic raid if time
+   allows):
+   - [ ] Boss spawns at announced coords; boss bar/title/sound fire.
+   - [ ] **Phase 1 at ≤50% HP:** chat warning `⚠ Mythic Boss gathers destructive energy — move
+         back!` + sound; 40t expanding 6.0b warning ring pulses; moving/jumping over the
+         resulting shockwave avoids the 5.0 damage + knockback while grounded players inside
+         the ring are hit; 3 thematic minions spawn nearby.
+   - [ ] **Phase 2 at ≤25% HP:** chat warning `🔥 Mythic Boss is ENRAGED!`; red/glowing pulses
+         every 8t; every 12s a 4.5b ground hazard blast shows a 20t warning ring first and
+         damages players who stay inside.
+   - [ ] On kill: top-3 damage and **MVP** are announced; killer/assisters receive rewards and
+         quest credit; `bossKills`/`bossMvps` increment and appear on `/relic leaderboard`.
+         If the opt-in Discord event webhook is enabled for this test, verify the defeat post
+         includes the MVP name (otherwise confirm no outbound request was sent).
+2. **Tournament (11–17 min)** — `/relic start tourney_pvp` or `tourney_bracket`:
+   - [ ] Signup countdown, `/tourney join`, arena paste, and 5-second freeze countdown work.
+   - [ ] PvP elimination/forfeit restores exact pre-match inventories, XP, effects and position
+         (including worn backpack contents); winner is rewarded and `topTournamentWins` /
+         `/relic leaderboard` increments.
+   - [ ] With webhook enabled, `Tournament started` and `Tournament winner` posts arrive with
+         the mode/metric; otherwise no network traffic.
+3. **Parkour (17–21 min)** — `/relic start tourney_parkour`:
+   - [ ] Both **Parkour Line** and **Tryzz's Parkour Spiral** load from
+         `relicbound:parkour` with the 10:00 timer (run one, or preview the other with
+         `/relic parkour line|spiral` after stopping).
+   - [ ] Checkpoints save, void/lava/magma/red-concrete resets return to the last checkpoint,
+         elytra/glider is blocked, finish pad completes the race, and the time appears on
+         `/relic leaderboard` via `topParkourBestSeconds`.
+4. **Build Challenge (21–25 min)** — `/relic start tourney_build`:
+   - [ ] Each builder gets a protected plot; other players cannot edit it; explosions are
+         suppressed; build timer ends into voting (`/tourney vote <player> <1-5>`); scores
+         choose the winner and the plot volume + arena marker are cleaned up after return.
+
+### 4.3 Performance, anticheat and cleanup checks (25–30 min)
+
+- [ ] **spark MSPT/TPS:** run `/spark health` and `/spark tps` during the boss phases and the
+      Build paste/teardown with 5–10 players; record tick times. Target **TPS ≥ 19.5** and no
+      sustained **MSPT > 50 ms** (investigate spikes with `/spark profiler start` / `stop` if
+      needed). Watch `journalctl -u pesu-mc-s4 -f` for exceptions, watchdog warnings or chunk
+      errors.
+- [ ] **GrimAC alerts:** review `/grim alerts` and `/grim history <player>` for all players,
+      especially the Lunar Fabric user, the low-end laptop and relic movement bursts
+      (Phantom Blink/Whisperwind zip/Zephyr dash). No false kicks or auto-bans; false flags get
+      logged with timestamp/client/network notes and tuning deferred to `punishments.yml`
+      review.
+- [ ] Confirm `/relic stop` ends any active event/tournament, restores terrain (KOTH/Meteor/
+      arena/build plots), returns previewers to their saved spots, and removes arena marker
+      files. Re-check `whitelist list`, backups (`backups/backup.log`), disk space and that no
+      leftover event entities or scoreboard teams remain.
+- [ ] Record rehearsal results (players, MSPT/TPS, GrimAC flags, any bugs) and fix blockers
+      before Day-1 launch.
+
+---
+
+## 5. Rollback plan
 
 ### 4.1 Bad pack / address / client mismatch
 
@@ -476,7 +569,7 @@ first-day false ban is worse than a missed cheat.
 
 ---
 
-## 5. Links and quick reference
+## 6. Links and quick reference
 
 | Need | File |
 | --- | --- |

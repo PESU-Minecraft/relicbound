@@ -30,8 +30,26 @@ public interface RelicWeaponHandler {
     /** R-key ability. Called only from the main hand with the relic held. */
     void handleAbility(ServerPlayer sp, ServerLevel sl, boolean mythic);
 
-    /** Pre-swing melee passive. @return true when a bonus damage packet landed. */
+    /**
+     * Pre-swing melee passive. @return true when the weapon triggered a passive
+     * effect for this swing (state mutation / non-damage effects live here).
+     *
+     * <p>Primary-swing damage bonuses belong in
+     * {@link #modifyOutgoingMeleeDamage}, not in a second
+     * {@code hurtServer} packet here; separate splash AoEs must hit OTHER
+     * targets only.</p>
+     */
     boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic);
+
+    /**
+     * Single-swing outgoing melee hook. Called from the damage pipeline on the
+     * original {@code PLAYER_ATTACK} hurtServer call (never for internal ability
+     * sub-hits). Return the modified base amount for this swing.
+     */
+    default float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim,
+                                            ServerLevel sl, float baseAmount, boolean mythic) {
+        return baseAmount;
+    }
 
     /** @return true to abort the vanilla attack entirely. */
     default boolean shouldCancelMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {

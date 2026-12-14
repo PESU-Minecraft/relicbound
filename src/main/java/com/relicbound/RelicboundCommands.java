@@ -28,18 +28,47 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.storage.LevelResource;
 
+import java.nio.file.Path;
+import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 public class RelicboundCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         // /relic
         dispatcher.register(Commands.literal("relic")
+                .executes(RelicboundCommands::relicGuide)
+                .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
+                .then(Commands.literal("welcome").executes(RelicboundCommands::relicWelcome))
+                .then(Commands.literal("info")
+                        .then(Commands.argument("id", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        relicCommandIds(), builder))
+                                .executes(RelicboundCommands::relicInfo)))
+                .then(Commands.literal("leaderboard")
+                        .executes(ctx -> showLeaderboard(ctx, "all"))
+                        .then(Commands.argument("board", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        new String[]{"all", "parkour", "duels", "bosses", "tournaments", "quests"},
+                                        builder))
+                                .executes(ctx -> showLeaderboard(ctx,
+                                        StringArgumentType.getString(ctx, "board")))))
+                .then(Commands.literal("title")
+                        .executes(ctx -> showTitles(ctx, ctx.getSource().getPlayerOrException()))
+                        .then(Commands.argument("player", EntityArgument.player())
+                                .executes(ctx -> showTitles(ctx, EntityArgument.getPlayer(ctx, "player")))))
                 .then(Commands.literal("status").executes(ctx -> {
                     var server = ctx.getSource().getServer();
                     var active = RelicboundMod.EVENTS.getActiveEvent();
@@ -950,6 +979,647 @@ public class RelicboundCommands {
                     return 1;
                 }))
         );
+    }
+
+    // ==================================================================
+    // /relic guide, info, welcome, leaderboard, title
+    // ==================================================================
+
+    private static void chat(CommandSourceStack source, Component message) {
+        source.sendSuccess(() -> message, false);
+    }
+
+    private static void sendHeader(CommandSourceStack source, String title) {
+        chat(source, Component.literal("=== " + title + " ===")
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+    }
+
+    private static String[] relicCommandIds() {
+        List<String> ids = new ArrayList<>();
+        for (RelicType rt : RelicType.values()) ids.add(rt.commandId());
+        return ids.toArray(String[]::new);
+    }
+
+    private static Component commandLink(String label, String command, ChatFormatting color, String hover) {
+        return Component.literal(label)
+                .withStyle(style -> style.withColor(color)
+                        .withClickEvent(new ClickEvent.RunCommand(command))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal(hover))));
+    }
+
+    private static Component relicInfoLink(RelicType rt) {
+        return Component.literal(rt.displayName)
+                .withStyle(style -> style.withColor(rt.color)
+                        .withClickEvent(new ClickEvent.RunCommand("/relic info " + rt.commandId()))
+                        .withHoverEvent(new HoverEvent.ShowText(
+                                Component.literal("Click for /relic info " + rt.commandId()))));
+    }
+
+    private static int relicGuide(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        sendHeader(source, "RELICBOUND GUIDE");
+
+        Component controls = Component.literal("Controls: ").withStyle(ChatFormatting.GRAY)
+                .append(Component.literal("[R]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Use your Relic Ability")))))
+                .append(Component.literal(" Relic Ability").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[Shift+R]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Zephyr Updraft / Boots mode")))))
+                .append(Component.literal(" Boots/Mode").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[J]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Open the Quest Book")))))
+                .append(Component.literal(" Quests").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[M]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("World Map & Claims")))))
+                .append(Component.literal(" Map/Claims").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[V]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Voice chat")))))
+                .append(Component.literal(" Voice").withStyle(ChatFormatting.WHITE));
+        chat(source, controls);
+
+        chat(source, Component.literal("Loadout: ").withStyle(ChatFormatting.GRAY)
+                .append(Component.literal("1 Combat + 1 Utility max").withStyle(ChatFormatting.GOLD))
+                .append(Component.literal(" • No Ender Chests • Architect's Scepter is a free slot.")
+                        .withStyle(ChatFormatting.GRAY)));
+
+        MutableComponent combatLine = Component.literal("Combat Relics: ").withStyle(ChatFormatting.GRAY);
+        MutableComponent utilityLine = Component.literal("Utility Relics: ").withStyle(ChatFormatting.GRAY);
+        boolean firstCombat = true;
+        boolean firstUtility = true;
+        for (RelicType rt : RelicType.values()) {
+            if (rt.isCombat) {
+                if (!firstCombat) combatLine.append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY));
+                combatLine.append(relicInfoLink(rt));
+                firstCombat = false;
+            } else {
+                if (!firstUtility) utilityLine.append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY));
+                utilityLine.append(relicInfoLink(rt));
+                firstUtility = false;
+            }
+        }
+        chat(source, combatLine);
+        chat(source, utilityLine);
+
+        chat(source, Component.literal("More: ").withStyle(ChatFormatting.GRAY)
+                .append(commandLink("[/relic leaderboard]", "/relic leaderboard",
+                        ChatFormatting.LIGHT_PURPLE, "Parkour, Duels, Bosses, Tournaments & Quests"))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(commandLink("[/relic welcome]", "/relic welcome",
+                        ChatFormatting.AQUA, "Show the new-player welcome card"))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(commandLink("[/relic title]", "/relic title",
+                        ChatFormatting.GOLD, "Show your earned season titles"))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(commandLink("[/duel]", "/duel",
+                        ChatFormatting.GREEN, "Safe practice duels")));
+
+        chat(source, Component.literal(
+                        "Click a relic name for /relic info <id>. Hold [Shift] on a relic tooltip for exact numbers.")
+                .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
+        return 1;
+    }
+
+    /** Public so tests / callers can verify the exact 4-line onboarding card. */
+    public static List<Component> buildWelcomeCard(String name) {
+        String safeName = name == null || name.isBlank() ? "Player" : name;
+        List<Component> lines = new ArrayList<>(4);
+        lines.add(Component.literal("[PESU MC S4] ")
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
+                .append(Component.literal("Welcome, " + safeName + "!")
+                        .withStyle(ChatFormatting.WHITE)));
+        lines.add(Component.literal("[J] ").withStyle(ChatFormatting.YELLOW)
+                .append(Component.literal("Quests").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[M] ").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal("Map & Claims").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[V] ").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal("Voice").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(Component.literal("[R] ").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal("Relic Active").withStyle(ChatFormatting.WHITE)));
+        Component guide = commandLink("[/relic guide]", "/relic guide",
+                ChatFormatting.AQUA, "Click to open the Relic guide");
+        Component leaderboard = commandLink("[/relic leaderboard]", "/relic leaderboard",
+                ChatFormatting.LIGHT_PURPLE, "Click to view the leaderboard");
+        lines.add(Component.literal("Relicbound: ").withStyle(ChatFormatting.GRAY)
+                .append(guide)
+                .append(Component.literal("  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(leaderboard));
+        Component duel = commandLink("[/duel]", "/duel",
+                ChatFormatting.GREEN, "Click for safe practice duels");
+        lines.add(Component.literal("New here? Try ").withStyle(ChatFormatting.GRAY)
+                .append(duel)
+                .append(Component.literal(" for safe practice in the arena.")
+                        .withStyle(ChatFormatting.GRAY)));
+        return lines;
+    }
+
+    private static int relicWelcome(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx) {
+        String name = ctx.getSource().getEntity() instanceof ServerPlayer sp
+                ? sp.getName().getString() : "Player";
+        for (Component line : buildWelcomeCard(name)) {
+            chat(ctx.getSource(), line);
+        }
+        return 1;
+    }
+
+    private static int relicInfo(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String rawId = StringArgumentType.getString(ctx, "id");
+        RelicType rt = RelicType.byId(rawId);
+        if (rt == null) {
+            source.sendFailure(Component.literal("Unknown relic id. Try: "
+                    + String.join(", ", relicCommandIds())));
+            return 0;
+        }
+        chat(source, Component.literal("=== " + rt.displayName + " ===")
+                .withStyle(rt.color, ChatFormatting.BOLD));
+        chat(source, Component.literal("Role: ").withStyle(ChatFormatting.GRAY)
+                .append(Component.literal(rt.roleSummary()).withStyle(ChatFormatting.WHITE)));
+        chat(source, Component.literal("Passive: ").withStyle(ChatFormatting.GRAY)
+                .append(Component.literal(rt.passiveSummary()).withStyle(ChatFormatting.WHITE)));
+        chat(source, Component.literal("Press R: ").withStyle(ChatFormatting.YELLOW)
+                .append(Component.literal(rt.activeSummary()).withStyle(ChatFormatting.WHITE)));
+        if (rt.hasRealMythic() && !rt.mythicSummary().isEmpty()) {
+            chat(source, Component.literal("Mythic Twist: ").withStyle(ChatFormatting.LIGHT_PURPLE)
+                    .append(Component.literal(rt.mythicSummary()).withStyle(ChatFormatting.LIGHT_PURPLE))
+                    .append(Component.literal(" (1-of-1: Mythic Boss or Grand Tourney)")
+                            .withStyle(ChatFormatting.GRAY)));
+        }
+        String unlock = rt == RelicType.ARCHITECT_SCEPTER
+                ? "Free in the Competitor quest; rebuyable with /relics craft " + rt.commandId() + "."
+                : "Unlock with /relics craft " + rt.commandId()
+                + ", Boss Raid drops, or the Grand Tourney.";
+        chat(source, Component.literal("Unlock: ").withStyle(ChatFormatting.GRAY)
+                .append(Component.literal(unlock).withStyle(ChatFormatting.GOLD))
+                .append(Component.literal("  "))
+                .append(commandLink("[/relics]", "/relics", ChatFormatting.AQUA, "Open the Relic codex")));
+        chat(source, Component.literal("Hold [Shift] on the item tooltip for exact numbers & controls.")
+                .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
+        return 1;
+    }
+
+    private static String resolvePlayerLabel(MinecraftServer server, String raw) {
+        if (raw == null || raw.isBlank()) return "Unknown";
+        String trimmed = raw.trim();
+        try {
+            UUID uuid = UUID.fromString(trimmed);
+            if (RelicboundMod.STATE != null) {
+                String name = RelicboundMod.STATE.displayName(uuid);
+                if (name != null && !name.isBlank() && !name.equals(uuid.toString())) return name;
+            }
+            if (server != null) {
+                ServerPlayer online = server.getPlayerList().getPlayer(uuid);
+                if (online != null) return online.getName().getString();
+            }
+            return trimmed;
+        } catch (IllegalArgumentException ignored) {
+            return trimmed;
+        }
+    }
+
+    private static List<Map.Entry<String, Double>> normalizeParkour(
+            MinecraftServer server, List<Map.Entry<String, Double>> raw) {
+        Map<String, Double> merged = new LinkedHashMap<>();
+        if (raw != null) {
+            for (Map.Entry<String, Double> entry : raw) {
+                if (entry == null || entry.getKey() == null || entry.getValue() == null) continue;
+                if (entry.getValue() <= 0.0) continue;
+                String name = resolvePlayerLabel(server, entry.getKey());
+                merged.merge(name, entry.getValue(), Math::min);
+            }
+        }
+        return RelicLeaderboard.sortAsc(merged);
+    }
+
+    private static List<Map.Entry<String, Integer>> normalizeScores(
+            MinecraftServer server, List<Map.Entry<String, Integer>> raw) {
+        Map<String, Integer> merged = new LinkedHashMap<>();
+        if (raw != null) {
+            for (Map.Entry<String, Integer> entry : raw) {
+                if (entry == null || entry.getKey() == null || entry.getValue() == null) continue;
+                if (entry.getValue() <= 0) continue;
+                String name = resolvePlayerLabel(server, entry.getKey());
+                merged.merge(name, entry.getValue(), Integer::sum);
+            }
+        }
+        return RelicLeaderboard.sortDesc(merged);
+    }
+
+    private static List<Map.Entry<String, Integer>> collectQuestCounts(MinecraftServer server) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        if (server == null) return new ArrayList<>();
+        try {
+            Path path = server.getWorldPath(LevelResource.ROOT).resolve("relicbound_quests.json");
+            Map<String, QuestManager.PlayerQuestData> data = QuestManager.readQuestData(path, msg -> { });
+            for (Map.Entry<String, QuestManager.PlayerQuestData> entry : data.entrySet()) {
+                QuestManager.PlayerQuestData d = entry.getValue();
+                int count = d == null || d.claimed == null ? 0 : d.claimed.size();
+                if (count <= 0) continue;
+                String name = resolvePlayerLabel(server, entry.getKey());
+                counts.merge(name, count, Integer::sum);
+            }
+        } catch (Throwable ignored) {
+            // Missing/unreadable quest file simply shows an empty board.
+        }
+        return RelicLeaderboard.sortDesc(counts);
+    }
+
+    private static int peakElo(DuelStatsStore.PlayerStats stats) {
+        if (stats == null || stats.ratings == null || stats.ratings.isEmpty()) {
+            return DuelStatsStore.DEFAULT_RATING;
+        }
+        int best = Integer.MIN_VALUE;
+        for (Integer rating : stats.ratings.values()) {
+            if (rating != null) best = Math.max(best, rating);
+        }
+        return best == Integer.MIN_VALUE ? DuelStatsStore.DEFAULT_RATING : best;
+    }
+
+    private static final class LeaderboardSnapshot {
+        List<Map.Entry<String, Double>> spiralTimes = new ArrayList<>();
+        List<Map.Entry<String, Double>> lineTimes = new ArrayList<>();
+        List<DuelStatsStore.PlayerStats> duelStats = new ArrayList<>();
+        List<Map.Entry<String, Integer>> duelWins = new ArrayList<>();
+        Map<String, Integer> bossMvps = new LinkedHashMap<>();
+        List<Map.Entry<String, Integer>> bossKills = new ArrayList<>();
+        List<Map.Entry<String, Integer>> tournamentWins = new ArrayList<>();
+        List<Map.Entry<String, Integer>> questCounts = new ArrayList<>();
+    }
+
+    private static LeaderboardSnapshot collectLeaderboard(MinecraftServer server) {
+        LeaderboardSnapshot snap = new LeaderboardSnapshot();
+
+        // Parkour: Spiral & Line best times (ascending seconds).
+        snap.spiralTimes = normalizeParkour(server,
+                RelicboundMod.TOURNAMENTS.topParkourBestSeconds("spiral", 5));
+        snap.lineTimes = normalizeParkour(server,
+                RelicboundMod.TOURNAMENTS.topParkourBestSeconds("line", 5));
+
+        // Duels: lifetime wins + peak Elo for display.
+        if (RelicboundMod.DUELS != null) {
+            List<DuelStatsStore.PlayerStats> raw = RelicboundMod.DUELS.stats.topByWins(5);
+            if (raw != null) {
+                Map<String, Integer> wins = new LinkedHashMap<>();
+                for (DuelStatsStore.PlayerStats stats : raw) {
+                    if (stats == null || stats.wins <= 0) continue;
+                    snap.duelStats.add(stats);
+                    String name = stats.name == null || stats.name.isBlank()
+                            ? resolvePlayerLabel(server, stats.uuid == null ? "" : stats.uuid.toString())
+                            : stats.name.trim();
+                    wins.merge(name, stats.wins, Integer::sum);
+                }
+                snap.duelWins = RelicLeaderboard.sortDesc(wins);
+            }
+        }
+
+        // Bosses: persisted lifetime kills + MVP awards.
+        Map<UUID, Integer> kills = RelicboundMod.STATE == null
+                ? Map.of() : RelicboundMod.STATE.getBossKills();
+        Map<UUID, Integer> mvps = RelicboundMod.STATE == null
+                ? Map.of() : RelicboundMod.STATE.getBossMvps();
+        Map<String, Integer> killByName = new LinkedHashMap<>();
+        for (Map.Entry<UUID, Integer> entry : kills.entrySet()) {
+            int value = entry.getValue() == null ? 0 : entry.getValue();
+            if (value <= 0) continue;
+            String name = resolvePlayerLabel(server, entry.getKey() == null ? "" : entry.getKey().toString());
+            killByName.merge(name, value, Integer::sum);
+        }
+        for (Map.Entry<UUID, Integer> entry : mvps.entrySet()) {
+            int value = entry.getValue() == null ? 0 : entry.getValue();
+            if (value <= 0) continue;
+            String name = resolvePlayerLabel(server, entry.getKey() == null ? "" : entry.getKey().toString());
+            snap.bossMvps.merge(name, value, Integer::sum);
+        }
+        snap.bossKills = RelicLeaderboard.sortDesc(killByName);
+
+        // Tournaments: lifetime wins.
+        snap.tournamentWins = normalizeScores(server,
+                RelicboundMod.TOURNAMENTS.topTournamentWins(5));
+
+        // Quests: claimed quest counts from the quest save.
+        snap.questCounts = collectQuestCounts(server);
+        return snap;
+    }
+
+    private static void printTimeBoard(CommandSourceStack source, String title,
+                                       List<Map.Entry<String, Double>> entries, int limit) {
+        sendHeader(source, title);
+        int shown = 0;
+        if (entries != null) {
+            for (Map.Entry<String, Double> entry : entries) {
+                if (shown >= limit) break;
+                shown++;
+                String line = "#" + shown + " " + entry.getKey() + " — "
+                        + String.format(Locale.ROOT, "%.2fs", entry.getValue());
+                chat(source, Component.literal(line)
+                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+            }
+        }
+        if (shown == 0) {
+            chat(source, Component.literal("No parkour times recorded yet.").withStyle(ChatFormatting.DARK_GRAY));
+        }
+    }
+
+    private static void printDuelBoard(CommandSourceStack source,
+                                       List<DuelStatsStore.PlayerStats> statsList, int limit) {
+        sendHeader(source, "DUELS — TOP WINS");
+        int shown = 0;
+        if (statsList != null) {
+            for (DuelStatsStore.PlayerStats stats : statsList) {
+                if (stats == null || stats.wins <= 0 || shown >= limit) continue;
+                shown++;
+                String name = stats.name == null || stats.name.isBlank() ? "?" : stats.name;
+                String line = "#" + shown + " " + name + " — " + stats.wins + "W/"
+                        + stats.losses + "L • " + peakElo(stats) + " Elo";
+                chat(source, Component.literal(line)
+                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+            }
+        }
+        if (shown == 0) {
+            chat(source, Component.literal("No duel matches recorded yet.").withStyle(ChatFormatting.DARK_GRAY));
+        }
+    }
+
+    private static void printBossBoard(CommandSourceStack source,
+                                       List<Map.Entry<String, Integer>> kills,
+                                       Map<String, Integer> mvps, int limit) {
+        sendHeader(source, "BOSSES — TOP KILLS");
+        int shown = 0;
+        if (kills != null) {
+            for (Map.Entry<String, Integer> entry : kills) {
+                if (shown >= limit) break;
+                shown++;
+                int mvp = mvps.getOrDefault(entry.getKey(), 0);
+                String line = "#" + shown + " " + entry.getKey() + " — " + entry.getValue()
+                        + " boss kill(s) • " + mvp + " MVP";
+                chat(source, Component.literal(line)
+                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+            }
+        }
+        if (shown == 0) {
+            chat(source, Component.literal("No boss raids recorded yet.").withStyle(ChatFormatting.DARK_GRAY));
+        }
+    }
+
+    private static void printIntBoard(CommandSourceStack source, String title,
+                                      List<Map.Entry<String, Integer>> entries,
+                                      String unit, int limit) {
+        sendHeader(source, title);
+        int shown = 0;
+        if (entries != null) {
+            for (Map.Entry<String, Integer> entry : entries) {
+                if (shown >= limit) break;
+                shown++;
+                String line = "#" + shown + " " + entry.getKey() + " — "
+                        + entry.getValue() + " " + unit;
+                chat(source, Component.literal(line)
+                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+            }
+        }
+        if (shown == 0) {
+            chat(source, Component.literal("No records yet.").withStyle(ChatFormatting.DARK_GRAY));
+        }
+    }
+
+    private static int showLeaderboard(
+            com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx, String rawMode) {
+        CommandSourceStack source = ctx.getSource();
+        String mode = rawMode == null ? "all" : rawMode.trim().toLowerCase(Locale.ROOT);
+        if (!mode.equals("all") && !mode.equals("parkour") && !mode.equals("duels")
+                && !mode.equals("bosses") && !mode.equals("tournaments") && !mode.equals("quests")) {
+            source.sendFailure(Component.literal(
+                    "Unknown leaderboard board. Use: all, parkour, duels, bosses, tournaments, quests."));
+            return 0;
+        }
+        LeaderboardSnapshot snap = collectLeaderboard(source.getServer());
+        if (mode.equals("all") || mode.equals("parkour")) {
+            printTimeBoard(source, "PARKOUR — SPIRAL (best time)", snap.spiralTimes, 5);
+            printTimeBoard(source, "PARKOUR — LINE (best time)", snap.lineTimes, 5);
+        }
+        if (mode.equals("all") || mode.equals("duels")) {
+            printDuelBoard(source, snap.duelStats, 5);
+        }
+        if (mode.equals("all") || mode.equals("bosses")) {
+            printBossBoard(source, snap.bossKills, snap.bossMvps, 5);
+        }
+        if (mode.equals("all") || mode.equals("tournaments")) {
+            printIntBoard(source, "TOURNAMENTS — WINS", snap.tournamentWins, "win(s)", 5);
+        }
+        if (mode.equals("all") || mode.equals("quests")) {
+            printIntBoard(source, "QUESTS — CLAIMED", snap.questCounts, "quest(s)", 5);
+        }
+        if (mode.equals("all")) {
+            chat(source, Component.literal("Earn season titles by holding #1 — run /relic title.")
+                    .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
+        }
+        return 1;
+    }
+
+    private static ChatFormatting titleColor(String title) {
+        if (title == null) return ChatFormatting.GRAY;
+        return switch (title) {
+            case "[Parkour King]" -> ChatFormatting.AQUA;
+            case "[Duel Champion]" -> ChatFormatting.RED;
+            case "[Boss Slayer]" -> ChatFormatting.DARK_PURPLE;
+            case "[Grand Champion]" -> ChatFormatting.GOLD;
+            case "[Quest Master]" -> ChatFormatting.LIGHT_PURPLE;
+            default -> ChatFormatting.GRAY;
+        };
+    }
+
+    private static int showTitles(
+            com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx, ServerPlayer target) {
+        CommandSourceStack source = ctx.getSource();
+        String playerName = target.getName().getString();
+        LeaderboardSnapshot snap = collectLeaderboard(source.getServer());
+        List<String> titles = RelicLeaderboard.earnedTitlesForPlayer(
+                playerName,
+                snap.spiralTimes,
+                snap.lineTimes,
+                snap.duelWins,
+                snap.bossKills,
+                snap.tournamentWins,
+                snap.questCounts);
+        sendHeader(source, "SEASON TITLES — " + playerName);
+        if (titles.isEmpty()) {
+            chat(source, Component.literal("No #1 spots yet — climb /relic leaderboard to earn a title!")
+                    .withStyle(ChatFormatting.GRAY));
+            return 1;
+        }
+        for (String title : titles) {
+            chat(source, Component.literal(title)
+                    .withStyle(titleColor(title), ChatFormatting.BOLD));
+        }
+        chat(source, Component.literal("Chat preview: " + String.join(" ", titles) + " " + playerName)
+                .withStyle(ChatFormatting.GRAY));
+        return 1;
+    }
+
+    // ==================================================================
+    // Pure-Java leaderboard ranking/title helpers (unit-testable)
+    // ==================================================================
+
+    /**
+     * Pure ranking/title logic shared by /relic leaderboard and /relic title.
+     * No Minecraft/Brigadier types so plain JUnit can exercise it directly.
+     */
+    public static final class RelicLeaderboard {
+        private RelicLeaderboard() {
+        }
+
+        private static <V extends Comparable<? super V>> int compareDesc(V a, V b) {
+            if (a == null && b == null) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+            return b.compareTo(a);
+        }
+
+        private static <V extends Comparable<? super V>> int compareAsc(V a, V b) {
+            if (a == null && b == null) return 0;
+            if (a == null) return 1;
+            if (b == null) return -1;
+            return a.compareTo(b);
+        }
+
+        private static int compareKeys(Object a, Object b) {
+            int c = String.valueOf(a).compareToIgnoreCase(String.valueOf(b));
+            return c != 0 ? c : String.valueOf(a).compareTo(String.valueOf(b));
+        }
+
+        public static <K, V extends Comparable<? super V>> List<Map.Entry<K, V>> sortDesc(
+                Map<K, V> scores) {
+            List<Map.Entry<K, V>> out = new ArrayList<>();
+            if (scores != null) {
+                for (Map.Entry<K, V> entry : scores.entrySet()) {
+                    if (entry != null && entry.getKey() != null) {
+                        out.add(new AbstractMap.SimpleImmutableEntry<>(entry.getKey(), entry.getValue()));
+                    }
+                }
+            }
+            out.sort((a, b) -> {
+                int c = compareDesc(a.getValue(), b.getValue());
+                return c != 0 ? c : compareKeys(a.getKey(), b.getKey());
+            });
+            return out;
+        }
+
+        public static <K, V extends Comparable<? super V>> List<Map.Entry<K, V>> sortAsc(
+                Map<K, V> scores) {
+            List<Map.Entry<K, V>> out = new ArrayList<>();
+            if (scores != null) {
+                for (Map.Entry<K, V> entry : scores.entrySet()) {
+                    if (entry != null && entry.getKey() != null) {
+                        out.add(new AbstractMap.SimpleImmutableEntry<>(entry.getKey(), entry.getValue()));
+                    }
+                }
+            }
+            out.sort((a, b) -> {
+                int c = compareAsc(a.getValue(), b.getValue());
+                return c != 0 ? c : compareKeys(a.getKey(), b.getKey());
+            });
+            return out;
+        }
+
+        public static <K, V extends Comparable<? super V>> List<Map.Entry<K, V>> sortDesc(
+                List<Map.Entry<K, V>> entries) {
+            List<Map.Entry<K, V>> out = new ArrayList<>();
+            if (entries != null) {
+                for (Map.Entry<K, V> entry : entries) {
+                    if (entry != null && entry.getKey() != null) {
+                        out.add(new AbstractMap.SimpleImmutableEntry<>(entry.getKey(), entry.getValue()));
+                    }
+                }
+            }
+            out.sort((a, b) -> {
+                int c = compareDesc(a.getValue(), b.getValue());
+                return c != 0 ? c : compareKeys(a.getKey(), b.getKey());
+            });
+            return out;
+        }
+
+        public static <K, V extends Comparable<? super V>> List<Map.Entry<K, V>> sortAsc(
+                List<Map.Entry<K, V>> entries) {
+            List<Map.Entry<K, V>> out = new ArrayList<>();
+            if (entries != null) {
+                for (Map.Entry<K, V> entry : entries) {
+                    if (entry != null && entry.getKey() != null) {
+                        out.add(new AbstractMap.SimpleImmutableEntry<>(entry.getKey(), entry.getValue()));
+                    }
+                }
+            }
+            out.sort((a, b) -> {
+                int c = compareAsc(a.getValue(), b.getValue());
+                return c != 0 ? c : compareKeys(a.getKey(), b.getKey());
+            });
+            return out;
+        }
+
+        public static <K, V extends Comparable<? super V>> List<Map.Entry<K, V>> topDesc(
+                Map<K, V> scores, int limit) {
+            if (limit <= 0) return new ArrayList<>();
+            List<Map.Entry<K, V>> sorted = sortDesc(scores);
+            return new ArrayList<>(sorted.subList(0, Math.min(limit, sorted.size())));
+        }
+
+        private static boolean isTopDesc(String player, List<Map.Entry<String, Integer>> entries) {
+            if (player == null || entries == null || entries.isEmpty()) return false;
+            List<Map.Entry<String, Integer>> sorted = sortDesc(entries);
+            if (sorted.isEmpty()) return false;
+            Map.Entry<String, Integer> top = sorted.get(0);
+            if (top.getKey() == null || top.getValue() == null || top.getValue() <= 0) return false;
+            return top.getKey().trim().equalsIgnoreCase(player.trim());
+        }
+
+        private static boolean isTopTime(String player, List<Map.Entry<String, Double>> entries) {
+            if (player == null || entries == null || entries.isEmpty()) return false;
+            List<Map.Entry<String, Double>> sorted = sortAsc(entries);
+            if (sorted.isEmpty()) return false;
+            Map.Entry<String, Double> top = sorted.get(0);
+            if (top.getKey() == null || top.getValue() == null || top.getValue() <= 0.0) return false;
+            return top.getKey().trim().equalsIgnoreCase(player.trim());
+        }
+
+        /**
+         * Returns the cosmetic season titles earned by holding #1 across the
+         * 5 leaderboard categories, in stable display order.
+         */
+        public static List<String> earnedTitlesForPlayer(
+                String playerName,
+                List<Map.Entry<String, Double>> spiralTimes,
+                List<Map.Entry<String, Double>> lineTimes,
+                List<Map.Entry<String, Integer>> duelWins,
+                List<Map.Entry<String, Integer>> bossKills,
+                List<Map.Entry<String, Integer>> tournamentWins,
+                List<Map.Entry<String, Integer>> questCounts) {
+            List<String> titles = new ArrayList<>();
+            if (isTopTime(playerName, spiralTimes) || isTopTime(playerName, lineTimes)) {
+                titles.add("[Parkour King]");
+            }
+            if (isTopDesc(playerName, duelWins)) titles.add("[Duel Champion]");
+            if (isTopDesc(playerName, bossKills)) titles.add("[Boss Slayer]");
+            if (isTopDesc(playerName, tournamentWins)) titles.add("[Grand Champion]");
+            if (isTopDesc(playerName, questCounts)) titles.add("[Quest Master]");
+            return titles;
+        }
+
+        public static List<String> earnedTitlesForPlayer(
+                String playerName,
+                Map<String, Double> parkourBestTimes,
+                Map<String, Integer> duelWins,
+                Map<String, Integer> bossKills,
+                Map<String, Integer> tournamentWins,
+                Map<String, Integer> questCounts) {
+            List<Map.Entry<String, Double>> parkour = sortAsc(parkourBestTimes);
+            return earnedTitlesForPlayer(playerName, parkour, new ArrayList<>(),
+                    sortDesc(duelWins), sortDesc(bossKills),
+                    sortDesc(tournamentWins), sortDesc(questCounts));
+        }
     }
 
     /** Shared /relic parkour executor for the random and explicit-course forms. */

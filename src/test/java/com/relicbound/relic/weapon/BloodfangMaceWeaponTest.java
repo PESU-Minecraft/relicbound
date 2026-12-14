@@ -12,9 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Pure-math checks for the Bloodfang Mace / Hand of Ragnaros redesign. No
- * server, level or player is required; every assertion exercises the same
- * helper the handler calls at runtime.
+ * Pure-math checks for the Bloodfang Mace / Mythic Blackhand rules. No server,
+ * level or player is required; every assertion exercises the same helper the
+ * handler calls at runtime.
  */
 class BloodfangMaceWeaponTest {
 
@@ -36,14 +36,6 @@ class BloodfangMaceWeaponTest {
     }
 
     @Test
-    void reciprocalMaimMultiplierAppliesAtTwoBrands() {
-        assertEquals(1.0f, BloodfangMaceWeapon.maimMultiplier(0, 2, 1.10f), 1.0E-5f);
-        assertEquals(1.0f, BloodfangMaceWeapon.maimMultiplier(1, 2, 1.10f), 1.0E-5f);
-        assertEquals(1.10f, BloodfangMaceWeapon.maimMultiplier(2, 2, 1.10f), 1.0E-5f);
-        assertEquals(1.10f, BloodfangMaceWeapon.maimMultiplier(3, 2, 1.10f), 1.0E-5f);
-    }
-
-    @Test
     void radialFalloffIsFullInCenterAndTapersLinearlyToHalfAtEdge() {
         double radius = 4.5;
         double fullRadius = 1.5;
@@ -54,7 +46,6 @@ class BloodfangMaceWeaponTest {
         assertEquals(0.5f, BloodfangMaceWeapon.radialFalloff(4.5, radius, fullRadius, edgeFalloff), 1.0E-5f);
         assertEquals(0.5f, BloodfangMaceWeapon.radialFalloff(9.0, radius, fullRadius, edgeFalloff), 1.0E-5f);
 
-        // Cinder fuse radius 2.8b with the same 1.5b full-damage core -> midpoint 0.75.
         assertEquals(0.75f, BloodfangMaceWeapon.radialFalloff(2.15, 2.8, 1.5, 0.5), 1.0E-5f);
         assertEquals(0.5f, BloodfangMaceWeapon.radialFalloff(2.8, 2.8, 1.5, 0.5), 1.0E-5f);
     }
@@ -76,13 +67,10 @@ class BloodfangMaceWeaponTest {
         double inflate = 1.8;
         assertTrue(BloodfangMaceWeapon.withinSlamVerticalEnvelope(
                 64.0, 65.8, casterMinY, casterMaxY, inflate));
-        // A jumping target hanging 1.5b above the caster's head is still clipped.
         assertTrue(BloodfangMaceWeapon.withinSlamVerticalEnvelope(
                 67.3, 69.1, casterMinY, casterMaxY, inflate));
-        // 2.0b above the caster's head is outside the 1.8b envelope (jump-dodge works).
         assertFalse(BloodfangMaceWeapon.withinSlamVerticalEnvelope(
                 67.8, 69.6, casterMinY, casterMaxY, inflate));
-        // The old 3.5b inflation would have caught that same target.
         assertTrue(BloodfangMaceWeapon.withinSlamVerticalEnvelope(
                 67.8, 69.6, casterMinY, casterMaxY, 3.5));
         assertFalse(BloodfangMaceWeapon.withinSlamVerticalEnvelope(
@@ -123,17 +111,16 @@ class BloodfangMaceWeaponTest {
     }
 
     @Test
-    void landingRecoveryLockLastsNineTicks() {
-        assertEquals(9.0, BloodfangMaceWeapon.defaultTuning().get("slam.landing_lock_ticks"), 1.0E-9);
-        assertTrue(BloodfangMaceWeapon.landingRecoveryActive(109L, 100L));
-        assertTrue(BloodfangMaceWeapon.landingRecoveryActive(109L, 108L));
-        assertFalse(BloodfangMaceWeapon.landingRecoveryActive(109L, 109L));
+    void fissureSurfaceSampleUsesImpactHeightPlusHalfBlock() {
+        assertEquals(64.5, BloodfangMaceWeapon.groundSampleY(64.0), 1.0E-9);
+        assertEquals(65.0, BloodfangMaceWeapon.groundSampleY(64.5), 1.0E-9);
     }
 
     @Test
-    void fragmentDefaultsMatchRedesignNumbers() {
-        assertEquals(14.0, BloodfangMaceWeapon.defaultTuning().get("ability2_cooldown_seconds"), 1.0E-9);
-        assertEquals(12.0, BloodfangMaceWeapon.defaultTuning().get("mythic_ability2_cooldown_seconds"), 1.0E-9);
+    void fragmentDefaultsMatchSimplifiedNumbers() {
+        assertEquals(13.0, BloodfangMaceWeapon.defaultTuning().get("vault.cooldown_seconds"), 1.0E-9);
+        assertEquals(11.0, BloodfangMaceWeapon.defaultTuning().get("vault.mythic_cooldown_seconds"), 1.0E-9);
+        assertEquals(6.0, BloodfangMaceWeapon.defaultTuning().get("cinder.fuse_blast_ticks"), 1.0E-9);
         assertEquals(0.55, BloodfangMaceWeapon.defaultTuning().get("vault.jump_forward"), 1.0E-9);
         assertEquals(0.75, BloodfangMaceWeapon.defaultTuning().get("vault.jump_up"), 1.0E-9);
         assertEquals(0.85, BloodfangMaceWeapon.defaultTuning().get("vault.mythic_jump_up"), 1.0E-9);
@@ -141,5 +128,7 @@ class BloodfangMaceWeaponTest {
         assertEquals(1200.0, BloodfangMaceWeapon.defaultTuning().get("cinder.detonation_icd_millis"), 1.0E-9);
         assertEquals(0.0, BloodfangMaceWeapon.defaultTuning().get("fissure.fire_ticks"), 1.0E-9);
         assertEquals(4.2, BloodfangMaceWeapon.defaultTuning().get("fissure.ring_radius"), 1.0E-9);
+        assertFalse(BloodfangMaceWeapon.defaultTuning().containsKey("cinder.maim_multiplier"));
+        assertFalse(BloodfangMaceWeapon.defaultTuning().containsKey("slam.landing_lock_ticks"));
     }
 }
