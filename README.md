@@ -160,16 +160,24 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
 
 | Relic | Role | Signature |
 | --- | --- | --- |
-| Arcanite Reaper | Weapon | 3rd-hit Arcane Crescent (5.5), Chain Tempest (6.5, 4 targets) |
-| Phantom Blade | Weapon | Backstab (+5, Mythic +6.5), Shadow Blink, Shadowstep on kill |
-| Blackhand | Weapon | 3-hit Cinder burst (5.0), Molten Vault slam (5.5, 4.5b fall cap) |
-| Soulreaper Bow | Weapon | Soul Mark + ricochet, Soul Piercer beam pierces walls & enemies |
-| Dawnbreaker | Weapon | Solar Smite (+5 vs Undead/Bosses), 4th-hit wave, Sanctuary (18s) |
-| Whisperwind | Weapon | Slipstream momentum damage, Skyward Javelin throw + zip |
-| Blight Scythe | Weapon | Harvest Execute (<25% HP), Reaping Boomerang |
+| Arcanite Reaper | Weapon | Two-Handed: Storm Charge (0–5, Mythic 6), 120° Arcing Cleave sweetspot, 4t Chain Tempest (10b, no Slowness), Mythic Afterstorm |
+| Phantom Blade | Weapon | Two-Handed: 2D Ambush + Focus/Sever, 5t Shadow Blink behind target (3t materialise lock), 4s Snapback, ≥135° turn-out flank, Flicker |
+| Blackhand | Weapon | Two-Handed: 3-hit Cinder fuse (+10% Maim risk), Molten Vault + Seismic Slam (4.5b, 1.8b vertical, 9t recovery), fireless fissure |
+| Soulreaper Bow | Weapon | Two-Handed bow: draw rhythm (snap/full/perfect Soul Marks, 1.5s Glow, 50% cross-archer), 8t Soul Piercer (wall 0.55×, obsidian stop, 60% shield block), Repulse |
+| Dawnbreaker | Weapon | Two-Handed: 3rd-hit Radiant Brand ally heal, 8s Sunspire (4.5b ramping Sunburn 1→3, no Blindness), Recall 35%, 3-hit Desecrate +4s |
+| Whisperwind | Weapon | Two-Handed: 1.2b dead zone, horizontal Momentum, 6t Gae Bolg entity/terrain pin + zip (step-assist), impale 35% refund |
+| Blight Scythe | Weapon | Two-Handed: ≥2.2b tip Blight, Execute 25%→37% (8.0 boss cap), boomerang return-only heal (cap 4.0), advancing catch 35% |
 | Forgeheart | Utility | Fells up to 32 logs, auto-smelts iron/copper/gold (Silk/Fortune aware) |
 | Architect's Scepter | Tool | Free in Competitor quest; rebuyable; no loadout slot |
 | Zephyr Boots | Utility | Speed, no fall damage, double-jump, Updraft (Shift+R) |
+
+- **Two-handed combat ecosystem:** all seven reworked combat weapons are
+  **Two-Handed (no offhand)**. Melee passives keep the full-charge gate (≥85%)
+  and 8-tick per-attacker gate; R abilities are main-hand only, except the
+  Soulreaper Bow which may fire R from the offhand when the main hand is not
+  another reworked combat relic. Shared 1.5s displacement lockout covers Zephyr
+  dash/updraft, Blink/Snapback, zip and Vault; Updraft cancels an armed Vault
+  for a 50% refund.
 
 - **Weapon Rework v2:** every weapon above was rebuilt around a clean
   full-charge swing. Melee passives only fire at **≥85% attack charge** with an
@@ -191,16 +199,17 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
 - **No curse tradeoffs:** the old negative max-health / armor / movement-speed
   curses were removed from the entire roster. Defensive stats are now clean and
   PvP balance comes from tuned attack speed and ability numbers instead.
-- **Tuned values (verified vs full Prot IV Netherite):** Arcanite Reaper 1.30
-  atk/s (Mythic 1.40), Whisperwind 1.45 atk/s (7.0 base damage, +0.75 reach),
-  Mythic Phantom Blade 1.85 atk/s with +6.5 Backstab, Dawnbreaker Sanctuary 18s
-  cooldown with Regen I, and Blackhand's fall bonus hard-capped at 4.5 blocks
-  (2.0 on a weak swing).
+- **Reconciled tuning defaults:** `relics.json` ships Arcanite Reaper 9s/8s,
+  Phantom Blade 8s/7s, Blackhand 14s/12s, Soulreaper Bow 14s/12s, Dawnbreaker
+  20s/20s, Whisperwind 12s/12s and Blight Scythe 9s/9s (base/Mythic ability
+  cooldowns), with all damage, timing and range values data-driven and
+  reloadable via `/relic reload`.
 - **1 Combat + 1 Utility** relic loadout; the Scepter is exempt.
 - Relic AoE abilities are **ally-safe** and **line-of-sight checked**: they
   never damage party members, trusted players, or the wielder, and never reach
   through solid walls. The Soul Piercer beam is the deliberate exception: it
-  punches through terrain and pierces every enemy in its path.
+  attenuates to 55% per wall (two walls max), stops at obsidian-level blast
+  resistance, and is 60% blocked by a facing shield.
 - **Forgeheart** is the axe/pickaxe multitool: break a natural log to fell the
   connected tree (up to 32 logs, requires nearby leaves, 1 durability per extra
   log), or mine an iron/copper/gold ore to get the smelted drop. **Silk Touch**
@@ -208,12 +217,13 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   and **Fortune** scales the smelted ingot count with vanilla ore bonus rolls.
   Hold sneak to mine normally. It counts as your Utility slot and mines 22%
   slower than dedicated netherite tools.
-- **Whisperwind** is a 1.45 atk/s duellist spear (7.0 base damage, +0.75 reach).
-  Hitting while sprinting or moving adds **Slipstream** bonus magic damage
-  (capped at 3.5). Press `R` to throw a 3D javelin up to 18 blocks, then press
-  `R` again while it is pinned to zip to it; the flight and zip are
-  **substepped/clipped** so they cannot tunnel through walls, and a javelin left
-  in another dimension is discarded instead of zipping you across worlds.
+- **Whisperwind** is a two-handed Gae Bolg spear: hits inside 1.2b are a
+  0-bonus dead zone, while horizontal Momentum (up to 3 stacks, ignoring fall
+  and Zephyr burst) powers the counter-thrust. Press `R` for a 6-tick windup
+  throw that pins entities (1.5s) or terrain (2.5s); press `R` again to zip to
+  it with a 1-block step-assist, refunding 35% cooldown on an entity impale.
+  Whiffs floor at 3s, pure escapes (>8b from hostiles) keep the full 12s, and
+  snares/cobwebs or ≥4.0 damage interrupt the zip.
 - **Zephyr Boots** trigger **Updraft on `Shift + R`** as well as `R`, even while
   a Combat Relic is in your main hand.
 - Base relics are **personal** (`personalRelics = true`), so every player can

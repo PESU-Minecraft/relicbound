@@ -16,5 +16,7 @@
   "item.relicbound.mythic_arcanite_reaper": "Mythic Arcanite Reaper",
   "item.relicbound.mythic_phantom_blade": "Mythic Phantom Blade",
   "item.relicbound.mythic_blackhand": "Mythic Blackhand",
-  "item.relicbound.mythic_soulreaper_bow": "Mythic Soulreaper Bow"
+  "item.relicbound.mythic_soulreaper_bow": "Mythic Soulreaper Bow",
+  "death.attack.relicbound.soul_beam": "%1$s was pierced by Spirit Pressure",
+  "death.attack.relicbound.soul_beam.player": "%1$s was pierced by %2$s's Spirit Pressure"
 }

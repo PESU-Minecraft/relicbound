@@ -7,11 +7,16 @@
 
 > **Archive state:** this revision updates `pack/extracted/` and repacks
 > `dist/PESU-MC-S4-26.2.mrpack` (`26.2-s4-1.8.0`) with the rebuilt
-> `relicbound-1.0.0.jar`. The headline change is a fully regenerated, authentic
-> face-on **Ginrei Kojaku** 8-spoke reishi spiderweb bow (crisp 256x256 ice-white/
-> Quincy-blue atlas, three stacked X-Y planes, crystalline hub cross, and 3D
-> `Heilig Pfeil` arrows on the three pull states) replacing the imported angelic
-> bow + emblem plane. The shipped archive is current.
+> `relicbound-1.0.0.jar`. The headline change is the finalized seven-weapon
+> combat ecosystem: Arcanite Reaper Storm Charge/Arcing Cleave/Chain Tempest,
+> Phantom Blink/Snapback/Focus, Blackhand Cinder/Vault/Slam, Soulreaper draw
+> rhythm/Soul Piercer/Repulse, Dawnbreaker Radiant Brand/Sunspire/Recall,
+> Whisperwind Momentum/Gae Bolg pin+zip, and Blight Scythe tip Blight/Execute/
+> boomerang, all **Two-Handed (no offhand)**. Tuning is unified in
+> `relicbound/relics.json` and `config/relicbound/relics.json`; the pack ships
+> the new data/tags (`soul_beam`, `is_projectile`, `bosses`) and updated Better
+> Combat two-handed attributes. The Ginrei Kojaku 8-spoke reishi bow reskin and
+> Inventory Sorting 3.0.1 (`fabric-permissions-api-v0 0.7.0`) remain intact.
 
 ## Mods replaced
 
@@ -100,13 +105,14 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** 86/86 index files re-verified from the SHA-512-checked `pack/cache/verify/` set; all sha1, sha512 and byte sizes match `modrinth.index.json`. 0 dead URLs, 0 mismatches (see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` → **No errors detected** (repacked `26.2-s4-1.8.0` archive with the Option A Relicbound jar).
-- **Pack archive:** sha256 `c6939bb885c710b63f1a9a2c04f37355f2bd9aac973ffbc7a8a1f8759e0c18e1`, sha512 `7ce1f250c8023def4d7c8dc4fe4818723b63be3552fa0025614fa6e4fc13e266f314912b589eb3c56d53e563e415906fd51bd446d81eda1feea15352ce916108`, size 1,605,294 bytes. `pack/PESU-MC-S4-26.2.mrpack` is byte-identical.
+- **Pack archive:** sha256 `4a0dea65377eaf837443cf1699dbb84d34a0f53b5a7a4c6f5557e30d757443d8`, sha512 `59922caf6edeb6fdf157410a7d8f612de18fd88eb3e089962ceef30e6de113dc123952365378feb9b84cad54af5339b6e007878db49f1dfafc1e8f47c30dbdf6`, size 1,779,958 bytes. `pack/PESU-MC-S4-26.2.mrpack` is byte-identical; `overrides/servers.dat` starts `0a 00` and points at `play.example.invalid`; no Chunky/Carpet/playtest-bridge entries.
 - **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` at pack time (all five shipped copies share the same SHA-256):
-  - sha1 `eac507730ed7c36528d6f7bf569432f6da9057e8`
-  - sha256 `0f0796e63cb6963c2ed60260795fbade0e329bbe074d6966485bcb48bc12d0d0`
-  - sha512 `c30aee33fa3be502ae96880f590192bedbfeef97e0586d631f16c003cf90e3bdb1f0e23d255dfeea9cba9bdfa081ab9c3ba28d8a3453aa9450e0c25e93f34218`
-  - size `1671246` bytes
-- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (335,577,771 bytes) with **78** flat `.jar` entries (77 Modrinth mods + Relicbound), all re-verified against `modrinth.index.json` SHA-512. `unzip -tq` passes.
+  - sha1 `6b9c9755cbd6ffa0095e43c4f8e4a90149cda80c`
+  - sha256 `5479f7acd72bee9faf6b9a6c1d3c92eb06b15e4a3ea20f69f642f6cfdc3b37fa`
+  - sha512 `b66210e0bc057b549ec1a49eb5f73858dd38a44be5285e0f62a4d315bbeddd006f219fa44587412f43fa9e16f419f7510ce93e67fe4f165979104079dbf56099`
+  - size `1854635` bytes
+- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (335,744,554 bytes) with **78** flat `.jar` entries (77 Modrinth mods + Relicbound), all re-verified against `modrinth.index.json` SHA-512. `unzip -tq` passes.
+- **Test gates:** `python3 tools/validate_assets.py` → 0 errors, 0 warnings; `./gradlew clean build` → 296 JUnit tests, 0 failures/errors/skipped; `./gradlew runGameTest` → all 33 required GameTests passed (including the 8 new weapon-ecosystem scenarios).
 - **ModCheck:** the pack now ships the Option A handshake (`strictWhitelistMode=false` + `requireCoreJarIntegrity=true` + `requiredCoreModIds` + expanded `blockedModIds` + `[ModCheck] AUDIT` logging). `allowedModIds` (158) and `allowedJarHashes` (78) remain for the optional exact-pack `strictWhitelistMode=true` toggle.
 - Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.
 - **Final build:** repacked with the Option A ModCheck jar (3-layer required-core + always-on blacklist + `[ModCheck] AUDIT`, plus the Wave 1A/1C parkour/VMP/Xaero/BuildPlot work). This revision keeps the anvil reskins: Radiance is a slender ivory/gold sword with five 3D sun-crown rays, **Ginrei Kojaku is now an authentic face-on 8-spoke reishi spiderweb bow** (4 long cardinal lances + 4 shorter diagonals + concave web ring, pure ice-white core on electric Quincy-blue bloom, zero dark outlines, with 3D Heilig Pfeil arrows on all pulling states), Gorehowl is a single-sided notched crescent with three howling holes and an iron back-spike, and Sulfuras gains five tapered molten spikes. Soul Piercer's cero takes a Quincy ice-cyan tint when the Ginrei reskin is held (cosmetic only). `overrides/servers.dat` is still the raw uncompressed NBT written by 2C.

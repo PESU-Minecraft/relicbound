@@ -46,6 +46,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.BlockItem;
 import org.slf4j.Logger;
@@ -174,6 +175,11 @@ public class RelicboundMod implements ModInitializer {
         ServerEntityEvents.ENTITY_LOAD.register((entity, world) ->
                 RELICS.onEntityLoad(entity, world));
 
+        // Arrows spawn through ENTITY_LOAD too: attach the shooter's draw
+        // metadata (perfect draw / overdraw) before the first tick.
+        ServerEntityEvents.ENTITY_LOAD.register((entity, world) ->
+                RELICS.onProjectileSpawned(entity, world));
+
         // Parkour backstop: natural spawns are blocked by ParkourMobBlockMixin,
         // but mobs already saved in the .mca (e.g. the Spiral's shulkers) are
         // discarded as soon as their chunk loads. Players are not Mobs.
@@ -211,6 +217,22 @@ public class RelicboundMod implements ModInitializer {
 
         AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) ->
                 RELICS.onAttackEntity(player, world, hand, entity));
+
+        // Technical Interaction hitboxes (sanctuaries, arenas) route through the
+        // weapon handlers before vanilla treats them as a normal entity hit.
+        AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (!(player instanceof ServerPlayer sp) || !(world instanceof ServerLevel sl)) return InteractionResult.PASS;
+            if (!(entity instanceof net.minecraft.world.entity.Interaction)) return InteractionResult.PASS;
+            return RELICS.onInteractEntity(sp, sl, entity, true)
+                    ? InteractionResult.SUCCESS : InteractionResult.PASS;
+        });
+
+        UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+            if (!(player instanceof ServerPlayer sp) || !(world instanceof ServerLevel sl)) return InteractionResult.PASS;
+            if (!(entity instanceof net.minecraft.world.entity.Interaction)) return InteractionResult.PASS;
+            return RELICS.onInteractEntity(sp, sl, entity, false)
+                    ? InteractionResult.CONSUME : InteractionResult.PASS;
+        });
 
         // Entity interactions (villagers, item frames, mounts, leashed mobs,
         // modded right-click entities) are locked during the same sessions.
@@ -469,6 +491,9 @@ public class RelicboundMod implements ModInitializer {
             }
             // Soul Mark is an archer mechanic: only real arrows count. Tridents,
             // eggs, snowballs and other thrown projectiles must not mark prey.
+            if (entity instanceof ServerPlayer victimPlayer) {
+                RELICS.onPlayerDamaged(victimPlayer, (ServerLevel) victimPlayer.level(), source, damageTaken);
+            }
             if (blocked) return;
             if (source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.arrow.AbstractArrow arrow
                     && arrow.getOwner() instanceof ServerPlayer shooter) {

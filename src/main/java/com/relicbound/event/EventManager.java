@@ -1205,6 +1205,8 @@ public class EventManager {
         List<ServerPlayer> ring = new ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p.level() != ow || p.isSpectator() || p.isCreative() || !p.isAlive()) continue;
+            // A phased weapon movement (Slipstream zip) cannot accrue capture.
+            if (RelicboundMod.RELICS.isPhasedFromCapture(p)) continue;
             double dx = p.getX() - cx;
             double dz = p.getZ() - cz;
             if (dx * dx + dz * dz <= radiusSq

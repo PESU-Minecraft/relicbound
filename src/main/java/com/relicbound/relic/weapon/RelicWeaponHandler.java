@@ -1,0 +1,112 @@
+package com.relicbound.relic.weapon;
+
+import com.relicbound.relic.RelicType;
+import com.relicbound.relic.SoulreaperBowItem;
+
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+
+import java.util.UUID;
+
+/**
+ * One reworked combat relic's complete lifecycle contract.
+ *
+ * <p>Every handler owns its own transient state (cooldowns/resources live in
+ * {@link RelicWeaponContext}) and is driven exclusively by
+ * {@code RelicWeaponEngine}. Handlers never reach into another handler's
+ * private maps; cross-weapon interactions go through
+ * {@link RelicWeaponContext}.</p>
+ */
+public interface RelicWeaponHandler {
+
+    /** The relic this handler is responsible for. */
+    RelicType type();
+
+    /** R-key ability. Called only from the main hand with the relic held. */
+    void handleAbility(ServerPlayer sp, ServerLevel sl, boolean mythic);
+
+    /** Pre-swing melee passive. @return true when a bonus damage packet landed. */
+    boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic);
+
+    /** @return true to abort the vanilla attack entirely. */
+    default boolean shouldCancelMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
+        return false;
+    }
+
+    /** Observational hook after a player actually took damage. */
+    default void onPlayerDamaged(ServerPlayer victim, ServerLevel sl, DamageSource source, float amount) {
+    }
+
+    /**
+     * Final damage scaler for damage about to be applied to {@code victim}.
+     * Called from the damage pipeline before vanilla armour/enchantments run.
+     * Return the (possibly) modified amount.
+     */
+    default float modifyIncomingDamage(ServerPlayer victim, ServerLevel sl, DamageSource source, float amount) {
+        return amount;
+    }
+
+    /** Any living entity killed with this relic in the main hand. */
+    default void onEntityKilled(ServerPlayer killer, LivingEntity killed, boolean mythic) {
+    }
+
+    /** Duel round elimination credited to this relic's holder. */
+    default void onDuelElimination(ServerPlayer killer, ServerPlayer victim, boolean mythic) {
+    }
+
+    /** Arrow owned by this relic's holder hit a living entity. */
+    default void onBowProjectileHit(ServerPlayer shooter, LivingEntity victim, AbstractArrow arrow, boolean mythic) {
+    }
+
+    /** An arrow spawned by this relic's holder: draw metadata is available here. */
+    default void onArrowShot(ServerPlayer shooter, AbstractArrow arrow,
+                             SoulreaperBowItem.BowShotMeta meta, boolean mythic) {
+    }
+
+    /** @return true when this relic consumed the entity interaction. */
+    default boolean onInteractEntity(ServerPlayer sp, ServerLevel sl, Entity target, boolean isAttack) {
+        return false;
+    }
+
+    /** @return true when fall damage for this player must be cancelled. */
+    default boolean consumeFallImmunity(ServerPlayer sp) {
+        return false;
+    }
+
+    /** @return true while this player must not accrue KOTH capture progress. */
+    default boolean isPhasedFromCapture(ServerPlayer sp) {
+        return false;
+    }
+
+    /** Another movement relic (e.g. Zephyr) just burst near this player. */
+    default void onExternalMovement(ServerPlayer sp, ServerLevel sl) {
+    }
+
+    /** @return true while world actions (use/attack) are locked by this relic. */
+    default boolean isActionLocked(ServerPlayer sp, ServerLevel sl) {
+        return false;
+    }
+
+    /** Per-tick upkeep. Called for every handler, every server tick. */
+    default void tick(MinecraftServer server) {
+    }
+
+    /** HUD status fragment; empty when this relic has nothing to show. */
+    default String statusLine(ServerPlayer sp, boolean mythic) {
+        return "";
+    }
+
+    default void cleanupOnDeath(UUID uuid) {
+    }
+
+    default void cleanupOnDisconnect(UUID uuid) {
+    }
+
+    default void cleanupAll(MinecraftServer server) {
+    }
+}

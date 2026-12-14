@@ -4,6 +4,7 @@ import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.CooldownMath;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.util.LoadoutRules;
+import com.relicbound.util.OpacPartyCompat;
 import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.RelicTuning;
 import com.relicbound.util.RelicPersonality;
@@ -121,11 +122,9 @@ public class RelicManager {
     private final Map<UUID, BuildConfig> buildConfigs = new HashMap<>();
 
     // Relic resources / status
-    private final Map<UUID, CinderState> cinder = new HashMap<>();
-    private final Map<UUID, Long> lastCinderHit = new HashMap<>();
-    private final Map<UUID, Long> soulMarks = new HashMap<>();
     private final Map<UUID, Long> bossTotemCooldowns = new HashMap<>();
-    private final List<Fissure> fissures = new ArrayList<>();
+    /** Ability mute windows ("uuid:ability" -> expiry epoch ms). */
+    private final Map<String, Long> mutedAbilities = new HashMap<>();
     /** Game tick of the last melee-passive proc per attacker (8-tick / 400ms gate). */
     private final Map<UUID, Long> lastPassiveProcTick = new HashMap<>();
     /** Throttles the "kit does not allow relics" action-bar hint. */
@@ -204,24 +203,12 @@ public class RelicManager {
     ) {
     }
 
-    private record CinderState(int stacks, long expiry) {
-    }
-
     /** Last damaging ability that touched a player, used for kill flavour text. */
     public record AbilityHit(UUID killerUuid, String killerName, AbilityKillKind kind, long epochMs) {
     }
 
     /** A player launched upward whose head might meet a ceiling this window. */
     private record BonkWatch(long startTick, long expiryTick) {
-    }
-
-    /**
-     * A lingering fissure. {@code ownerTeamName} is captured at cast time (and
-     * never the temporary BLACKOUT team) so the fissure still spares teammates
-     * if the owner logs out before it expires.
-     */
-    private record Fissure(ServerLevel level, UUID owner, String ownerTeamName,
-                           List<BlockPos> positions, long expiryTick) {
     }
 
     // ------------------------------------------------------------------
@@ -881,12 +868,17 @@ public class RelicManager {
     }
 
     /** Engine-facing cooldown gate (same map/keys as the HUD bar). */
-    boolean tryAbility(ServerPlayer player, String ability, int seconds) {
+    public boolean tryAbility(ServerPlayer player, String ability, int seconds) {
+        if (isAbilityMuted(player, ability)) {
+            player.sendSystemMessage(Component.literal("[Relic] Ability muted.")
+                    .withStyle(ChatFormatting.GRAY), true);
+            return false;
+        }
         return checkCooldown(player, ability, seconds);
     }
 
     /** Refunds a fraction (0..1) of the remaining cooldown; 1.0 clears it. */
-    void refundAbility(ServerPlayer player, String ability, double fraction) {
+    public void refundAbility(ServerPlayer player, String ability, double fraction) {
         if (ability == null || ability.isEmpty()) return;
         String key = player.getUUID() + ":" + ability;
         // A full refund must delete the entry outright (even a stale, already
@@ -901,17 +893,48 @@ public class RelicManager {
         cooldowns.put(key, CooldownMath.refund(until, now, fraction));
     }
 
-    boolean isSoulMarked(UUID victim) {
-        Long until = soulMarks.get(victim);
-        return until != null && until > System.currentTimeMillis();
+    /**
+     * Refunds a fraction of the remaining cooldown but never shortens it below
+     * {@code floorSecs}. Used by abilities that reward a partial reset without
+     * allowing chain-spam.
+     */
+    public void refundAbilityToFloor(ServerPlayer player, String ability, double fraction, int floorSecs) {
+        if (ability == null || ability.isEmpty()) return;
+        String key = player.getUUID() + ":" + ability;
+        long now = System.currentTimeMillis();
+        Long until = cooldowns.get(key);
+        if (until == null || until <= now) return;
+        long refunded = CooldownMath.refund(until, now, Math.max(0.0, Math.min(1.0, fraction)));
+        long floorAt = now + Math.max(0, floorSecs) * 1000L;
+        cooldowns.put(key, Math.max(refunded, floorAt));
     }
 
-    void markSoul(UUID victim, long untilEpochMs) {
-        soulMarks.put(victim, untilEpochMs);
+    /** Temporarily blocks an ability (e.g. a stunned/overdrawn weapon window). */
+    public void muteAbility(ServerPlayer player, String ability, long millis) {
+        if (player == null || ability == null || ability.isEmpty()) return;
+        long until = System.currentTimeMillis() + Math.max(0L, millis);
+        mutedAbilities.merge(player.getUUID() + ":" + ability, until, Math::max);
     }
 
-    void clearSoulMark(UUID victim) {
-        soulMarks.remove(victim);
+    public boolean isAbilityMuted(ServerPlayer player, String ability) {
+        if (player == null || ability == null || ability.isEmpty()) return false;
+        String key = player.getUUID() + ":" + ability;
+        Long until = mutedAbilities.get(key);
+        if (until == null) return false;
+        if (until <= System.currentTimeMillis()) {
+            mutedAbilities.remove(key, until);
+            return false;
+        }
+        return true;
+    }
+
+    /** Extends a live cooldown by {@code extraSecs} (never shortens it). */
+    public void addCooldownPenalty(ServerPlayer player, String ability, int extraSecs) {
+        if (player == null || ability == null || ability.isEmpty() || extraSecs <= 0) return;
+        String key = player.getUUID() + ":" + ability;
+        long now = System.currentTimeMillis();
+        long base = Math.max(now, cooldowns.getOrDefault(key, 0L));
+        cooldowns.put(key, base + extraSecs * 1000L);
     }
 
     public int countPlayerShards(Player player) {
@@ -1090,45 +1113,8 @@ public class RelicManager {
 
     private void tickInternal(MinecraftServer server) {
         long now = System.currentTimeMillis();
-        // Fissures tick every game tick for responsiveness.
-        Iterator<Fissure> fit = fissures.iterator();
-        while (fit.hasNext()) {
-            Fissure f = fit.next();
-            if (f.level().getGameTime() > f.expiryTick()) {
-                fit.remove();
-                continue;
-            }
-            if (f.level().getGameTime() % BLOODFANG.i("fissure.pulse_interval_ticks") != 0) continue;
-            Set<UUID> hitThisPulse = new HashSet<>();
-            ServerPlayer fissureOwner = server.getPlayerList().getPlayer(f.owner());
-            for (BlockPos pos : f.positions()) {
-                f.level().sendParticles(ParticleTypes.FLAME, pos.getX() + 0.5, pos.getY() + 0.2, pos.getZ() + 0.5,
-                        2, 0.2, 0.05, 0.2, 0.01);
-                f.level().sendParticles(ParticleTypes.LAVA, pos.getX() + 0.5, pos.getY() + 0.25, pos.getZ() + 0.5,
-                        1, 0.15, 0.05, 0.15, 0.0);
-                AABB box = new AABB(pos).inflate(1.15);
-                Vec3 pulseCenter = new Vec3(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-                for (LivingEntity e : f.level().getEntitiesOfClass(LivingEntity.class, box,
-                        e -> e.isAlive() && !isFissureFriendly(f, fissureOwner, e)
-                                && hasLineOfSight(f.level(), pulseCenter, e.getEyePosition()))) {
-                    // Overlapping 1-block fissure segments would otherwise stack
-                    // several damage ticks on the same entity in one pulse.
-                    if (!hitThisPulse.add(e.getUUID())) continue;
-                    // No weapon item on the source => Breach IV cannot double-dip
-                    // on the fissure, while indirectMagic keeps kill attribution.
-                    var source = fissureOwner != null
-                            ? f.level().damageSources().indirectMagic(null, fissureOwner)
-                            : f.level().damageSources().magic();
-                    if (fissureOwner != null) {
-                        recordAbilityHit(fissureOwner, e, AbilityKillKind.BLACKHAND_SLAM);
-                    }
-                    e.hurtServer(f.level(), source, (float) BLOODFANG.d("fissure.damage"));
-                    e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), BLOODFANG.i("fissure.fire_ticks")));
-                }
-            }
-        }
-
-        // Reworked weapon visuals, waves, boomerang, javelin, sanctuary, vaults.
+        // Reworked weapon visuals, waves, boomerang, javelin, sanctuary, vaults,
+        // cinder stacks, soul marks and fissures are all ticked by the engine.
         weapons.tick(server);
 
         // Easter egg: a launched player can bonk their head on a low ceiling.
@@ -1144,10 +1130,8 @@ public class RelicManager {
         }
 
         // Expire status resources.
-        cinder.entrySet().removeIf(e -> now > e.getValue().expiry());
-        soulMarks.entrySet().removeIf(e -> now > e.getValue());
-        lastCinderHit.entrySet().removeIf(e -> now - e.getValue() > 5000);
         bossTotemCooldowns.entrySet().removeIf(e -> now > e.getValue());
+        mutedAbilities.entrySet().removeIf(e -> now > e.getValue());
     }
 
     /** Starts a 14-tick "might hit the ceiling" window after an upward launch. */
@@ -1798,6 +1782,14 @@ public class RelicManager {
         }
         if (ProgressionGuard.isActionLocked(sp)) return InteractionResult.PASS;
 
+        ServerLevel attackLevel = (ServerLevel) level;
+        // A weapon can hard-lock the swing (e.g. a phased/stunned state) even
+        // before the vanilla attack resolves.
+        if (weapons.isActionLocked(sp, attackLevel)
+                || weapons.shouldCancelMeleeAttack(sp, attackLevel, victim)) {
+            return InteractionResult.FAIL;
+        }
+
         // Blackhand fall-damage clamp must happen before BOTH the loadout check
         // and the attack-strength gate: otherwise an invalid loadout (which
         // bypasses the passive path) could still stack Mace smash damage.
@@ -1828,10 +1820,9 @@ public class RelicManager {
         boolean procGate = beginMeleePassive(sp);
         boolean bonusHit = false;
         if (procGate) {
+            // Cinder is part of the Bloodfang handler now, so a single dispatch
+            // covers both its slam and its stack detonation.
             bonusHit = weapons.onMeleeAttack(sp, sl, victim);
-            if (rt == RelicType.BLOODFANG_MACE) {
-                bonusHit |= applyCinder(sp, sl, victim, mythic);
-            }
         }
 
         // The bonus hit above runs at HEAD of Player.attack, before vanilla resolves
@@ -1864,13 +1855,18 @@ public class RelicManager {
      * Uses the 26.2 {@link OwnableEntity#getOwnerReference()} so the owner UUID
      * is available even while the pet's owner entity is not loaded.
      */
-    boolean isFriendly(ServerPlayer sp, LivingEntity target) {
+    public boolean isFriendly(ServerPlayer sp, LivingEntity target) {
         if (sp == null || target == null) return false;
         if (target instanceof ServerPlayer other && RelicboundMod.DUELS != null
                 && RelicboundMod.DUELS.areAllies(sp.getUUID(), other.getUUID())) {
             return true;
         }
         if (isAlly(sp, target)) return true;
+        // Optional OPAC party / mutual-ally bridge (soft dependency).
+        if (target instanceof ServerPlayer other
+                && OpacPartyCompat.areSameOrAllyParty(sp.level().getServer(), sp.getUUID(), other.getUUID())) {
+            return true;
+        }
         if (!(target instanceof OwnableEntity ownable)) return false;
         EntityReference<LivingEntity> ref = ownable.getOwnerReference();
         if (ref == null) return false;
@@ -1883,102 +1879,6 @@ public class RelicManager {
         return onlineOwner != null && isAlly(sp, onlineOwner);
     }
 
-    /**
-     * Fissure-friendly check that survives the owner logging out: while online
-     * we resolve the real owner entity, otherwise we fall back to the team name
-     * captured at cast time (plus the original owner UUID for their pets).
-     */
-    /** True when nothing solid blocks the straight line between two points. */
-    private boolean hasLineOfSight(ServerLevel sl, Vec3 from, Vec3 to) {
-        return sl.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE, CollisionContext.empty())).getType() == HitResult.Type.MISS;
-    }
-
-    private boolean isFissureFriendly(Fissure f, ServerPlayer owner, LivingEntity e) {
-        if (e == null) return false;
-        if (owner != null) return isFriendly(owner, e);
-        if (e instanceof OwnableEntity ownable) {
-            EntityReference<LivingEntity> ref = ownable.getOwnerReference();
-            if (ref != null && f.owner().equals(ref.getUUID())) return true;
-        }
-        String teamName = f.ownerTeamName();
-        if (teamName == null) return false;
-        var team = e.getTeam();
-        return team != null && teamName.equals(team.getName());
-    }
-
-    private boolean applyCinder(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic) {
-        long now = System.currentTimeMillis();
-        long last = lastCinderHit.getOrDefault(victim.getUUID(), 0L);
-        if (now - last < BLOODFANG.i("cinder.hit_gate_millis")) return false;
-        lastCinderHit.put(victim.getUUID(), now);
-
-        int threshold = BLOODFANG.i("cinder.base_hits", mythic);
-        CinderState st = cinder.get(victim.getUUID());
-        int stacks = (st == null || now > st.expiry()) ? 0 : st.stacks();
-        stacks++;
-        if (stacks >= threshold) {
-            cinder.remove(victim.getUUID());
-            return detonateCinder(sp, sl, victim, mythic);
-        }
-        cinder.put(victim.getUUID(), new CinderState(stacks, now + BLOODFANG.i("cinder.expiry_millis")));
-        sl.sendParticles(ParticleTypes.FLAME, victim.getX(), victim.getY() + 1.0, victim.getZ(),
-                8 + stacks * 2, 0.3, 0.5, 0.3, 0.03);
-        sl.playSound(null, victim.blockPosition(), SoundEvents.FIRECHARGE_USE,
-                SoundSource.PLAYERS, 0.6f, 0.8f + stacks * 0.1f);
-        sp.sendSystemMessage(Component.literal((mythic ? "[MYTHIC Blackhand] " : "[Blackhand] ") + "Cinder " + stacks + "/" + threshold)
-                .withStyle(mythic ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GOLD), true);
-        return false;
-    }
-
-    private boolean detonateCinder(ServerPlayer sp, ServerLevel sl, LivingEntity center, boolean mythic) {
-        AABB box = center.getBoundingBox().inflate(BLOODFANG.d("cinder.radius", mythic));
-        boolean anyLanded = false;
-        for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !isFriendly(sp, e)
-                        && hasLineOfSight(sl, center.getEyePosition(), e.getEyePosition()))) {
-            // indirectMagic(null, sp) has no weapon item, so Breach IV cannot
-            // multiply the AoE burst while kill credit stays on the player.
-            recordAbilityHit(sp, e, AbilityKillKind.BLACKHAND_SLAM);
-            anyLanded |= e.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) BLOODFANG.d("cinder.damage", mythic));
-            e.setRemainingFireTicks(Math.max(e.getRemainingFireTicks(), BLOODFANG.i("cinder.fire_ticks", mythic)));
-            sl.sendParticles(ParticleTypes.LAVA, e.getX(), e.getY() + 0.6, e.getZ(),
-                    6, 0.25, 0.3, 0.25, 0.0);
-        }
-        sl.sendParticles(ParticleTypes.FLAME, center.getX(), center.getY() + 0.6, center.getZ(),
-                30, 1.2, 0.6, 1.2, 0.08);
-        sl.playSound(null, center.blockPosition(), SoundEvents.GENERIC_EXPLODE.value(),
-                SoundSource.PLAYERS, 0.8f, 1.3f);
-        sp.sendSystemMessage(Component.literal((mythic ? "[MYTHIC Blackhand] " : "[Blackhand] ") + "Cinder detonated!")
-                .withStyle(mythic ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GOLD), true);
-        return anyLanded;
-    }
-
-    boolean applySolarSmite(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
-        boolean isUndeadOrBoss = victim.is(EntityTypeTags.UNDEAD)
-                || victim.getMaxHealth() >= (float) DAWN.d("smite.boss_health_threshold");
-        boolean landed = false;
-        if (isUndeadOrBoss) {
-            landed = victim.hurtServer(sl, sl.damageSources().indirectMagic(null, sp), (float) DAWN.d("smite.damage"));
-            if (landed) {
-                victim.setRemainingFireTicks(Math.max(victim.getRemainingFireTicks(), DAWN.i("smite.fire_ticks")));
-                sl.sendParticles(ParticleTypes.END_ROD, victim.getX(), victim.getY() + 1.1, victim.getZ(),
-                        14, 0.4, 0.5, 0.4, 0.05);
-                sl.playSound(null, victim.blockPosition(), SoundEvents.BEACON_POWER_SELECT,
-                        SoundSource.PLAYERS, 0.75f, 1.45f);
-                sp.sendSystemMessage(Component.literal("[Dawnbreaker] Solar Smite! (+5 Radiant)")
-                        .withStyle(ChatFormatting.GOLD), true);
-            }
-        }
-        // Weakness pressure only in PvP; PvE mobs just take the radiant hit.
-        if (victim instanceof Player) {
-            victim.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, DAWN.i("smite.weakness_ticks"), 0, false, false, true));
-        }
-        sl.sendParticles(ParticleTypes.END_ROD, victim.getX(), victim.getY() + 1.0, victim.getZ(),
-                6, 0.25, 0.4, 0.25, 0.02);
-        return landed;
-    }
-
     public void triggerZephyrDash(ServerPlayer sp) {
         if (sp == null || ProgressionGuard.isActionLocked(sp)) return;
         if (sp.isDeadOrDying() || sp.isSpectator()) return;
@@ -1988,36 +1888,33 @@ public class RelicManager {
         // must never be hijacked by the boots (and no tournament cheating).
         if (sp.onGround() || sp.isFallFlying() || sp.getAbilities().flying) return;
         if (RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())) return;
+        ServerLevel sl = (ServerLevel) sp.level();
+        // Shared 1.5s displacement lockout: a blink/zip/vault owns movement for
+        // its window, and the Zephyr dash owns it for the next 1.5s.
+        if (weapons.isDisplacementLocked(sp, sl)) return;
         if (!checkCooldown(sp, RelicType.ZEPHYR_BOOTS.ability1CooldownKey, RelicType.ZEPHYR_BOOTS.ability1CooldownSec())) return;
         GrimExemption.grant(sp);
-        ServerLevel sl = (ServerLevel) sp.level();
+        weapons.cancelVaultForUpdraft(sp, sl);
         Vec3 look = sp.getLookAngle().normalize().scale(ZEPHYR.d("dash.speed"));
         sp.setDeltaMovement(look.x, Math.max(ZEPHYR.d("dash.min_up"), look.y + ZEPHYR.d("dash.up_bonus")), look.z);
         sp.hurtMarked = true;
         sp.resetFallDistance();
+        weapons.notifyZephyrMovement(sp, sl);
         sl.sendParticles(ParticleTypes.CLOUD, sp.getX(), sp.getY() + 0.2, sp.getZ(), 20, 0.4, 0.15, 0.4, 0.12);
         sl.sendParticles(ParticleTypes.GUST, sp.getX(), sp.getY() + 0.2, sp.getZ(), 8, 0.3, 0.1, 0.3, 0.05);
         sl.playSound(null, sp.blockPosition(), SoundEvents.BREEZE_WIND_CHARGE_BURST.value(), SoundSource.PLAYERS, 1.0f, 1.15f);
     }
 
     public void onEntityKilled(ServerPlayer killer, LivingEntity killed) {
-        RelicType rt = getRelicType(killer.getMainHandItem());
-        // Only real combat victims award Shadowstep. Farming chickens/pets for
-        // permanent Speed + Invisibility + Blink resets was a free power spike.
-        if (rt == RelicType.PHANTOM_BLADE && canUseRelic(killer)
-                && (killed instanceof Enemy || killed instanceof Player)
-                && !isFriendly(killer, killed)) {
-            weapons.onPhantomKill(killer);
-        }
+        // Each weapon handler decides whether the kill rewards it (Shadowstep)
+        // and clears its own per-victim resources (Cinder, Soul Mark).
+        weapons.onEntityKilled(killer, killed);
         // SMP PvP kills (duels/tournaments that cancel the real death call this
         // directly from their round resolution instead).
         if (killed instanceof ServerPlayer victim && !killer.getUUID().equals(victim.getUUID())) {
             boolean inMatch = isInDuelOrTourney(killer) || isInDuelOrTourney(victim);
             onPlayerPvpKill(killer.level().getServer(), killer, victim, inMatch);
         }
-        cinder.remove(killed.getUUID());
-        lastCinderHit.remove(killed.getUUID());
-        soulMarks.remove(killed.getUUID());
     }
 
     /** True while either player is in a live duel or tournament run. */
@@ -2076,15 +1973,11 @@ public class RelicManager {
     }
 
     public void onPlayerDeath(ServerPlayer sp) {
-        cinder.remove(sp.getUUID());
-        lastCinderHit.remove(sp.getUUID());
-        soulMarks.remove(sp.getUUID());
         lastPassiveProcTick.remove(sp.getUUID());
         ceilingBonks.remove(sp.getUUID());
         // NOTE: recentAbilityHits must survive ALLOW_DEATH long enough for the
         // AFTER_DEATH kill-credit pass to consume the lethal ability tag.
-        // Fissures are ticked in this class too, so defer the list mutation.
-        pendingDeathCleanup.add(sp.getUUID());
+        // The engine defers every handler's collection mutation to tick start.
         weapons.onPlayerDeath(sp);
     }
 
@@ -2096,7 +1989,7 @@ public class RelicManager {
     public void clearPlayer(UUID uuid) {
         if (uuid == null) return;
         if (ticking) {
-            // Never mutate fissures from inside an active tick iteration.
+            // Never mutate handler collections from inside an active iteration.
             pendingExitCleanup.add(uuid);
         } else {
             cleanupOnDisconnect(uuid);
@@ -2104,13 +1997,6 @@ public class RelicManager {
     }
 
     private void drainPendingCleanup() {
-        if (!pendingDeathCleanup.isEmpty()) {
-            for (UUID uuid : new ArrayList<>(pendingDeathCleanup)) {
-                if (pendingDeathCleanup.remove(uuid)) {
-                    fissures.removeIf(f -> f.owner().equals(uuid));
-                }
-            }
-        }
         if (!pendingExitCleanup.isEmpty()) {
             for (UUID uuid : new ArrayList<>(pendingExitCleanup)) {
                 if (pendingExitCleanup.remove(uuid)) {
@@ -2153,13 +2039,10 @@ public class RelicManager {
         undoHistory.remove(uuid);
         redoHistory.remove(uuid);
         buildConfigs.remove(uuid);
-        cinder.remove(uuid);
-        lastCinderHit.remove(uuid);
-        soulMarks.remove(uuid);
         lastPassiveProcTick.remove(uuid);
         ceilingBonks.remove(uuid);
         recentAbilityHits.remove(uuid);
-        fissures.removeIf(f -> f.owner().equals(uuid));
+        mutedAbilities.entrySet().removeIf(e -> e.getKey().startsWith(uuid + ":"));
         weapons.clearPlayer(uuid);
         long now = System.currentTimeMillis();
         String prefix = uuid + ":";
@@ -2172,7 +2055,6 @@ public class RelicManager {
      */
     public void cleanupAllEffects(MinecraftServer server) {
         weapons.cleanupAll(server);
-        fissures.clear();
         cooldowns.clear();
         // The singleton survives an integrated-server reload in the same JVM;
         // stale undo/build state must not leak into the next world.
@@ -2180,9 +2062,7 @@ public class RelicManager {
         redoHistory.clear();
         buildConfigs.clear();
         bossTotemCooldowns.clear();
-        cinder.clear();
-        lastCinderHit.clear();
-        soulMarks.clear();
+        mutedAbilities.clear();
         lastPassiveProcTick.clear();
         ceilingBonks.clear();
         recentAbilityHits.clear();
@@ -2198,6 +2078,53 @@ public class RelicManager {
     public void onProjectileHit(ServerPlayer shooter, LivingEntity victim,
                                 net.minecraft.world.entity.projectile.arrow.AbstractArrow arrow) {
         weapons.onBowProjectileHit(shooter, victim, arrow);
+    }
+
+    /**
+     * ENTITY_LOAD path for arrows: associates the shooter's draw metadata with
+     * the freshly spawned arrow (perfect draw / overdraw windows).
+     */
+    public void onProjectileSpawned(Entity entity, ServerLevel level) {
+        if (entity instanceof net.minecraft.world.entity.projectile.arrow.AbstractArrow arrow) {
+            SoulreaperBowItem.tagArrowOnSpawn(arrow);
+        }
+    }
+
+    /** Arrow callback from {@link SoulreaperBowItem#tagArrowOnSpawn}. */
+    public void onArrowShot(ServerPlayer shooter,
+                            net.minecraft.world.entity.projectile.arrow.AbstractArrow arrow,
+                            SoulreaperBowItem.BowShotMeta meta) {
+        weapons.onArrowShot(shooter, arrow, meta);
+    }
+
+    // ------------------------------------------------------------------
+    // Wave 1 shared hooks (delegated to the weapon engine)
+    // ------------------------------------------------------------------
+
+    public void onPlayerDamaged(ServerPlayer victim, ServerLevel sl,
+                                net.minecraft.world.damagesource.DamageSource source, float amount) {
+        weapons.onPlayerDamaged(victim, sl, source, amount);
+    }
+
+    public float modifyIncomingDamage(ServerPlayer victim, ServerLevel sl,
+                                      net.minecraft.world.damagesource.DamageSource source, float amount) {
+        return weapons.modifyIncomingDamage(victim, sl, source, amount);
+    }
+
+    public void onDuelElimination(ServerPlayer killer, ServerPlayer victim) {
+        weapons.onDuelElimination(killer, victim);
+    }
+
+    public boolean onInteractEntity(ServerPlayer sp, ServerLevel sl, Entity target, boolean isAttack) {
+        return weapons.onInteractEntity(sp, sl, target, isAttack);
+    }
+
+    public boolean isPhasedFromCapture(ServerPlayer sp) {
+        return weapons.isPhasedFromCapture(sp);
+    }
+
+    public boolean isActionLockedByWeapon(ServerPlayer sp, ServerLevel sl) {
+        return weapons.isActionLocked(sp, sl);
     }
 
     /** Delegated orphan VFX sweep (ServerEntityEvents.ENTITY_LOAD). */
@@ -2275,7 +2202,7 @@ public class RelicManager {
         return InteractionResult.CONSUME;
     }
 
-    int countArrows(ServerPlayer sp) {
+    public int countArrows(ServerPlayer sp) {
         int arrows = 0;
         for (int i = 0; i < sp.getInventory().getContainerSize(); i++) {
             ItemStack s = sp.getInventory().getItem(i);
@@ -2284,7 +2211,7 @@ public class RelicManager {
         return arrows;
     }
 
-    void consumeArrows(ServerPlayer sp, int needed) {
+    public void consumeArrows(ServerPlayer sp, int needed) {
         int remaining = needed;
         for (int i = 0; i < sp.getInventory().getContainerSize() && remaining > 0; i++) {
             ItemStack s = sp.getInventory().getItem(i);
@@ -2293,31 +2220,6 @@ public class RelicManager {
                 s.shrink(take);
                 remaining -= take;
             }
-        }
-    }
-
-    void spawnFissure(ServerPlayer sp, ServerLevel sl) {
-        spawnFissure(sp, sl, BLOODFANG.i("fissure.length"));
-    }
-
-    void spawnFissure(ServerPlayer sp, ServerLevel sl, int length) {
-        Direction dir = sp.getDirection();
-        BlockPos start = sp.blockPosition();
-        List<BlockPos> positions = new ArrayList<>();
-        for (int i = 1; i <= Math.max(1, length); i++) {
-            BlockPos p = start.relative(dir, i);
-            positions.add(p.immutable());
-            // small cross at the end
-            if (i == Math.max(1, length)) {
-                positions.add(p.relative(dir.getClockWise()).immutable());
-                positions.add(p.relative(dir.getCounterClockWise()).immutable());
-            }
-        }
-        fissures.add(new Fissure(sl, sp.getUUID(), ownerTeamName(sp), positions,
-                sl.getGameTime() + BLOODFANG.i("fissure.duration_ticks")));
-        for (BlockPos p : positions) {
-            sl.sendParticles(ParticleTypes.LAVA, p.getX() + 0.5, p.getY() + 0.2, p.getZ() + 0.5,
-                    4, 0.2, 0.1, 0.2, 0.0);
         }
     }
 
@@ -3062,13 +2964,18 @@ public class RelicManager {
         if (sp == null || ProgressionGuard.isActionLocked(sp)) return false;
         if (sp.isDeadOrDying() || sp.isSpectator()) return false;
         if (RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())) return false;
+        // A pending Molten Vault is superseded by an Updraft, and vice versa:
+        // the shared 1.5s lockout keeps the two movement bursts from stacking.
+        if (weapons.isDisplacementLocked(sp, sl)) return false;
         RelicType boots = RelicType.ZEPHYR_BOOTS;
         if (!checkCooldown(sp, boots.ability2CooldownKey, boots.ability2CooldownSec())) return false;
+        weapons.cancelVaultForUpdraft(sp, sl);
         GrimExemption.grant(sp);
         sp.setDeltaMovement(0, ZEPHYR.d("updraft.velocity"), 0);
         sp.hurtMarked = true;
         sp.resetFallDistance();
         sp.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, ZEPHYR.i("updraft.slow_falling_ticks"), 0, true, false, true));
+        weapons.notifyZephyrMovement(sp, sl);
         sl.sendParticles(ParticleTypes.GUST, sp.getX(), sp.getY() + 0.2, sp.getZ(), 18, 0.4, 0.1, 0.4, 0.08);
         sl.sendParticles(ParticleTypes.CLOUD, sp.getX(), sp.getY() + 0.2, sp.getZ(), 12, 0.3, 0.1, 0.3, 0.06);
         sl.playSound(null, sp.blockPosition(), SoundEvents.BREEZE_WIND_CHARGE_BURST.value(),
@@ -3140,7 +3047,6 @@ public class RelicManager {
     // ------------------------------------------------------------------
 
     public String getStatusLine(ServerPlayer sp) {
-        long now = System.currentTimeMillis();
         RelicType main = getRelicType(sp.getMainHandItem());
         boolean mythic = isMythicStack(sp.getMainHandItem());
 
@@ -3150,17 +3056,11 @@ public class RelicManager {
             return c.shape.label + " " + c.size + " | " + c.mode.label + " | " + materialLabel(sp) + fill;
         }
         if (main == RelicType.BLOODFANG_MACE) {
-            int max = 0;
-            for (CinderState s : cinder.values()) {
-                if (now <= s.expiry()) max = Math.max(max, s.stacks());
-            }
-            int thresh = BLOODFANG.i("cinder.base_hits", mythic);
-            return "Cinder: " + max + "/" + thresh + " | " + weapons.statusLine(sp, main, mythic);
+            // Cinder stacks + vault status are owned by the Bloodfang handler.
+            return weapons.statusLine(sp, main, mythic);
         }
         if (main == RelicType.SOULREAPER_BOW || getRelicType(sp.getOffhandItem()) == RelicType.SOULREAPER_BOW) {
-            int marked = 0;
-            for (Long until : soulMarks.values()) if (until > now) marked++;
-            return "Marked: " + marked + " | " + weapons.statusLine(sp, RelicType.SOULREAPER_BOW, mythic);
+            return weapons.statusLine(sp, RelicType.SOULREAPER_BOW, mythic);
         }
         if (main == RelicType.FORGEHEART) {
             return sp.isShiftKeyDown() ? "Forgeheart: normal mining" : "Forgeheart: fell + auto-smelt";

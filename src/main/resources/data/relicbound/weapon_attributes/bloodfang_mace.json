@@ -1,7 +1,23 @@
 {
   "parent": "bettercombat:hammer",
   "attributes": {
-    "range_bonus": 0.1,
-    "two_handed": true
+    "range_bonus": 0.12,
+    "two_handed": true,
+    "attacks": [
+      {
+        "hitbox": "FORWARD_BOX",
+        "damage_multiplier": 1.0,
+        "angle": 0,
+        "upswing": 0.58,
+        "animation": "bettercombat:two_handed_slam"
+      },
+      {
+        "hitbox": "HORIZONTAL_PLANE",
+        "damage_multiplier": 0.9,
+        "angle": 180,
+        "upswing": 0.52,
+        "animation": "bettercombat:two_handed_slash_horizontal_left"
+      }
+    ]
   }
 }

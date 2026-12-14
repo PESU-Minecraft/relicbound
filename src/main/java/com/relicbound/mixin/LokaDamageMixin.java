@@ -22,7 +22,16 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 public class LokaDamageMixin {
     @ModifyVariable(method = "hurtServer", at = @At("HEAD"), argsOnly = true, ordinal = 0)
     private float relicbound$applyLoka(float amount, ServerLevel level, DamageSource source) {
-        if (RelicboundMod.DUELS == null) return amount;
-        return RelicboundMod.DUELS.modifyLokaDamage((ServerPlayer) (Object) this, source, amount);
+        float out = amount;
+        if (RelicboundMod.DUELS != null) {
+            out = RelicboundMod.DUELS.modifyLokaDamage((ServerPlayer) (Object) this, source, out);
+        }
+        // Relic weapon handlers get the final say (armor/phase/resistance
+        // mechanics) before vanilla armour and enchantments run.
+        if (RelicboundMod.RELICS != null) {
+            out = RelicboundMod.RELICS.modifyIncomingDamage(
+                    (ServerPlayer) (Object) this, level, source, out);
+        }
+        return out;
     }
 }

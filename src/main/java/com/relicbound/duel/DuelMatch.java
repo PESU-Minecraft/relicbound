@@ -322,6 +322,9 @@ public final class DuelMatch {
                 // Genuine enemy round kill: attribute ability-kill copy and the
                 // clutch callout. Kill counters stay SMP-only.
                 RelicboundMod.RELICS.onPlayerPvpKill(server, killer, victim, true);
+                // Weapon handlers may reward their relic's passive on a duel
+                // elimination (no real death event fires here).
+                RelicboundMod.RELICS.onDuelElimination(killer, victim);
             }
         }
         eliminate(victim, "died");

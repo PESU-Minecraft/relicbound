@@ -159,6 +159,23 @@ The loadout counter also looks inside worn/placed **Traveler’s Backpacks**, so
 hide a second combat/utility relic there. Relics cannot be stored in Ender Chests
 (including nested shulker boxes/bundles). Duplicate relic IDs are removed.
 
+### Final 7-weapon ecosystem (all Two-Handed — no offhand)
+
+All seven reworked combat weapons are **Two-Handed (no offhand)**. Melee passives
+need a full-charge swing and each weapon has an 8-tick per-attacker gate. Press `R`
+for Ability 2; R is main-hand only except the Soulreaper Bow, which also fires from
+the offhand when your main hand is not another reworked combat relic.
+
+| Relic | Core loop |
+| --- | --- |
+| Arcanite Reaper | Melee hits bank Storm Charge 0→3+ (cap 5, Mythic 6). A 120° Arcing Cleave at 3+ charges hits out to 4.0b (4.5b at full Mythic 6), with a 2.2–4.0b outer sweetspot (+4.4, refunds a charge, marks Conductive). `R` channels a 4-tick 10b Chain Tempest (no Slowness); Mythic can recast a 40-tick Afterstorm at 50% damage. |
+| Phantom Blade | Pitch-immune 2D rear hits deal Ambush +3 and apply Sever; rear hits build Focus (3 stacks → +3.5 Focused Strike). `R` casts a 5-tick Blink behind your target (3-tick materialise lock) and marks a 4s Snapback return point. Targets turning ≥135° downgrade you to a 3b flank; hostile Sunspires ward Blink (+2s penalty). Kills/duel eliminations trigger Flicker Speed I and a 25% refund floored at 3s. |
+| Blackhand | Three Cinder hits per attacker light a 7-tick fuse (Mythic 2 hits, 9-tick fuse); 2+ Brands give +10% Maim risk. `R` launches Molten Vault → landing Seismic Slam (4.5b, 1.8b vertical envelope, 9-tick recovery) and a fireless fissure. A facing shield halves slam damage and blocks its push/fire; low ceilings bonk and refund 100%. |
+| Soulreaper Bow | Snap draws (<0.85) apply 0 Marks; full/Perfect draws apply 1/2 Soul Marks (1.5s Glowing, Wither) and cross-archer shots trigger 50% detonations. `R` is an 8-tick Soul Piercer windup: 28b (34b Mythic), 0.55× per wall (max 2), stopped by obsidian, 60% blocked by a facing shield. Interrupting the windup refunds 50%. Close-range hits trigger Soul Repulse (12s cooldown). |
+| Dawnbreaker | Every 3rd hit fires Radiant Brand (bonus damage + burst) and heals the lowest injured ally for 4.0; Solar Smite burns Undead/Bosses. `R` plants an 8s, 4.5b Sunspire (10t windup + 20t arm) with ramping Sunburn 1→3, ally +2 damage/+1 armor, zero Blindness. Enemies Desecrate in 3 hits to shatter it (+4s Broken Oath); owner right-click recalls for a 35% refund and exit Speed I. |
+| Whisperwind | Inside 1.2b is a 0-bonus dead zone. Sustained horizontal speed builds Momentum 0→3 (falling and Zephyr bursts ignored); 3 stacks power Counter-Thrust. `R` winds up 6 ticks to throw Gae Bolg: entity pin 1.5s or terrain pin 2.5s, then `R` to zip with a 1-block step-assist. Entity impales refund 35%; whiffs floor at 3s, pure escapes (>8b) keep 12s; cobwebs/snares and ≥4.0 damage interrupt the zip. |
+| Blight Scythe | Tip hits at ≥2.2b add +1.5 and a Blight stack (max 3), raising Harvest Execute from 25% to 37% HP with an 8.0 boss cap. `R` throws a boomerang: outbound hits deal damage only, return hits heal 1.5 + 0.75 per extra target (capped 4.0). Catching while advancing (>0.08) queues a 35% refund after 7 ticks; hostile damage during recovery cancels it. |
+
 ### Personal relics vs Mythic 1-of-1 relics
 
 - Base relics are **personal**: every player can earn their own copy.
@@ -188,8 +205,12 @@ hide a second combat/utility relic there. Relics cannot be stored in Ender Chest
 
 ### Controls
 
-- **`R`** — use the held relic’s Ability 2 (blink, javelin, vault, sanctuary, updraft…).
-- **`Shift + R`** — Zephyr Boots Updraft even while a Combat Relic is in your main hand.
+- **`R`** — use the held relic’s Ability 2 (Tempest, Blink/Snapback, Vault, Soul Piercer,
+  Sunspire/Recall, Gae Bolg throw/zip, Boomerang). The Soulreaper Bow also works from the
+  offhand when your main hand is not another reworked combat relic.
+- **`Shift + R`** — Zephyr Boots Updraft even while a Combat Relic is in your main hand;
+  Updraft cancels an armed Blackhand Vault for a 50% cooldown refund. Movement bursts
+  share a 1.5s displacement lockout.
 - **Full-charge swings** — melee relic passives only fire at **≥85% attack charge**; spam
   clicking will not stack them. Better Combat animations/reach are part of the pack.
 - **Architect’s Scepter** — `R` opens the build GUI; use the radial shape wheel, undo/redo,

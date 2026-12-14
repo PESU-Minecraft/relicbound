@@ -15,7 +15,7 @@ public enum RelicType {
             "stormcaller_axe",
             "Arcanite Reaper",
             "Standing next to your teammate is optional.",
-            "Every 3rd hit: 5.5 Arcane Crescent Wave (10b) | Press R: Chain Tempest (4 targets, 6.5)",
+            "Two-Handed (no offhand) | Melee hits build Storm Charge (max 5) | 3+ charges swing 120° Arcing Cleave (outer 2.2-4.0b sweetspot +4.4) | Press R: 4t Chain Tempest (10b cone, 3 targets, no Slowness)",
             () -> RelicboundItems.STORMCALLER_AXE,
             ChatFormatting.DARK_AQUA,
             true,
@@ -28,7 +28,7 @@ public enum RelicType {
             "phantom_blade",
             "Phantom Blade",
             "Marked present. Nowhere to be seen.",
-            "Kill: 3s Invis + 50% Blink reset | Press R: Blink behind enemy (primed +5 Backstab)",
+            "Two-Handed (no offhand) | Rear hits +3 & build Focus (3 stacks, consume +3.5) | Press R: 5t Blink behind target, 3t materialise lock; 4s Snapback marker | Kill: Flicker invis + 25% Blink refund (3s floor)",
             () -> RelicboundItems.PHANTOM_BLADE,
             ChatFormatting.DARK_PURPLE,
             true,
@@ -41,7 +41,7 @@ public enum RelicType {
             "bloodfang_mace",
             "Blackhand",
             "Hits harder than ISA-1 results.",
-            "3-hit Cinder explosion (5.0) | Press R: Launch skyward -> Seismic Crater Slam (5.5, 4.5b fall cap) + Fissure",
+            "Two-Handed (no offhand) | 3-hit Cinder brand explodes (4.0, +10% Maim risk) | Press R: Vault skyward (players) -> Seismic Slam (4.0, 4.5b radius, 1.8b vertical, 9t recovery) + fireless fissure",
             () -> RelicboundItems.BLOODFANG_MACE,
             ChatFormatting.GOLD,
             true,
@@ -54,7 +54,7 @@ public enum RelicType {
             "soulreaper_bow",
             "Soulreaper Bow",
             "Goes through walls better than PESU Wi-Fi.",
-            "Arrows Soul Mark & ricochet | Press R: Thick Soul Piercer beam pierces walls & enemies (detonates Marks)",
+            "Two-Handed bow (no offhand) | Full-draw arrows Soul Mark (1.5s) & cross-archer ricochet | Press R: 8t Soul Piercer beam (6.0, 55% per wall, 60% shield block) detonates Marks",
             () -> RelicboundItems.SOULREAPER_BOW,
             ChatFormatting.LIGHT_PURPLE,
             true,
@@ -67,7 +67,7 @@ public enum RelicType {
             "dawnbreaker",
             "Dawnbreaker",
             "No ID card. No entry.",
-            "+5 vs Undead/Bosses, 4th hit wave | Press R: Plant Sanctuary Sword (14s CD, 6s Regen I + Strength + 2s snare)",
+            "Two-Handed (no offhand) | 3rd hit Radiant Brand (2.0, heals allies 4.0) + Smite | Press R: Plant 8s Sunspire (4.5b, ramping Sunburn, no Blindness) | Recall with R (35% refund); enemies Desecrate in 3 hits (+4s)",
             () -> RelicboundItems.DAWNBREAKER,
             ChatFormatting.GOLD,
             true,
@@ -80,7 +80,7 @@ public enum RelicType {
             "whisperwind",
             "Whisperwind",
             "Throw first, catch up later.",
-            "Momentum wind dmg | Press R: Throw 3D Javelin (18b) -> Press R again to zip to it",
+            "Two-Handed (no offhand) | Horizontal Momentum (3 stacks, +0.5/hit) | Press R: 6t throw Gae Bolg (pins entities 1.5s / terrain 2.5s) -> R to zip with 1b step-assist",
             () -> RelicboundItems.WHISPERWIND,
             ChatFormatting.AQUA,
             true,
@@ -93,7 +93,7 @@ public enum RelicType {
             "blight_scythe",
             "Blight Scythe",
             "Don't forget it comes back.",
-            "Execute <25% HP | Press R: Throw spinning 3D Boomerang Scythe (slices both ways + heals)",
+            "Two-Handed (no offhand) | Tip hits (≥2.2b) apply Blight (up to 3) & Execute <25% (+4%/stack) | Press R: Boomerang Scythe (outbound hits, return-only heal up to 4.0; catch with timing for 35% refund)",
             () -> RelicboundItems.BLIGHT_SCYTHE,
             ChatFormatting.DARK_GREEN,
             true,
@@ -189,10 +189,13 @@ public enum RelicType {
      */
     public String mythicPerkLine() {
         return switch (this) {
-            case STORMCALLER_AXE -> "Mythic Perk: Arcane Crescent every 2nd hit (7.0) | Chain Tempest 6 targets (8.0, 9s)";
-            case PHANTOM_BLADE -> "Mythic Perk: 7s Shadow Blink (12b) | +6.5 Backstab | Shadowstep 4.5s + full reset";
-            case BLOODFANG_MACE -> "Mythic Perk: Cinder at 2 hits (6.5) | 10s Molten Vault (6.5b slam)";
-            case SOULREAPER_BOW -> "Mythic Perk: Soul Piercer 34b (8.0) | Mark burst +6.0 + 3.5b splash";
+            case STORMCALLER_AXE -> "Mythic Perk: Two-Handed (no offhand) | 6-charge cap, 4.5b full-charge arc | 8s Chain Tempest (4 targets, 2-charge whiff floor) + 40t Afterstorm recast";
+            case PHANTOM_BLADE -> "Mythic Perk: Two-Handed (no offhand) | 7s Blink (9.5b, 7.5b forward) | +4.0 backstab, 4.5 Focus consume | Flicker 3s + 50% refund";
+            case BLOODFANG_MACE -> "Mythic Perk: Two-Handed (no offhand) | Cinder at 2 hits (5.0, 9t fuse) | 12s Vault (higher jump) | 5.0b Slam (1.8b vertical)";
+            case SOULREAPER_BOW -> "Mythic Perk: Two-Handed bow (no offhand) | 3 Soul Mark stacks (8s) | 12s Soul Piercer (34b, 7.0, 3.0/stack) + 3.0 wallbang splash";
+            case DAWNBREAKER -> "Mythic Perk: Two-Handed (no offhand) | Sunspire 20s CD (ally anchors +2 dmg/+1 armor) | Stronger Radiant Brand burst";
+            case WHISPERWIND -> "Mythic Perk: Two-Handed (no offhand) | Gae Bolg pin + 35% impale refund | 12s zip (3s whiff / 8s combat / 12s escape)";
+            case BLIGHT_SCYTHE -> "Mythic Perk: Two-Handed (no offhand) | 9s Boomerang | Blight +2%/stack (25%→37%) | 8.0 HP Execute cap | 4.0 max return heal";
             default -> "";
         };
     }

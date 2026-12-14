@@ -71,7 +71,19 @@ public final class GrimExemption {
     public static void grant(ServerPlayer player) {
         if (player == null || RelicboundMod.CONFIG == null
                 || !RelicboundMod.CONFIG.enableGrimExemptions) return;
-        if (!isAvailable()) return;        int millis = Math.max(100, RelicboundMod.CONFIG.grimExemptionMillis);
+        grantForMillis(player, RelicboundMod.CONFIG.grimExemptionMillis);
+    }
+
+    /**
+     * Grants an exemption with an explicit duration. Used by long-lived weapon
+     * abilities (ziplines, sanctuaries) that need a window longer than the
+     * configured default. Never shortens an already-active window.
+     */
+    public static void grantForMillis(ServerPlayer player, long durationMs) {
+        if (player == null || RelicboundMod.CONFIG == null
+                || !RelicboundMod.CONFIG.enableGrimExemptions) return;
+        if (!isAvailable()) return;
+        int millis = (int) Math.min(Integer.MAX_VALUE, Math.max(100L, durationMs));
         try {
             Object api = apiInstance.get(null);
             if (api == null) return;

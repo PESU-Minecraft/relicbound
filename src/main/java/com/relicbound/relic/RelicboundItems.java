@@ -13,7 +13,6 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EquipmentSlotGroup;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.MaceItem;
 import net.minecraft.world.item.Rarity;
@@ -91,7 +90,7 @@ public final class RelicboundItems {
                         .component(DataComponents.WEAPON, new Weapon(1))
                         .fireResistant(), RelicType.BLOODFANG_MACE)));
         SOULREAPER_BOW = registerItem("soulreaper_bow",
-                props -> new BowItem(relicLore(props.durability(1200).enchantable(15).rarity(Rarity.EPIC)
+                props -> new SoulreaperBowItem(relicLore(props.durability(1200).enchantable(15).rarity(Rarity.EPIC)
                         .fireResistant(), RelicType.SOULREAPER_BOW)));
         DAWNBREAKER = registerItem("dawnbreaker",
                 props -> new Item(relicLore(props.sword(ToolMaterial.NETHERITE, 4.0f, -2.3f)
@@ -164,7 +163,7 @@ public final class RelicboundItems {
                         .component(DataComponents.WEAPON, new Weapon(1))
                         .fireResistant(), RelicType.BLOODFANG_MACE)));
         MYTHIC_SOULREAPER_BOW = registerItem("mythic_soulreaper_bow",
-                props -> new BowItem(mythicLore(props.durability(1800).enchantable(15).rarity(Rarity.EPIC)
+                props -> new SoulreaperBowItem(mythicLore(props.durability(1800).enchantable(15).rarity(Rarity.EPIC)
                         .fireResistant(), RelicType.SOULREAPER_BOW)));
     }
 

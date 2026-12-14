@@ -1119,9 +1119,11 @@ public class RelicboundSystemsPlaytestGameTest {
             // One-block ground step on the way to the spear.
             level.setBlockAndUpdate(base.offset(0, 0, 9),
                     Blocks.SMOOTH_STONE.defaultBlockState());
-            // Solid wall to pin the javelin ~18 blocks ahead (+Z).
-            for (int y = 2; y <= 4; y++) {
-                level.setBlockAndUpdate(base.offset(0, y, 18),
+            // Solid wall to pin the javelin ~16 blocks ahead (+Z). The redesigned
+            // Gae Bolg flies at chest height (0.45b substeps) and pins on the
+            // first collidable block instead of using the old projectile box.
+            for (int y = 1; y <= 4; y++) {
+                level.setBlockAndUpdate(base.offset(0, y, 16),
                         Blocks.STONE.defaultBlockState());
             }
             // The auto-generated GameTest structure is only a few blocks deep and
