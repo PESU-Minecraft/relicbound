@@ -663,17 +663,17 @@
       "problems": []
     },
     {
-      "path": "mods/inventorysorter-fabric-3.0.3+mc26.2.jar",
-      "url": "https://cdn.modrinth.com/data/5ibSyLAz/versions/jMdRuDjB/inventorysorter-fabric-3.0.3%2Bmc26.2.jar",
+      "path": "mods/inventorysorter-fabric-3.0.1+mc26.2.jar",
+      "url": "https://cdn.modrinth.com/data/5ibSyLAz/versions/D6W3Lrmj/inventorysorter-fabric-3.0.1%2Bmc26.2.jar",
       "expected": {
-        "sha1": "038ec955e80ad7a7bb85df0af041ddbab56e87e1",
-        "sha512": "54198cafbff26d56c92872ff15f999841a48d58112f731e718bc153991c110f9adceb4157195822925567dba3711ed523aa6675a3f9d2f5f83f745e95da01fce"
+        "sha1": "0062fecf459de9e8d87ef0d9802727dab1cd3045",
+        "sha512": "85e355e0f9154d065a21129b8d590e5391fac392267b06175aa493bbc9d3dde24e9d0f21fd76e5b82bc72007f4ad0cf2ca15193ce77f7a75c0c56f41ad3f75c8"
       },
-      "expectedSize": 3805645,
+      "expectedSize": 3798183,
       "ok": true,
-      "sha1": "038ec955e80ad7a7bb85df0af041ddbab56e87e1",
-      "sha512": "54198cafbff26d56c92872ff15f999841a48d58112f731e718bc153991c110f9adceb4157195822925567dba3711ed523aa6675a3f9d2f5f83f745e95da01fce",
-      "size": 3805645,
+      "sha1": "0062fecf459de9e8d87ef0d9802727dab1cd3045",
+      "sha512": "85e355e0f9154d065a21129b8d590e5391fac392267b06175aa493bbc9d3dde24e9d0f21fd76e5b82bc72007f4ad0cf2ca15193ce77f7a75c0c56f41ad3f75c8",
+      "size": 3798183,
       "problems": []
     },
     {

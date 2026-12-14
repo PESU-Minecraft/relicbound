@@ -19,6 +19,7 @@
 | --- | --- | --- | --- | --- |
 | BadOptimizations | 3.0.1 (`BadOptimizations-3.0.1-26.1-4.jar`) | 3.0.2 (`BadOptimizations-3.0.2-26.1-4.jar`) | `Yvs8Kmgr` (project `g96Z4WVZ`), release | 3.0.2 is a release build listing MC 26.2; 3.0.1 was the prior build. The upstream filename still says `26.1-4` but the version metadata covers 26.1–26.4 and the jar requires `minecraft >=26.1`. |
 | Moog's End Structures | 2.1.1 (`universal-1.21`) | 2.2.1 (`MoogsEndStructures-universal-1.21-2.2.1.jar`) | `dhC9IOqq` (project `r4PuRGfV`), release | 2.1.1 only listed 1.21–1.21.11. 2.2.1 explicitly lists 26.2. Requires `moogs_structures >=4.1.0`; the pack already has 4.1.0, so the library was left unchanged. |
+| Inventory Sorting | 3.0.3 (`inventorysorter-fabric-3.0.3+mc26.2.jar`) | 3.0.1 (`inventorysorter-fabric-3.0.1+mc26.2.jar`) | `D6W3Lrmj` (project `5ibSyLAz`), release | 3.0.3 JiJ-bundles `fabric-permissions-api-v0 0.7.2`, whose ABI breaks LuckPerms 5.5.85 (`AbstractMethodError` at permission checks). 3.0.1 bundles `0.7.0`, matching LuckPerms, `invrestore`, `ledger` and `spark`. |
 
 New downloads and hashes:
 
@@ -30,6 +31,13 @@ New downloads and hashes:
   - URL: https://cdn.modrinth.com/data/r4PuRGfV/versions/dhC9IOqq/MoogsEndStructures-universal-1.21-2.2.1.jar
   - sha1 `add5fd8b7d9ddcbf37b3cdc84c818b198843beb7`
   - sha512 `a7c8f9ee1e9bd4abb6a3ac8e74b7b23b23a511b4df6e576d742ca3933f93e2ea1d802f1af71ee3a05cd4b9dbb33f54d8d7b07a005463aab0e7231643810b6ee5`
+- Inventory Sorting 3.0.1
+  - URL: https://cdn.modrinth.com/data/5ibSyLAz/versions/D6W3Lrmj/inventorysorter-fabric-3.0.1%2Bmc26.2.jar
+  - sha1 `0062fecf459de9e8d87ef0d9802727dab1cd3045`
+  - sha256 `4781b3c99155f3b4dac5432224d308ab6fa13a081d2d453d2f921cef3a22472d`
+  - sha512 `85e355e0f9154d065a21129b8d590e5391fac392267b06175aa493bbc9d3dde24e9d0f21fd76e5b82bc72007f4ad0cf2ca15193ce77f7a75c0c56f41ad3f75c8`
+  - size `3798183` bytes
+  - nested JiJ: `fabric-permissions-api-v0` **0.7.0** (same `everit-json-schema 1.14.4`, `org_json_json 20231013`, `meza_core 2.0.3` as 3.0.3, so `allowedModIds` is unchanged)
 
 **Mods dropped:** none. Both replacements had stable 26.2 builds.
 
@@ -92,7 +100,7 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** 86/86 index files re-verified from the SHA-512-checked `pack/cache/verify/` set; all sha1, sha512 and byte sizes match `modrinth.index.json`. 0 dead URLs, 0 mismatches (see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` → **No errors detected** (repacked `26.2-s4-1.8.0` archive with the Option A Relicbound jar).
-- **Pack archive:** sha256 `ffe144cd707852f9a9973e456c5590589bb6f0158e5a947163c2c10cc7d06494`, sha512 `332fec88f7cce4df9546280db36357fad4944cf4baea4761949cef32520923cdc754c1300a39e683526a942e5f8f280f43224aedeff70bf51521f823f356d87d`, size 1,605,294 bytes. `pack/PESU-MC-S4-26.2.mrpack` is byte-identical.
+- **Pack archive:** sha256 `c6939bb885c710b63f1a9a2c04f37355f2bd9aac973ffbc7a8a1f8759e0c18e1`, sha512 `7ce1f250c8023def4d7c8dc4fe4818723b63be3552fa0025614fa6e4fc13e266f314912b589eb3c56d53e563e415906fd51bd446d81eda1feea15352ce916108`, size 1,605,294 bytes. `pack/PESU-MC-S4-26.2.mrpack` is byte-identical.
 - **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` at pack time (all five shipped copies share the same SHA-256):
   - sha1 `eac507730ed7c36528d6f7bf569432f6da9057e8`
   - sha256 `0f0796e63cb6963c2ed60260795fbade0e329bbe074d6966485bcb48bc12d0d0`

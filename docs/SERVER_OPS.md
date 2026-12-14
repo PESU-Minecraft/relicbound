@@ -287,7 +287,7 @@ These jars are in both the `.mrpack` and `server/mods-manifest.tsv` (source `pac
 | Jar | Role | Project / version |
 | --- | --- | --- |
 | `open-parties-and-claims-fabric-26.2-0.34.1.jar` | Parties, claims, ally/party location sharing | [`open-parties-and-claims`](https://modrinth.com/mod/open-parties-and-claims) `0.34.1` |
-| `inventorysorter-fabric-3.0.3+mc26.2.jar` | Inventory/chest sorting | [`inventory-sorting`](https://modrinth.com/mod/inventory-sorting) `3.0.3` |
+| `inventorysorter-fabric-3.0.1+mc26.2.jar` | Inventory/chest sorting | [`inventory-sorting`](https://modrinth.com/mod/inventory-sorting) `3.0.1` |
 | `Ping-Wheel-1.12.1-fabric-26.2.jar` | Party pings | [`ping-wheel`](https://modrinth.com/mod/ping-wheel) `1.12.1` |
 | `toms_storage_fabric-26.2-2.11.4.jar` | Simple storage terminals | [`toms-storage`](https://modrinth.com/mod/toms-storage) `2.11.4` |
 | `FarmersDelight-26.2-3.6.30+refabricated.jar` | Crops, cooking, knives | [`farmers-delight-refabricated`](https://modrinth.com/mod/farmers-delight-refabricated) `3.6.30` |

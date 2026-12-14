@@ -1,15 +1,15 @@
 {
   "pack": "PESU-MC-S4-26.2.mrpack",
   "versionId": "26.2-s4-1.8.0",
-  "generated": "2026-12-13",
+  "generated": "2026-12-14",
   "game": {
     "minecraft": "26.2",
     "fabric-loader": "0.20.1"
   },
   "archive": {
     "pack": "PESU-MC-S4-26.2.mrpack",
-    "sha256": "ffe144cd707852f9a9973e456c5590589bb6f0158e5a947163c2c10cc7d06494",
-    "sha512": "332fec88f7cce4df9546280db36357fad4944cf4baea4761949cef32520923cdc754c1300a39e683526a942e5f8f280f43224aedeff70bf51521f823f356d87d",
+    "sha256": "c6939bb885c710b63f1a9a2c04f37355f2bd9aac973ffbc7a8a1f8759e0c18e1",
+    "sha512": "7ce1f250c8023def4d7c8dc4fe4818723b63be3552fa0025614fa6e4fc13e266f314912b589eb3c56d53e563e415906fd51bd446d81eda1feea15352ce916108",
     "size": 1605294
   },
   "bundledMod": {
@@ -96,6 +96,28 @@
         ],
         "requires": "moogs_structures >=4.1.0 (pack has 4.1.0)"
       }
+    },
+    {
+      "name": "Inventory Sorting",
+      "old": {
+        "version": "3.0.3",
+        "file": "mods/inventorysorter-fabric-3.0.3+mc26.2.jar",
+        "sha1": "038ec955e80ad7a7bb85df0af041ddbab56e87e1",
+        "note": "3.0.3 JiJ-bundles fabric-permissions-api-v0 0.7.2, which breaks LuckPerms 5.5.85 with AbstractMethodError"
+      },
+      "new": {
+        "version": "3.0.1",
+        "versionId": "D6W3Lrmj",
+        "projectId": "5ibSyLAz",
+        "type": "release",
+        "file": "mods/inventorysorter-fabric-3.0.1+mc26.2.jar",
+        "url": "https://cdn.modrinth.com/data/5ibSyLAz/versions/D6W3Lrmj/inventorysorter-fabric-3.0.1%2Bmc26.2.jar",
+        "sha1": "0062fecf459de9e8d87ef0d9802727dab1cd3045",
+        "sha256": "4781b3c99155f3b4dac5432224d308ab6fa13a081d2d453d2f921cef3a22472d",
+        "sha512": "85e355e0f9154d065a21129b8d590e5391fac392267b06175aa493bbc9d3dde24e9d0f21fd76e5b82bc72007f4ad0cf2ca15193ce77f7a75c0c56f41ad3f75c8",
+        "size": 3798183,
+        "reason": "3.0.1 JiJ-bundles fabric-permissions-api-v0 0.7.0, restoring ABI compatibility with LuckPerms-Fabric-5.5.85"
+      }
     }
   ],
   "dropped": [],
@@ -116,7 +138,7 @@
     "total": 86,
     "passed": 86,
     "failed": 0,
-    "method": "Reused SHA-512-verified files in pack/cache/verify, re-computed sha1 + sha512 + byte size, and compared against modrinth.index.json",
+    "method": "Re-ran pack/verify_pack.py against modrinth.index.json (fresh SHA-1 + SHA-512 + byte size per download)",
     "failures": [],
     "files": [
       {
@@ -449,10 +471,10 @@
         "ok": true
       },
       {
-        "path": "mods/inventorysorter-fabric-3.0.3+mc26.2.jar",
-        "url": "https://cdn.modrinth.com/data/5ibSyLAz/versions/jMdRuDjB/inventorysorter-fabric-3.0.3%2Bmc26.2.jar",
-        "sha1": "038ec955e80ad7a7bb85df0af041ddbab56e87e1",
-        "size": 3805645,
+        "path": "mods/inventorysorter-fabric-3.0.1+mc26.2.jar",
+        "url": "https://cdn.modrinth.com/data/5ibSyLAz/versions/D6W3Lrmj/inventorysorter-fabric-3.0.1%2Bmc26.2.jar",
+        "sha1": "0062fecf459de9e8d87ef0d9802727dab1cd3045",
+        "size": 3798183,
         "ok": true
       },
       {
