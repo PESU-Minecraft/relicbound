@@ -47,7 +47,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     private static final int PHASE_RETURN = 2;
 
     private static final int MAX_BLIGHT_STACKS = 3;
-    private static final double CATCH_REFUND_FRACTION = 0.30;
+    private static final double CATCH_REFUND_FRACTION = 0.25;
 
     private final RelicWeaponContext ctx;
     private final Map<UUID, Boomerang> boomerangs = new HashMap<>();
@@ -302,8 +302,18 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         return Math.max(1, Math.min(5, tuneInt("apex.ticks", 5)));
     }
 
+    private static double defaultExecuteDamage(int stacks) {
+        return switch (clampStacks(stacks)) {
+            case 0 -> 2.5;
+            case 1 -> 3.5;
+            case 2 -> 4.5;
+            default -> 5.5;
+        };
+    }
+
     static float executeDamageForStacks(int stacks) {
-        return (float) (3.0 + 1.5 * clampStacks(stacks));
+        int clamped = clampStacks(stacks);
+        return (float) tune("execute.damage_" + clamped, defaultExecuteDamage(clamped));
     }
 
     static float executeDamageForStacks(int stacks, boolean boss, double bossCap) {
@@ -333,9 +343,9 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         return minSpeed + (maxSpeed - minSpeed) * t;
     }
 
-    /** Simplifed catch reward: a crisp flat 30% cooldown refund. */
+    /** Simplified catch reward: a crisp flat 25% cooldown refund. */
     static double catchRefundFraction() {
-        return CATCH_REFUND_FRACTION;
+        return tune("catch.refund_fraction", CATCH_REFUND_FRACTION);
     }
 
     /** Closest distance from a point to a line segment (swept catch grace). */
@@ -377,7 +387,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         }
 
         if (!ctx.tryAbility(sp, RelicType.BLIGHT_SCYTHE.ability2CooldownKey,
-                tuneInt("cooldown_seconds", mythic, 9))) return;
+                tuneInt("cooldown_seconds", mythic, 10))) return;
 
         Vec3 look = sp.getLookAngle();
         Vec3 dir = new Vec3(look.x, 0, look.z);
@@ -592,7 +602,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             b.hitOut.add(e.getUUID());
             ctx.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
             boolean landed = ctx.dealArmorPiercing(sp, b.level, e,
-                    (float) tune("outbound.damage", 3.5), true);
+                    (float) tune("outbound.damage", 2.5), true);
             if (landed) {
                 b.level.sendParticles(ParticleTypes.ITEM_SLIME, e.getX(), e.getY() + 0.9, e.getZ(),
                         8, 0.3, 0.45, 0.3, 0.03);
@@ -614,7 +624,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             b.hitApex.add(e.getUUID());
             ctx.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
             boolean landed = ctx.dealArmorPiercing(sp, b.level, e,
-                    (float) tune("apex.damage", 1.5), true);
+                    (float) tune("apex.damage", 1.0), true);
             if (landed) {
                 b.level.sendParticles(ParticleTypes.SWEEP_ATTACK, e.getX(), e.getY() + 0.9, e.getZ(),
                         1, 0.0, 0.0, 0.0, 0.0);
@@ -635,7 +645,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             b.hitBack.add(e.getUUID());
             ctx.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
             boolean landed = ctx.dealArmorPiercing(sp, b.level, e,
-                    (float) tune("returning.damage", 4.5), true);
+                    (float) tune("returning.damage", 3.5), true);
             if (!landed) continue;
             harvestHeal(sp, b, e.getUUID());
             if (e.isAlive()) {
@@ -738,9 +748,9 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     }
 
     private float executeDamage(int stacks, boolean boss) {
-        // 3.0 + 1.5 per Blight stack, capped at 8.0 on bosses.
+        // 2.5 / 3.5 / 4.5 / 5.5 by Blight stack, capped at 7.0 on bosses.
         return capExecuteDamage(executeDamageForStacks(stacks), boss,
-                (float) tune("execute.boss_cap", 8.0));
+                (float) tune("execute.boss_cap", 7.0));
     }
 
     /** Return-pass only sustain: 1.5 first hit, 0.75 per extra target, capped at 4.0. */

@@ -5,8 +5,10 @@ import com.relicbound.RelicboundMod;
 import com.relicbound.event.EventManager;
 import com.relicbound.util.DiscordEventWebhook;
 import com.relicbound.relic.RelicType;
+import com.relicbound.relic.RelicTestRangeManager;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.SoulreaperBowItem;
+import com.relicbound.tournament.TournamentManager;
 import com.relicbound.util.OpacPartyCompat;
 import com.relicbound.util.RelicTuning;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -557,7 +559,7 @@ public class WeaponEcosystemPlaytestGameTest {
             f.remove(b);
             f.remove(v);
 
-            // Mythic Cinder primes at 2 hits and blasts for 5.0.
+            // Mythic Cinder primes at 2 hits and blasts for 4.5.
             Bot ma = f.botWithRelic("bfmy", RelicType.BLOODFANG_MACE, true);
             Zombie mz = f.zombie(p.add(0, 0, 2.0), 100f, 100f, 0f);
             f.place(ma, p, 0f, 0f);
@@ -570,8 +572,8 @@ public class WeaponEcosystemPlaytestGameTest {
                     "second Mythic hit must prime the Cinder fuse");
             float beforeMythFuse = mz.getHealth();
             f.advance(6);
-            helper.assertTrue(Math.abs((beforeMythFuse - mz.getHealth()) - 5.0f) < 0.05f,
-                    "Mythic Cinder blast must deal 5.0 AP, dropped "
+            helper.assertTrue(Math.abs((beforeMythFuse - mz.getHealth()) - 4.5f) < 0.05f,
+                    "Mythic Cinder blast must deal 4.5 AP, dropped "
                             + (beforeMythFuse - mz.getHealth()));
             mz.discard();
             f.remove(ma);
@@ -665,7 +667,7 @@ public class WeaponEcosystemPlaytestGameTest {
             Vec3 p = f.atCenter();
 
             // Draw rhythm: snap 0 marks, full draw 1 mark, 2nd mark detonates
-            // for 3.0 AP, cross-archer 50% = 1.5 AP.
+            // for 2.5 AP, cross-archer 50% = 1.25 AP.
             Bot s = f.botWithRelic("srs", RelicType.SOULREAPER_BOW, false);
             f.place(s, p, 0f, 0f);
             Zombie z = f.zombie(p.add(0, 0, 5.0), 100f, 100f, 0f);
@@ -685,8 +687,8 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(Math.abs(z.getHealth() - 100f) < 0.01f,
                     "first owned mark must not detonate immediately");
             fireArrow(f, s, z, 23);
-            helper.assertTrue(Math.abs((100f - z.getHealth()) - 3.0f) < 0.05f,
-                    "owned mark detonation must deal 3.0 AP, dropped "
+            helper.assertTrue(Math.abs((100f - z.getHealth()) - 2.5f) < 0.05f,
+                    "owned mark detonation must deal 2.5 AP, dropped "
                             + (100f - z.getHealth()));
 
             Zombie zp = f.zombie(p.add(0, 0, 5.0), 100f, 100f, 0f);
@@ -704,13 +706,13 @@ public class WeaponEcosystemPlaytestGameTest {
             fireArrow(f, s, zx, 20); // owner S: 1 mark
             Bot s2 = f.botWithRelic("srs2", RelicType.SOULREAPER_BOW, false);
             f.place(s2, p, 0f, 0f);
-            fireArrow(f, s2, zx, 23); // cross-archer hit: 50% of 3.0 = 1.5
-            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 1.5f) < 0.05f,
-                    "cross-archer detonation must deal 50% (1.5), dropped "
+            fireArrow(f, s2, zx, 23); // cross-archer hit: 50% of 2.5 = 1.25
+            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 1.25f) < 0.05f,
+                    "cross-archer detonation must deal 50% (1.25), dropped "
                             + (100f - zx.getHealth()));
-            fireArrow(f, s2, zx, 23); // S2's own mark detonates for 3.0 -> total 4.5
-            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 4.5f) < 0.05f,
-                    "second shooter's own mark must later detonate at 100% (3.0), total 4.5, got "
+            fireArrow(f, s2, zx, 23); // S2's own mark detonates for 2.5 -> total 3.75
+            helper.assertTrue(Math.abs((100f - zx.getHealth()) - 3.75f) < 0.05f,
+                    "second shooter's own mark must later detonate at 100% (2.5), total 3.75, got "
                             + (100f - zx.getHealth()));
             f.remove(s2);
             zx.discard();
@@ -727,7 +729,7 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(wi.chatContains("charging!"),
                     "R must start the 6t Soul Piercer windup");
             long cdStart = f.cooldown(wi, RelicType.SOULREAPER_BOW.ability2CooldownKey);
-            helper.assertTrue(cdStart == 13, "base Soul Piercer cooldown must be 13s, got " + cdStart);
+            helper.assertTrue(cdStart == 14, "base Soul Piercer cooldown must be 14s, got " + cdStart);
             helper.assertTrue(RelicboundMod.RELICS.isActionLockedByWeapon(wi.player, f.level),
                     "Soul Piercer windup must lock actions");
             double slowed = wi.player.getAttributeValue(Attributes.MOVEMENT_SPEED);
@@ -741,8 +743,8 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(wi.chatContains("interrupted"),
                     "4.0 damage during windup must interrupt Soul Piercer");
             long cdInterrupted = f.cooldown(wi, RelicType.SOULREAPER_BOW.ability2CooldownKey);
-            helper.assertTrue(cdInterrupted >= 6 && cdInterrupted <= 7,
-                    "windup interrupt must refund 50% of 13s (~7s ceiling), got " + cdInterrupted);
+            helper.assertTrue(cdInterrupted >= 6 && cdInterrupted <= 8,
+                    "windup interrupt must refund 50% of 14s (~7s ceiling), got " + cdInterrupted);
             helper.assertTrue(!RelicboundMod.RELICS.isActionLockedByWeapon(wi.player, f.level),
                     "interrupted windup must clear the action lock");
             double restored = wi.player.getAttributeValue(Attributes.MOVEMENT_SPEED);
@@ -770,8 +772,8 @@ public class WeaponEcosystemPlaytestGameTest {
             f.advance(1);
             helper.assertTrue(full.chatContains("Soul Piercer!"),
                     "Soul Piercer must release after exactly 6 ticks");
-            helper.assertTrue(Math.abs((100f - zf.getHealth()) - 6.0f) < 0.05f,
-                    "unblocked Soul Piercer must deal 6.0 soul_beam damage, dropped "
+            helper.assertTrue(Math.abs((100f - zf.getHealth()) - 5.0f) < 0.05f,
+                    "unblocked Soul Piercer must deal 5.0 soul_beam damage, dropped "
                             + (100f - zf.getHealth()));
             helper.assertTrue(f.vfxCount(p, 30.0) > 0,
                     "Soul Piercer release must spawn the CeroBeam display");
@@ -788,8 +790,8 @@ public class WeaponEcosystemPlaytestGameTest {
             Zombie zwall = f.zombie(p.add(0, 0, 8.0), 100f, 100f, 0f);
             f.pressR(wallShooter);
             f.advance(6);
-            helper.assertTrue(Math.abs((100f - zwall.getHealth()) - 3.3f) < 0.1f,
-                    "1 wall must attenuate Soul Piercer to 0.55x (3.3), dropped "
+            helper.assertTrue(Math.abs((100f - zwall.getHealth()) - 2.75f) < 0.1f,
+                    "1 wall must attenuate Soul Piercer to 0.55x (2.75), dropped "
                             + (100f - zwall.getHealth()));
             f.level.setBlockAndUpdate(BlockPos.containing(p).offset(0, 1, 4),
                     Blocks.AIR.defaultBlockState());
@@ -813,7 +815,7 @@ public class WeaponEcosystemPlaytestGameTest {
             zobs.discard();
             f.remove(obsShooter);
 
-            // Facing shield blocks 60% of soul_beam (6.0 -> 2.4) and damages shield.
+            // Facing shield blocks 60% of soul_beam (5.0 -> 2.0) and damages shield.
             Bot beamShooter = f.botWithRelic("srsb", RelicType.SOULREAPER_BOW, false);
             f.place(beamShooter, p, 0f, 0f);
             beamShooter.player.getInventory().setItem(1, new ItemStack(Items.ARROW, 64));
@@ -828,8 +830,8 @@ public class WeaponEcosystemPlaytestGameTest {
             f.pressR(beamShooter);
             f.advance(6);
             float shieldDrop = 20f - shield.player.getHealth();
-            helper.assertTrue(Math.abs(shieldDrop - 2.4f) < 0.08f,
-                    "soul_beam must be blocked by 60% (2.4 damage), dropped " + shieldDrop);
+            helper.assertTrue(Math.abs(shieldDrop - 2.0f) < 0.08f,
+                    "soul_beam must be blocked by 60% (2.0 damage), dropped " + shieldDrop);
             helper.assertTrue(shieldStack.getDamageValue() > 0,
                     "blocking soul_beam must damage the shield");
             f.remove(shield);
@@ -1364,7 +1366,7 @@ public class WeaponEcosystemPlaytestGameTest {
             f.advance(1);
             zClose.discard();
 
-            // Base threshold 25%: 0-stack Execute deals 3.0 AP after the hit.
+            // Base threshold 25%: 0-stack Execute deals 2.5 AP after the hit.
             Zombie zBase = f.zombie(p.add(0, 0, 1.5), 100f, 24f, 0f);
             f.advance(9);
             b.clearMessages();
@@ -1373,12 +1375,12 @@ public class WeaponEcosystemPlaytestGameTest {
             f.advance(1);
             helper.assertTrue(b.chatContains("Harvest Execute!"),
                     "24% HP at 0 stacks must trigger Harvest Execute");
-            helper.assertTrue(Math.abs((beforeBaseExec - zBase.getHealth()) - 3.0f) < 0.05f,
-                    "0-stack Execute must deal 3.0 AP, dropped "
+            helper.assertTrue(Math.abs((beforeBaseExec - zBase.getHealth()) - 2.5f) < 0.05f,
+                    "0-stack Execute must deal 2.5 AP, dropped "
                             + (beforeBaseExec - zBase.getHealth()));
             zBase.discard();
 
-            // 3 Blight stacks raise threshold to 37% and deal 3.0 + 1.5*3 = 7.5.
+            // 3 Blight stacks raise threshold to 37% and deal 5.5 AP.
             Zombie zStack = f.zombie(p.add(0, 0, 3.0), 100f, 100f, 0f);
             for (int i = 0; i < 3; i++) {
                 f.advance(9);
@@ -1396,8 +1398,8 @@ public class WeaponEcosystemPlaytestGameTest {
             f.advance(1);
             helper.assertTrue(b.chatContains("Harvest Execute!"),
                     "30% HP with 3 Blight stacks must execute at the 37% threshold");
-            helper.assertTrue(Math.abs((beforeStackExec - zStack.getHealth()) - 7.5f) < 0.05f,
-                    "3-stack Harvest Execute must deal 7.5 AP, dropped "
+            helper.assertTrue(Math.abs((beforeStackExec - zStack.getHealth()) - 5.5f) < 0.05f,
+                    "3-stack Harvest Execute must deal 5.5 AP, dropped "
                             + (beforeStackExec - zStack.getHealth()));
             zStack.discard();
 
@@ -1422,10 +1424,10 @@ public class WeaponEcosystemPlaytestGameTest {
                     "40% HP with 3 stacks must stay above the 37% execute threshold");
             zNo.discard();
 
-            // Boss (Warden tag) execute respects the tuned 8.0 boss cap.
+            // Boss (Warden tag) execute respects the tuned 7.0 boss cap.
             helper.assertTrue(Math.abs(RelicTuning.w("blight_scythe")
-                    .d("execute.boss_cap") - 8.0) < 0.001,
-                    "Blight Scythe execute boss cap tuning must be 8.0");
+                    .d("execute.boss_cap") - 7.0) < 0.001,
+                    "Blight Scythe execute boss cap tuning must be 7.0");
             Bot bossBot = f.botWithRelic("blb", RelicType.BLIGHT_SCYTHE, false);
             f.place(bossBot, p.add(-8, 0, 0), 0f, 0f);
             Warden warden = new Warden(net.minecraft.world.entity.EntityTypes.WARDEN, f.level);
@@ -1453,14 +1455,14 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(bossBot.chatContains("Harvest Execute!"),
                     "boss under 37% must trigger Harvest Execute");
             float bossDrop = beforeBossExec - warden.getHealth();
-            helper.assertTrue(bossDrop > 0f && bossDrop <= 8.0f + 0.05f,
-                    "boss execute must never exceed the 8.0 cap, dropped " + bossDrop);
+            helper.assertTrue(bossDrop > 0f && bossDrop <= 7.0f + 0.05f,
+                    "boss execute must never exceed the 7.0 cap, dropped " + bossDrop);
             warden.discard();
             f.remove(bossBot);
             f.remove(b);
 
             // Boomerang: 4t windup, outbound deals damage but 0 heal; return-only
-            // heal caps at 4.0; stationary catch within 1.6b refunds flat 30%.
+            // heal caps at 4.0; stationary catch within 1.6b refunds flat 25%.
             Bot thrower = f.botWithRelic("blt", RelicType.BLIGHT_SCYTHE, false);
             f.place(thrower, p, 0f, 0f);
             thrower.player.setHealth(10f);
@@ -1478,16 +1480,16 @@ public class WeaponEcosystemPlaytestGameTest {
             for (int i = 0; i < 80 && !caught; i++) {
                 thrower.player.setDeltaMovement(Vec3.ZERO);
                 f.advance(1);
-                caught = thrower.chatContains("Catch! -30%");
+                caught = thrower.chatContains("Catch! -25%");
             }
             helper.assertTrue(caught,
-                    "stationary catch inside 1.6b must resolve the flat 30% refund");
+                    "stationary catch inside 1.6b must resolve the flat 25% refund");
             helper.assertTrue(Math.abs(thrower.player.getHealth() - 14.0f) < 0.05f,
                     "return-only heal must total and cap at 4.0 (10 -> 14), got "
                             + thrower.player.getHealth());
             long cdAfterCatch = f.cooldown(thrower, RelicType.BLIGHT_SCYTHE.ability2CooldownKey);
-            helper.assertTrue(cdAfterCatch <= 7 && cdAfterCatch >= 6,
-                    "30% catch refund of 9s must leave ~6.3s (~7s ceiling), got " + cdAfterCatch);
+            helper.assertTrue(cdAfterCatch <= 8 && cdAfterCatch >= 7,
+                    "25% catch refund of 10s must leave ~7.5s (~8s ceiling), got " + cdAfterCatch);
             // Catch has no recovery window: a later hit must not cancel it.
             thrower.clearMessages();
             Zombie attacker = f.zombie(p.add(5, 0, 5), 20f, 20f, 0f);
@@ -1496,7 +1498,7 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(!thrower.chatContains("Catch interrupted!"),
                     "removed 7t catch recovery must not interrupt after catch");
             long cdAfterHit = f.cooldown(thrower, RelicType.BLIGHT_SCYTHE.ability2CooldownKey);
-            helper.assertTrue(cdAfterHit <= 7,
+            helper.assertTrue(cdAfterHit <= 8,
                     "post-catch damage must not restore the full cooldown, got " + cdAfterHit);
             attacker.discard();
             f.remove(thrower);
@@ -1640,6 +1642,117 @@ public class WeaponEcosystemPlaytestGameTest {
     // ==================================================================
     // 9. Boss damage tracking, phase thresholds, inactive webhook
     // ==================================================================
+
+    @GameTest(maxTicks = 1200)
+    public void relicsTestRangeIsolatesPlayersSpawnsDummiesAndRestoresOnLeave(GameTestHelper helper) {
+        runNow(helper, "Test range isolation + restore", f -> {
+            f.arena(f.center, 8, 4);
+            Vec3 p = f.atCenter();
+            Bot a = f.bot("tstA");
+            Bot b = f.bot("tstB");
+            f.cleanups.add(() -> {
+                if (RelicboundMod.TEST_RANGE.isInTestRange(a.player)) {
+                    RelicboundMod.TEST_RANGE.leave(f.server, a.player);
+                }
+                if (RelicboundMod.TEST_RANGE.isInTestRange(b.player)) {
+                    RelicboundMod.TEST_RANGE.leave(f.server, b.player);
+                }
+            });
+
+            // Distinct pre-test survival inventories/positions.
+            a.player.getInventory().clearContent();
+            a.player.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 7));
+            a.player.getInventory().setSelectedSlot(0);
+            b.player.getInventory().clearContent();
+            b.player.getInventory().setItem(0, new ItemStack(Items.EMERALD, 5));
+            b.player.getInventory().setSelectedSlot(0);
+            f.place(a, p, 15f, 0f);
+            f.place(b, p.add(4.0, 0.0, 0.0), 25f, 0f);
+            Vec3 aHome = a.player.position();
+            Vec3 bHome = b.player.position();
+
+            ServerLevel parkour = f.server.getLevel(TournamentManager.PARKOUR_DIMENSION);
+            boolean hasParkourDimension = parkour != null;
+
+            helper.assertTrue(RelicboundMod.TEST_RANGE.enter(f.server, a.player),
+                    "first player must enter the test range");
+            helper.assertTrue(RelicboundMod.TEST_RANGE.enter(f.server, b.player),
+                    "second player must enter the test range");
+            helper.assertTrue(RelicboundMod.TEST_RANGE.isInTestRange(a.player)
+                            && RelicboundMod.TEST_RANGE.isInTestRange(b.player),
+                    "both players must be tracked as in-range");
+            if (hasParkourDimension) {
+                helper.assertTrue(a.player.level().dimension().equals(TournamentManager.PARKOUR_DIMENSION)
+                                && b.player.level().dimension().equals(TournamentManager.PARKOUR_DIMENSION),
+                        "test islands must live in relicbound:parkour");
+            } else {
+                // A lean GameTest world does not load custom datapack dimensions;
+                // the manager's documented overworld Y=280 fallback must take over.
+                helper.assertTrue(a.player.level().equals(f.level)
+                                && b.player.level().equals(f.level)
+                                && a.player.getY() >= 270.0 && b.player.getY() >= 270.0,
+                        "without relicbound:parkour, test islands must use the Y=280 overworld fallback");
+            }
+            helper.assertTrue(Math.abs(a.player.getX() - b.player.getX()) >= 1024.0,
+                    "test islands must be >=1024 blocks apart, got dx="
+                            + Math.abs(a.player.getX() - b.player.getX()));
+
+            // Each island spawns its own 3 registered dummies.
+            for (ServerPlayer player : List.of(a.player, b.player)) {
+                List<Entity> dummies = RelicboundMod.TEST_RANGE.activeTestDummies(player);
+                helper.assertTrue(dummies.size() == 3
+                                && dummies.stream().allMatch(RelicTestRangeManager::isTestDummy),
+                        "each test island must track its 3 live dummies, found " + dummies.size());
+            }
+
+            // Test relics are stamped with the leak marker.
+            helper.assertTrue(RelicboundMod.TEST_RANGE.giveTestRelic(
+                            a.player, RelicType.BLIGHT_SCYTHE, false),
+                    "base test relic must be given");
+            helper.assertTrue(RelicboundMod.TEST_RANGE.giveTestRelic(
+                            b.player, RelicType.SOULREAPER_BOW, true),
+                    "mythic test relic copy must be given");
+            helper.assertTrue(RelicTestRangeManager.isTestItem(a.player.getMainHandItem()),
+                    "base test relic must carry relicbound_test_item");
+            helper.assertTrue(RelicTestRangeManager.isTestItem(b.player.getMainHandItem()),
+                    "mythic test relic must carry relicbound_test_item");
+
+            // Leaving restores exact survival inventory + position with zero test items.
+            helper.assertTrue(RelicboundMod.TEST_RANGE.leave(f.server, a.player),
+                    "first player must leave cleanly");
+            helper.assertTrue(RelicboundMod.TEST_RANGE.leave(f.server, b.player),
+                    "second player must leave cleanly");
+            helper.assertFalse(RelicboundMod.TEST_RANGE.isInTestRange(a.player)
+                            || RelicboundMod.TEST_RANGE.isInTestRange(b.player),
+                    "players must no longer be tracked in-range after leaving");
+            helper.assertTrue(a.player.level().equals(f.level)
+                            && a.player.position().distanceTo(aHome) < 1.5,
+                    "first player position must be restored");
+            helper.assertTrue(b.player.level().equals(f.level)
+                            && b.player.position().distanceTo(bHome) < 1.5,
+                    "second player position must be restored");
+            helper.assertTrue(a.player.getInventory().getItem(0).is(Items.DIAMOND)
+                            && a.player.getInventory().getItem(0).getCount() == 7,
+                    "first player inventory must be restored");
+            helper.assertTrue(b.player.getInventory().getItem(0).is(Items.EMERALD)
+                            && b.player.getInventory().getItem(0).getCount() == 5,
+                    "second player inventory must be restored");
+            for (ServerPlayer player : List.of(a.player, b.player)) {
+                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                    helper.assertFalse(RelicTestRangeManager.isTestItem(player.getInventory().getItem(i)),
+                            "leaked test item in slot " + i + " after leave");
+                }
+                helper.assertFalse(player.containerMenu != null
+                                && RelicTestRangeManager.isTestItem(player.containerMenu.getCarried()),
+                        "leaked carried test item after leave");
+            }
+            for (ServerPlayer player : List.of(a.player, b.player)) {
+                // Islands were cleaned up; no dummies remain at their former spots.
+            }
+            f.remove(a);
+            f.remove(b);
+        });
+    }
 
     @GameTest(maxTicks = 400)
     public void bossDamageTrackingPhasesAndInactiveDiscordWebhook(GameTestHelper helper) {

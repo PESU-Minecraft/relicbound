@@ -6,7 +6,9 @@ import com.relicbound.util.GrimExemption;
 import com.relicbound.util.RelicTuning;
 import com.relicbound.relic.RelicType;
 import com.relicbound.relic.RelicManager;
+import com.relicbound.relic.RelicTestRangeManager;
 import com.relicbound.relic.RelicboundState;
+import com.relicbound.net.RelicGuideOpenPayload;
 import com.relicbound.event.EventManager;
 import com.relicbound.duel.DuelArenaPool;
 import com.relicbound.duel.DuelArenaSpec;
@@ -23,6 +25,7 @@ import com.relicbound.quest.QuestManager;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -51,6 +54,7 @@ public class RelicboundCommands {
         dispatcher.register(Commands.literal("relic")
                 .executes(RelicboundCommands::relicGuide)
                 .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
+                .then(testRangeSubcommand())
                 .then(Commands.literal("welcome").executes(RelicboundCommands::relicWelcome))
                 .then(Commands.literal("info")
                         .then(Commands.argument("id", StringArgumentType.word())
@@ -308,6 +312,8 @@ public class RelicboundCommands {
 
         // /relics
         dispatcher.register(Commands.literal("relics")
+                .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
+                .then(testRangeSubcommand())
                 .executes(ctx -> {
                     boolean personal = RelicboundMod.CONFIG.personalRelics;
                     ctx.getSource().sendSuccess(() -> Component.literal(personal
@@ -534,6 +540,7 @@ public class RelicboundCommands {
         dispatcher.register(Commands.literal("tourney")
                 .then(Commands.literal("join").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "join a tournament")) return 0;
                     return RelicboundMod.TOURNAMENTS.join(ctx.getSource().getServer(), sp) ? 1 : 0;
                 }))
                 .then(Commands.literal("winner")
@@ -548,12 +555,14 @@ public class RelicboundCommands {
                         })))
                 .then(Commands.literal("leave").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "leave a tournament")) return 0;
                     return RelicboundMod.TOURNAMENTS.leave(ctx.getSource().getServer(), sp) ? 1 : 0;
                 }))
                 .then(Commands.literal("vote")
                         .then(Commands.argument("player", EntityArgument.player())
                                 .then(Commands.argument("stars", IntegerArgumentType.integer(1, 5)).executes(ctx -> {
                                     ServerPlayer voter = ctx.getSource().getPlayerOrException();
+                                    if (denyIfInTestRange(ctx.getSource(), voter, "vote")) return 0;
                                     ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
                                     int stars = IntegerArgumentType.getInteger(ctx, "stars");
                                     return RelicboundMod.TOURNAMENTS.vote(voter, target, stars) ? 1 : 0;
@@ -568,12 +577,14 @@ public class RelicboundCommands {
         dispatcher.register(Commands.literal("queue")
                 .executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "join a queue")) return 0;
                     RelicboundMod.DUELS.openQueueGui(ctx.getSource().getServer(), sp);
                     return 1;
                 })
                 .then(Commands.literal("join")
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "join a queue")) return 0;
                             RelicboundMod.DUELS.openQueueGui(ctx.getSource().getServer(), sp);
                             return 1;
                         })
@@ -581,11 +592,13 @@ public class RelicboundCommands {
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(queueNames(), b))
                                 .executes(ctx -> {
                                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                                    if (denyIfInTestRange(ctx.getSource(), sp, "join a queue")) return 0;
                                     String name = StringArgumentType.getString(ctx, "name");
                                     return RelicboundMod.DUELS.joinQueue(ctx.getSource().getServer(), sp, name) ? 1 : 0;
                                 })))
                 .then(Commands.literal("leave").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "leave a queue")) return 0;
                     return RelicboundMod.DUELS.leaveQueue(ctx.getSource().getServer(), sp, null) ? 1 : 0;
                 })));
 
@@ -643,6 +656,7 @@ public class RelicboundCommands {
         dispatcher.register(Commands.literal("kit")
                 .then(Commands.literal("list").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "use /kit")) return 0;
                     sp.sendSystemMessage(Component.literal("[Duel] Kits: " + String.join(", ", kitIds()))
                             .withStyle(ChatFormatting.AQUA));
                     return 1;
@@ -652,31 +666,37 @@ public class RelicboundCommands {
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(kitIds(), b))
                                 .executes(ctx -> {
                                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                                    if (denyIfInTestRange(ctx.getSource(), sp, "edit a kit")) return 0;
                                     if (denyIfTournament(ctx.getSource(), sp, "edit a kit")) return 0;
                                     return RelicboundMod.DUELS.startKitEdit(sp,
                                             StringArgumentType.getString(ctx, "kit")) ? 1 : 0;
                                 })))
                 .then(Commands.literal("save").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "use /kit")) return 0;
                     return RelicboundMod.DUELS.saveKitEdit(sp) ? 1 : 0;
                 }))
                 .then(Commands.literal("cancel").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "use /kit")) return 0;
                     return RelicboundMod.DUELS.cancelKitEdit(sp) ? 1 : 0;
                 }))
                 .then(Commands.literal("exit").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "use /kit")) return 0;
                     return RelicboundMod.DUELS.cancelKitEdit(sp) ? 1 : 0;
                 }))
                 .then(Commands.literal("reset")
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "use /kit")) return 0;
                             return RelicboundMod.DUELS.resetKitEdit(sp, null) ? 1 : 0;
                         })
                         .then(Commands.argument("kit", StringArgumentType.word())
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(kitIds(), b))
                                 .executes(ctx -> {
                                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                                    if (denyIfInTestRange(ctx.getSource(), sp, "use /kit")) return 0;
                                     return RelicboundMod.DUELS.resetKitEdit(sp,
                                             StringArgumentType.getString(ctx, "kit")) ? 1 : 0;
                                 }))));
@@ -990,8 +1010,26 @@ public class RelicboundCommands {
     }
 
     private static void sendHeader(CommandSourceStack source, String title) {
-        chat(source, Component.literal("=== " + title + " ===")
+        chat(source, Component.literal("╔══ ✦ " + title + " ✦ ══╗")
                 .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+    }
+
+    private static void sendFooter(CommandSourceStack source) {
+        chat(source, Component.literal("╚══════════════════════╝")
+                .withStyle(ChatFormatting.DARK_GRAY));
+    }
+
+    private static ChatFormatting rankColor(int rank) {
+        return switch (rank) {
+            case 1 -> ChatFormatting.GOLD;
+            case 2 -> ChatFormatting.GRAY;
+            case 3 -> ChatFormatting.DARK_RED;
+            default -> ChatFormatting.GRAY;
+        };
+    }
+
+    private static String rankBadge(int rank) {
+        return "#" + rank;
     }
 
     private static String[] relicCommandIds() {
@@ -1015,39 +1053,163 @@ public class RelicboundCommands {
                                 Component.literal("Click for /relic info " + rt.commandId()))));
     }
 
+    // ==================================================================
+    // /relics test (and /relic test alias)
+    // ==================================================================
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+    testRangeSubcommand() {
+        return Commands.literal("test")
+                .executes(RelicboundCommands::testRangeEnterOrSelector)
+                .then(Commands.literal("leave").executes(ctx -> {
+                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (!RelicboundMod.TEST_RANGE.isInTestRange(sp)) {
+                        ctx.getSource().sendFailure(Component.literal(
+                                "[Test Range] You are not in the test range."));
+                        return 0;
+                    }
+                    return RelicboundMod.TEST_RANGE.leave(ctx.getSource().getServer(), sp) ? 1 : 0;
+                }))
+                .then(Commands.literal("give")
+                        .then(Commands.argument("relic", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        relicCommandIds(), builder))
+                                .executes(ctx -> testRangeGive(ctx, null))
+                                .then(Commands.literal("mythic")
+                                        .executes(ctx -> testRangeGive(ctx, true)))
+                                .then(Commands.argument("flag", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                new String[]{"true", "false", "mythic"}, builder))
+                                        .executes(ctx -> {
+                                            String flag = StringArgumentType.getString(ctx, "flag");
+                                            boolean mythic = flag.equalsIgnoreCase("mythic")
+                                                    || Boolean.parseBoolean(flag);
+                                            return testRangeGive(ctx, mythic);
+                                        }))))
+                .then(Commands.literal("dummy")
+                        .then(Commands.literal("reset").executes(ctx -> {
+                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (!RelicboundMod.TEST_RANGE.isInTestRange(sp)) {
+                                ctx.getSource().sendFailure(Component.literal(
+                                        "[Test Range] Enter the test range first with /relics test."));
+                                return 0;
+                            }
+                            return RelicboundMod.TEST_RANGE.resetDummies(
+                                    ctx.getSource().getServer(), sp) ? 1 : 0;
+                        })))
+                .then(Commands.literal("enchants").executes(ctx -> {
+                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (!RelicboundMod.TEST_RANGE.isInTestRange(sp)) {
+                        ctx.getSource().sendFailure(Component.literal(
+                                "[Test Range] Enter the test range first with /relics test."));
+                        return 0;
+                    }
+                    return RelicboundMod.TEST_RANGE.toggleEnchants(sp) ? 1 : 0;
+                }));
+    }
+
+    private static boolean enterTestRange(CommandSourceStack source, ServerPlayer sp) {
+        if (RelicboundMod.TEST_RANGE.isInTestRange(sp)) return true;
+        if (RelicboundMod.DUELS != null
+                && (RelicboundMod.DUELS.isInActiveDuelOrEdit(sp.getUUID())
+                || RelicboundMod.DUELS.isInKitEdit(sp.getUUID())
+                || RelicboundMod.DUELS.isSpectating(sp.getUUID()))) {
+            source.sendFailure(Component.literal(
+                    "[Test Range] Finish your duel or kit edit before entering the test range.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        if (RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())) {
+            source.sendFailure(Component.literal(
+                    "[Test Range] Finish your tournament before entering the test range.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        boolean entered = RelicboundMod.TEST_RANGE.enter(source.getServer(), sp);
+        if (!entered) {
+            source.sendFailure(Component.literal(
+                    "[Test Range] Could not enter the test range; your inventory was left untouched.")
+                    .withStyle(ChatFormatting.RED));
+        }
+        return entered;
+    }
+
+    private static int testRangeEnterOrSelector(
+            com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer sp = ctx.getSource().getPlayerOrException();
+        if (RelicboundMod.TEST_RANGE.isInTestRange(sp)) {
+            RelicboundMod.TEST_RANGE.openSelectorGui(sp);
+            return 1;
+        }
+        return enterTestRange(ctx.getSource(), sp) ? 1 : 0;
+    }
+
+    private static int testRangeGive(
+            com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx, Boolean forcedMythic)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        ServerPlayer sp = source.getPlayerOrException();
+        String raw = StringArgumentType.getString(ctx, "relic");
+        boolean mythic = Boolean.TRUE.equals(forcedMythic);
+        if (raw.toLowerCase(Locale.ROOT).startsWith("mythic_")) {
+            mythic = true;
+            raw = raw.substring("mythic_".length());
+        }
+        RelicType rt = RelicType.byId(raw);
+        if (rt == null) {
+            source.sendFailure(Component.literal("Unknown relic id. Try: "
+                    + String.join(", ", relicCommandIds())));
+            return 0;
+        }
+        if (!RelicboundMod.TEST_RANGE.isInTestRange(sp) && !enterTestRange(source, sp)) {
+            return 0;
+        }
+        boolean given = RelicboundMod.TEST_RANGE.giveTestRelic(sp, rt, mythic);
+        if (!given) {
+            source.sendFailure(Component.literal("[Test Range] Could not equip " + rt.displayName + "."));
+            return 0;
+        }
+        sp.sendSystemMessage(Component.literal("[Test Range] Equipped "
+                        + (mythic ? "MYTHIC " : "") + rt.displayName + ".")
+                .withStyle(mythic ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.AQUA), true);
+        return 1;
+    }
+
     private static int relicGuide(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        sendHeader(source, "RELICBOUND GUIDE");
+        ServerPlayer sp = source.getEntity() instanceof ServerPlayer p ? p : null;
+        if (sp != null && ServerPlayNetworking.canSend(sp, RelicGuideOpenPayload.TYPE)) {
+            ServerPlayNetworking.send(sp, new RelicGuideOpenPayload(
+                    "", false, buildCompactLeaderboardSummaryLines(source.getServer())));
+            return 1;
+        }
+        sendGuideChatCard(source);
+        return 1;
+    }
 
-        Component controls = Component.literal("Controls: ").withStyle(ChatFormatting.GRAY)
-                .append(Component.literal("[R]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Use your Relic Ability")))))
-                .append(Component.literal(" Relic Ability").withStyle(ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[Shift+R]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Zephyr Updraft / Boots mode")))))
-                .append(Component.literal(" Boots/Mode").withStyle(ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[J]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Open the Quest Book")))))
-                .append(Component.literal(" Quests").withStyle(ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[M]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("World Map & Claims")))))
-                .append(Component.literal(" Map/Claims").withStyle(ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[V]").withStyle(style -> style.withColor(ChatFormatting.YELLOW)
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Voice chat")))))
-                .append(Component.literal(" Voice").withStyle(ChatFormatting.WHITE));
-        chat(source, controls);
-
-        chat(source, Component.literal("Loadout: ").withStyle(ChatFormatting.GRAY)
+    private static void sendGuideChatCard(CommandSourceStack source) {
+        chat(source, Component.literal("╔══ ✦ RELICBOUND CODEX ✦ ══╗")
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+        chat(source, Component.literal("║ ").withStyle(ChatFormatting.DARK_GRAY)
+                .append(Component.literal("[R]").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal(" Relic Ability  •  ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal("[Shift+R]").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal(" Updraft  •  ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal("[J]").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal(" Quests  •  ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal("[M]").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal(" Map  •  ").withStyle(ChatFormatting.GRAY))
+                .append(Component.literal("[V]").withStyle(ChatFormatting.YELLOW))
+                .append(Component.literal(" Voice").withStyle(ChatFormatting.GRAY)));
+        chat(source, Component.literal("║ ").withStyle(ChatFormatting.DARK_GRAY)
                 .append(Component.literal("1 Combat + 1 Utility max").withStyle(ChatFormatting.GOLD))
                 .append(Component.literal(" • No Ender Chests • Architect's Scepter is a free slot.")
                         .withStyle(ChatFormatting.GRAY)));
 
-        MutableComponent combatLine = Component.literal("Combat Relics: ").withStyle(ChatFormatting.GRAY);
-        MutableComponent utilityLine = Component.literal("Utility Relics: ").withStyle(ChatFormatting.GRAY);
+        MutableComponent combatLine = Component.literal("║ Combat: ").withStyle(ChatFormatting.DARK_GRAY);
+        MutableComponent utilityLine = Component.literal("║ Utility: ").withStyle(ChatFormatting.DARK_GRAY);
         boolean firstCombat = true;
         boolean firstUtility = true;
         for (RelicType rt : RelicType.values()) {
@@ -1064,23 +1226,22 @@ public class RelicboundCommands {
         chat(source, combatLine);
         chat(source, utilityLine);
 
-        chat(source, Component.literal("More: ").withStyle(ChatFormatting.GRAY)
+        chat(source, Component.literal("║ Links: ").withStyle(ChatFormatting.DARK_GRAY)
                 .append(commandLink("[/relic leaderboard]", "/relic leaderboard",
                         ChatFormatting.LIGHT_PURPLE, "Parkour, Duels, Bosses, Tournaments & Quests"))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(commandLink("[/relics test]", "/relics test",
+                        ChatFormatting.GREEN, "Enter your isolated test range"))
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
                 .append(commandLink("[/relic welcome]", "/relic welcome",
                         ChatFormatting.AQUA, "Show the new-player welcome card"))
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(commandLink("[/relic title]", "/relic title",
-                        ChatFormatting.GOLD, "Show your earned season titles"))
-                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
                 .append(commandLink("[/duel]", "/duel",
                         ChatFormatting.GREEN, "Safe practice duels")));
-
-        chat(source, Component.literal(
-                        "Click a relic name for /relic info <id>. Hold [Shift] on a relic tooltip for exact numbers.")
+        chat(source, Component.literal("║ Click a relic name to inspect it. Hold [Shift] on a tooltip for exact numbers.")
                 .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
-        return 1;
+        chat(source, Component.literal("╚══ ✦ RELICBOUND CODEX ✦ ══╝")
+                .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
     }
 
     /** Public so tests / callers can verify the exact 4-line onboarding card. */
@@ -1098,24 +1259,20 @@ public class RelicboundCommands {
                 .append(Component.literal("Map & Claims").withStyle(ChatFormatting.WHITE))
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
                 .append(Component.literal("[V] ").withStyle(ChatFormatting.YELLOW))
-                .append(Component.literal("Voice").withStyle(ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[R] ").withStyle(ChatFormatting.YELLOW))
-                .append(Component.literal("Relic Active").withStyle(ChatFormatting.WHITE)));
+                .append(Component.literal("Voice").withStyle(ChatFormatting.WHITE)));
         Component guide = commandLink("[/relic guide]", "/relic guide",
-                ChatFormatting.AQUA, "Click to open the Relic guide");
+                ChatFormatting.AQUA, "Click to open the Relic Codex");
         Component leaderboard = commandLink("[/relic leaderboard]", "/relic leaderboard",
                 ChatFormatting.LIGHT_PURPLE, "Click to view the leaderboard");
         lines.add(Component.literal("Relicbound: ").withStyle(ChatFormatting.GRAY)
                 .append(guide)
                 .append(Component.literal("  ").withStyle(ChatFormatting.DARK_GRAY))
                 .append(leaderboard));
-        Component duel = commandLink("[/duel]", "/duel",
-                ChatFormatting.GREEN, "Click for safe practice duels");
-        lines.add(Component.literal("New here? Try ").withStyle(ChatFormatting.GRAY)
-                .append(duel)
-                .append(Component.literal(" for safe practice in the arena.")
-                        .withStyle(ChatFormatting.GRAY)));
+        Component testRange = commandLink("[/relics test]", "/relics test",
+                ChatFormatting.GREEN, "Test every weapon safely on your own island");
+        lines.add(Component.literal("Want to test every weapon safely? Try ")
+                .withStyle(ChatFormatting.GRAY)
+                .append(testRange));
         return lines;
     }
 
@@ -1137,30 +1294,42 @@ public class RelicboundCommands {
                     + String.join(", ", relicCommandIds())));
             return 0;
         }
-        chat(source, Component.literal("=== " + rt.displayName + " ===")
-                .withStyle(rt.color, ChatFormatting.BOLD));
-        chat(source, Component.literal("Role: ").withStyle(ChatFormatting.GRAY)
-                .append(Component.literal(rt.roleSummary()).withStyle(ChatFormatting.WHITE)));
-        chat(source, Component.literal("Passive: ").withStyle(ChatFormatting.GRAY)
-                .append(Component.literal(rt.passiveSummary()).withStyle(ChatFormatting.WHITE)));
-        chat(source, Component.literal("Press R: ").withStyle(ChatFormatting.YELLOW)
-                .append(Component.literal(rt.activeSummary()).withStyle(ChatFormatting.WHITE)));
-        if (rt.hasRealMythic() && !rt.mythicSummary().isEmpty()) {
-            chat(source, Component.literal("Mythic Twist: ").withStyle(ChatFormatting.LIGHT_PURPLE)
-                    .append(Component.literal(rt.mythicSummary()).withStyle(ChatFormatting.LIGHT_PURPLE))
-                    .append(Component.literal(" (1-of-1: Mythic Boss or Grand Tourney)")
-                            .withStyle(ChatFormatting.GRAY)));
+        ServerPlayer sp = source.getEntity() instanceof ServerPlayer p ? p : null;
+        if (sp != null && ServerPlayNetworking.canSend(sp, RelicGuideOpenPayload.TYPE)) {
+            ServerPlayNetworking.send(sp, new RelicGuideOpenPayload(
+                    rt.id, false, buildCompactLeaderboardSummaryLines(source.getServer())));
+            return 1;
         }
-        String unlock = rt == RelicType.ARCHITECT_SCEPTER
-                ? "Free in the Competitor quest; rebuyable with /relics craft " + rt.commandId() + "."
-                : "Unlock with /relics craft " + rt.commandId()
-                + ", Boss Raid drops, or the Grand Tourney.";
-        chat(source, Component.literal("Unlock: ").withStyle(ChatFormatting.GRAY)
-                .append(Component.literal(unlock).withStyle(ChatFormatting.GOLD))
-                .append(Component.literal("  "))
-                .append(commandLink("[/relics]", "/relics", ChatFormatting.AQUA, "Open the Relic codex")));
-        chat(source, Component.literal("Hold [Shift] on the item tooltip for exact numbers & controls.")
-                .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
+        chat(source, Component.literal("╔══ ✦ " + rt.displayName.toUpperCase(Locale.ROOT)
+                        + " ✦ ══╗")
+                .withStyle(rt.color, ChatFormatting.BOLD));
+        chat(source, Component.literal("║ Role: ").withStyle(ChatFormatting.DARK_GRAY)
+                .append(Component.literal(rt.roleSummary()).withStyle(ChatFormatting.WHITE)));
+        chat(source, Component.literal("║ Passive: ").withStyle(ChatFormatting.DARK_GRAY)
+                .append(Component.literal(rt.passiveSummary(false)).withStyle(ChatFormatting.WHITE)));
+        chat(source, Component.literal("║ Press [R]: ").withStyle(ChatFormatting.DARK_GRAY)
+                .append(Component.literal(rt.activeSummary(false)).withStyle(ChatFormatting.AQUA)));
+        if (rt.hasRealMythic() && !rt.mythicSummary().isEmpty()) {
+            chat(source, Component.literal("║ ✦ MYTHIC 1-of-1 (separate variant): ")
+                    .withStyle(ChatFormatting.DARK_GRAY)
+                    .append(Component.literal(rt.mythicSummary())
+                            .withStyle(ChatFormatting.LIGHT_PURPLE)));
+        }
+        chat(source, Component.literal("║ Unlock: ").withStyle(ChatFormatting.DARK_GRAY)
+                .append(Component.literal(rt.unlockSummary()).withStyle(ChatFormatting.GOLD)));
+        chat(source, Component.literal("║ Try it: ").withStyle(ChatFormatting.DARK_GRAY)
+                .append(commandLink("[/relics test]", "/relics test",
+                        ChatFormatting.GREEN, "Enter the test range"))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(commandLink("[/relics test give " + rt.commandId() + "]", 
+                        "/relics test give " + rt.commandId(),
+                        ChatFormatting.AQUA, "Equip this relic in the test range"))
+                .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
+                .append(commandLink("[/relic guide]", "/relic guide",
+                        ChatFormatting.GOLD, "Open the Relic Codex")));
+        chat(source, Component.literal("╚══ ✦ " + rt.displayName.toUpperCase(Locale.ROOT)
+                        + " ✦ ══╝")
+                .withStyle(rt.color, ChatFormatting.BOLD));
         return 1;
     }
 
@@ -1307,6 +1476,71 @@ public class RelicboundCommands {
         return snap;
     }
 
+    /** Pre-formatted compact leaderboard lines for the client Relic Codex screen. */
+    public static List<String> buildCompactLeaderboardSummaryLines(MinecraftServer server) {
+        LeaderboardSnapshot snap = collectLeaderboard(server);
+        List<String> out = new ArrayList<>();
+        out.add("PARKOUR — SPIRAL (best time)");
+        appendTimeSummary(out, snap.spiralTimes, 5);
+        out.add("");
+        out.add("PARKOUR — LINE (best time)");
+        appendTimeSummary(out, snap.lineTimes, 5);
+        out.add("");
+        out.add("DUELS — TOP WINS");
+        int shown = 0;
+        if (snap.duelStats != null) {
+            for (DuelStatsStore.PlayerStats stats : snap.duelStats) {
+                if (stats == null || stats.wins <= 0 || shown >= 5) continue;
+                shown++;
+                String name = stats.name == null || stats.name.isBlank() ? "?" : stats.name;
+                out.add(rankBadge(shown) + " " + name + " — " + stats.wins + "W/"
+                        + stats.losses + "L • " + peakElo(stats) + " Elo");
+            }
+        }
+        if (shown == 0) out.add("No duel matches recorded yet.");
+        out.add("");
+        out.add("BOSSES — TOP KILLS");
+        appendIntSummary(out, snap.bossKills, "boss kill(s)", 5);
+        out.add("");
+        out.add("TOURNAMENTS — WINS");
+        appendIntSummary(out, snap.tournamentWins, "win(s)", 5);
+        out.add("");
+        out.add("QUESTS — CLAIMED");
+        appendIntSummary(out, snap.questCounts, "quest(s)", 5);
+        if (out.size() > RelicGuideOpenPayload.MAX_LEADERBOARD_LINES) {
+            return new ArrayList<>(out.subList(0, RelicGuideOpenPayload.MAX_LEADERBOARD_LINES));
+        }
+        return out;
+    }
+
+    private static void appendTimeSummary(List<String> out, List<Map.Entry<String, Double>> entries,
+                                          int limit) {
+        int shown = 0;
+        if (entries != null) {
+            for (Map.Entry<String, Double> entry : entries) {
+                if (shown >= limit) break;
+                shown++;
+                out.add(rankBadge(shown) + " " + entry.getKey() + " — "
+                        + String.format(Locale.ROOT, "%.2fs", entry.getValue()));
+            }
+        }
+        if (shown == 0) out.add("No parkour times recorded yet.");
+    }
+
+    private static void appendIntSummary(List<String> out, List<Map.Entry<String, Integer>> entries,
+                                         String unit, int limit) {
+        int shown = 0;
+        if (entries != null) {
+            for (Map.Entry<String, Integer> entry : entries) {
+                if (shown >= limit) break;
+                shown++;
+                out.add(rankBadge(shown) + " " + entry.getKey() + " — "
+                        + entry.getValue() + " " + unit);
+            }
+        }
+        if (shown == 0) out.add("No records yet.");
+    }
+
     private static void printTimeBoard(CommandSourceStack source, String title,
                                        List<Map.Entry<String, Double>> entries, int limit) {
         sendHeader(source, title);
@@ -1315,15 +1549,15 @@ public class RelicboundCommands {
             for (Map.Entry<String, Double> entry : entries) {
                 if (shown >= limit) break;
                 shown++;
-                String line = "#" + shown + " " + entry.getKey() + " — "
+                String line = rankBadge(shown) + " " + entry.getKey() + " — "
                         + String.format(Locale.ROOT, "%.2fs", entry.getValue());
-                chat(source, Component.literal(line)
-                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+                chat(source, Component.literal(line).withStyle(rankColor(shown)));
             }
         }
         if (shown == 0) {
             chat(source, Component.literal("No parkour times recorded yet.").withStyle(ChatFormatting.DARK_GRAY));
         }
+        sendFooter(source);
     }
 
     private static void printDuelBoard(CommandSourceStack source,
@@ -1335,15 +1569,15 @@ public class RelicboundCommands {
                 if (stats == null || stats.wins <= 0 || shown >= limit) continue;
                 shown++;
                 String name = stats.name == null || stats.name.isBlank() ? "?" : stats.name;
-                String line = "#" + shown + " " + name + " — " + stats.wins + "W/"
+                String line = rankBadge(shown) + " " + name + " — " + stats.wins + "W/"
                         + stats.losses + "L • " + peakElo(stats) + " Elo";
-                chat(source, Component.literal(line)
-                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+                chat(source, Component.literal(line).withStyle(rankColor(shown)));
             }
         }
         if (shown == 0) {
             chat(source, Component.literal("No duel matches recorded yet.").withStyle(ChatFormatting.DARK_GRAY));
         }
+        sendFooter(source);
     }
 
     private static void printBossBoard(CommandSourceStack source,
@@ -1356,15 +1590,15 @@ public class RelicboundCommands {
                 if (shown >= limit) break;
                 shown++;
                 int mvp = mvps.getOrDefault(entry.getKey(), 0);
-                String line = "#" + shown + " " + entry.getKey() + " — " + entry.getValue()
+                String line = rankBadge(shown) + " " + entry.getKey() + " — " + entry.getValue()
                         + " boss kill(s) • " + mvp + " MVP";
-                chat(source, Component.literal(line)
-                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+                chat(source, Component.literal(line).withStyle(rankColor(shown)));
             }
         }
         if (shown == 0) {
             chat(source, Component.literal("No boss raids recorded yet.").withStyle(ChatFormatting.DARK_GRAY));
         }
+        sendFooter(source);
     }
 
     private static void printIntBoard(CommandSourceStack source, String title,
@@ -1376,15 +1610,15 @@ public class RelicboundCommands {
             for (Map.Entry<String, Integer> entry : entries) {
                 if (shown >= limit) break;
                 shown++;
-                String line = "#" + shown + " " + entry.getKey() + " — "
+                String line = rankBadge(shown) + " " + entry.getKey() + " — "
                         + entry.getValue() + " " + unit;
-                chat(source, Component.literal(line)
-                        .withStyle(shown == 1 ? ChatFormatting.GOLD : ChatFormatting.GRAY));
+                chat(source, Component.literal(line).withStyle(rankColor(shown)));
             }
         }
         if (shown == 0) {
             chat(source, Component.literal("No records yet.").withStyle(ChatFormatting.DARK_GRAY));
         }
+        sendFooter(source);
     }
 
     private static int showLeaderboard(
@@ -1625,6 +1859,11 @@ public class RelicboundCommands {
     /** Shared /relic parkour executor for the random and explicit-course forms. */
     private static int previewParkour(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx,
                                       String courseId) {
+        ServerPlayer previewPlayer = ctx.getSource().getPlayer();
+        if (previewPlayer != null && denyIfInTestRange(ctx.getSource(), previewPlayer,
+                "preview parkour")) {
+            return 0;
+        }
         String placed = RelicboundMod.TOURNAMENTS.previewParkourCourse(
                 ctx.getSource().getServer(), courseId);
         if (placed == null) {
@@ -1710,21 +1949,25 @@ public class RelicboundCommands {
                 .then(Commands.literal("deny")
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             return RelicboundMod.DUELS.denyDuel(ctx.getSource().getServer(), sp, null) ? 1 : 0;
                         })
                         .then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             return RelicboundMod.DUELS.denyDuel(ctx.getSource().getServer(), sp,
                                     StringArgumentType.getString(ctx, "player")) ? 1 : 0;
                         })))
                 .then(Commands.literal("preview")
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             RelicboundMod.DUELS.previewIncomingRequest(sp);
                             return 1;
                         })
                         .then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             RelicboundMod.DUELS.previewIncomingRequest(sp);
                             return 1;
                         })))
@@ -1733,17 +1976,20 @@ public class RelicboundCommands {
                 .then(Commands.literal("forfeit").executes(RelicboundCommands::duelForfeit))
                 .then(Commands.literal("toggle").executes(ctx -> {
                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                     RelicboundMod.DUELS.toggleRequests(sp);
                     return 1;
                 }))
                 .then(Commands.literal("stats")
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             RelicboundMod.DUELS.showStats(sp);
                             return 1;
                         })
                         .then(Commands.argument("player", EntityArgument.player()).executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
                             RelicboundMod.DUELS.showStats(sp, target);
                             return 1;
@@ -1751,6 +1997,7 @@ public class RelicboundCommands {
                 .then(Commands.literal("top")
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             RelicboundMod.DUELS.showTop(sp, "wins");
                             return 1;
                         })
@@ -1758,6 +2005,7 @@ public class RelicboundCommands {
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(topModes(), b))
                                 .executes(ctx -> {
                                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                                    if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                                     RelicboundMod.DUELS.showTop(sp,
                                             StringArgumentType.getString(ctx, "mode"));
                                     return 1;
@@ -1765,6 +2013,7 @@ public class RelicboundCommands {
                 .then(Commands.literal("_inv")
                         .then(Commands.argument("snapshotId", StringArgumentType.word()).executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
                             return RelicboundMod.DUELS.showSnapshot(ctx.getSource().getServer(), sp,
                                     StringArgumentType.getString(ctx, "snapshotId")) ? 1 : 0;
                         })));
@@ -1773,11 +2022,25 @@ public class RelicboundCommands {
     private static int duelForfeit(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx)
             throws com.mojang.brigadier.exceptions.CommandSyntaxException {
         ServerPlayer sp = ctx.getSource().getPlayerOrException();
+        if (denyIfInTestRange(ctx.getSource(), sp, "duel")) return 0;
         RelicboundMod.DUELS.forfeit(ctx.getSource().getServer(), sp);
         return 1;
     }
 
+    private static boolean denyIfInTestRange(CommandSourceStack source, ServerPlayer player,
+                                             String action) {
+        if (player != null && RelicboundMod.TEST_RANGE != null
+                && RelicboundMod.TEST_RANGE.isInTestRange(player)) {
+            source.sendFailure(Component.literal(
+                    "[Test Range] Run /relics test leave before you " + action + ".")
+                    .withStyle(ChatFormatting.RED));
+            return true;
+        }
+        return false;
+    }
+
     private static boolean denyIfTournament(CommandSourceStack source, ServerPlayer player, String action) {
+        if (denyIfInTestRange(source, player, action)) return true;
         if (RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID())) {
             source.sendFailure(Component.literal(
                     "[Duel] Finish your tournament before you " + action + "."));

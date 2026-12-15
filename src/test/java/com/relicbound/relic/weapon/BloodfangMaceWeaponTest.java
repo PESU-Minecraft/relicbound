@@ -128,6 +128,10 @@ class BloodfangMaceWeaponTest {
         assertEquals(1200.0, BloodfangMaceWeapon.defaultTuning().get("cinder.detonation_icd_millis"), 1.0E-9);
         assertEquals(0.0, BloodfangMaceWeapon.defaultTuning().get("fissure.fire_ticks"), 1.0E-9);
         assertEquals(4.2, BloodfangMaceWeapon.defaultTuning().get("fissure.ring_radius"), 1.0E-9);
+        assertEquals(4.0, BloodfangMaceWeapon.defaultTuning().get("cinder.damage"), 1.0E-9);
+        assertEquals(4.5, BloodfangMaceWeapon.defaultTuning().get("cinder.mythic_damage"), 1.0E-9);
+        assertEquals(4.0, BloodfangMaceWeapon.defaultTuning().get("slam.damage"), 1.0E-9);
+        assertEquals(5.0, BloodfangMaceWeapon.defaultTuning().get("slam.mythic_damage"), 1.0E-9);
         assertFalse(BloodfangMaceWeapon.defaultTuning().containsKey("cinder.maim_multiplier"));
         assertFalse(BloodfangMaceWeapon.defaultTuning().containsKey("slam.landing_lock_ticks"));
     }

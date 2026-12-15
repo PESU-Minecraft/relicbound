@@ -1171,7 +1171,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         float dmg = arrivalDamage(outcome);
         if (outcome == ArrivalOutcome.ENTITY_IMPALE && pinnedVictim != null) {
             ctx.recordAbilityHit(sp, pinnedVictim, AbilityKillKind.WHISPERWIND_STRIKE);
-            ctx.dealPhysical(sp, sl, pinnedVictim, dmg, true);
+            ctx.dealArmorPiercing(sp, sl, pinnedVictim, dmg, true);
             int slowTicks = arrivalSlownessTicks(outcome);
             if (slowTicks > 0) {
                 pinnedVictim.addEffect(new MobEffectInstance(MobEffects.SLOWNESS,

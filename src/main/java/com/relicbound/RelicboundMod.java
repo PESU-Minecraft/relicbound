@@ -11,6 +11,7 @@ import com.relicbound.util.ProgressionGuard;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicboundState;
 import com.relicbound.relic.RelicManager;
+import com.relicbound.relic.RelicTestRangeManager;
 import com.relicbound.relic.RelicType;
 import com.relicbound.event.EventManager;
 import com.relicbound.tournament.TournamentManager;
@@ -23,6 +24,7 @@ import com.relicbound.net.ArchitectActionPayload;
 import com.relicbound.net.QuestActionPayload;
 import com.relicbound.net.ModCheckAckPayload;
 import com.relicbound.net.ModCheckPayload;
+import com.relicbound.net.RelicGuideOpenPayload;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -42,9 +44,7 @@ import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -73,6 +73,7 @@ public class RelicboundMod implements ModInitializer {
     public static final TournamentManager TOURNAMENTS = new TournamentManager();
     public static final DuelManager DUELS = new DuelManager();
     public static final QuestManager QUESTS = new QuestManager();
+    public static final RelicTestRangeManager TEST_RANGE = new RelicTestRangeManager();
     private static final java.util.Map<java.util.UUID, Long> pendingModChecks = new java.util.concurrent.ConcurrentHashMap<>();
     /** Players already logged as verified, so retries do not spam INFO. */
     private static final java.util.Set<java.util.UUID> verifiedClients =
@@ -95,6 +96,7 @@ public class RelicboundMod implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(RelicboundHudPayload.TYPE, RelicboundHudPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(ArchitectSyncPayload.TYPE, ArchitectSyncPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(QuestSyncPayload.TYPE, QuestSyncPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RelicGuideOpenPayload.TYPE, RelicGuideOpenPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ZephyrDashPayload.TYPE, ZephyrDashPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ArchitectActionPayload.TYPE, ArchitectActionPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(QuestActionPayload.TYPE, QuestActionPayload.CODEC);
@@ -156,6 +158,7 @@ public class RelicboundMod implements ModInitializer {
             // Clear every runtime map on boot: an integrated-server reload reuses
             // this JVM and must never keep stale ServerLevel / VFX references.
             RELICS.cleanupAllEffects(server);
+            TEST_RANGE.onServerStarted(server);
             pendingWelcomes.clear();
             STATE = RelicboundState.load(server);
             QUESTS.load(server);
@@ -171,6 +174,7 @@ public class RelicboundMod implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             RELICS.cleanupAllEffects(server);
+            TEST_RANGE.onServerStopping(server);
             TOURNAMENTS.cancel(server);
             DUELS.onServerStopping(server);
             EVENTS.finishCurrentEvent(server, true);
@@ -195,12 +199,14 @@ public class RelicboundMod implements ModInitializer {
         // discarded as soon as their chunk loads. Players are not Mobs.
         ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
             if (entity instanceof net.minecraft.world.entity.Mob
-                    && world.dimension().equals(TournamentManager.PARKOUR_DIMENSION)) {
+                    && world.dimension().equals(TournamentManager.PARKOUR_DIMENSION)
+                    && !RelicTestRangeManager.isTestDummy(entity)) {
                 entity.discard();
             }
         });
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            TEST_RANGE.tick(server);
             if (STATE == null) return;
             deliverPendingWelcomes(server);
             EVENTS.tick(server);
@@ -267,6 +273,19 @@ public class RelicboundMod implements ModInitializer {
                     ? InteractionResult.CONSUME : InteractionResult.PASS;
         });
 
+        // Test-range utility items (Relic Selector / Leave Test Range) must win
+        // before weapon / duel / parkour item handlers.
+        UseItemCallback.EVENT.register((player, world, hand) -> {
+            if (player instanceof ServerPlayer sp && TEST_RANGE.isInTestRange(sp)) {
+                InteractionResult result = TEST_RANGE.handleUseItem(sp, sp.getItemInHand(hand));
+                if (result != InteractionResult.PASS) {
+                    ProgressionGuard.syncInventory(sp);
+                    return InteractionResult.SUCCESS;
+                }
+            }
+            return InteractionResult.PASS;
+        });
+
         // Duel item gate runs before parkour/relic handlers: SOUP heals, ender
         // pearl lockdown and backpack blocking must not be bypassed by another
         // right-click consumer.
@@ -327,6 +346,21 @@ public class RelicboundMod implements ModInitializer {
             if (!(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
             BlockPos clicked = hitResult.getBlockPos();
             net.minecraft.world.level.block.state.BlockState clickedState = world.getBlockState(clicked);
+
+            // Isolated test islands: protect the floor layer and exterior while
+            // allowing normal placement/building inside the 25x25 build volume.
+            if (TEST_RANGE.isInTestRange(sp)) {
+                boolean placing = sp.getItemInHand(hand).getItem() instanceof BlockItem;
+                BlockPos target = clickedState.canBeReplaced()
+                        ? clicked : clicked.relative(hitResult.getDirection());
+                if (!TEST_RANGE.isAllowedBlockEdit(sp, clicked)
+                        || (placing && !TEST_RANGE.isAllowedBlockEdit(sp, target))) {
+                    sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                    "[Test Range] You can only build above the island floor inside your island.")
+                            .withStyle(net.minecraft.ChatFormatting.RED), true);
+                    return InteractionResult.FAIL;
+                }
+            }
 
             // Queue signs are click-to-join and must win over every generic
             // block handler (including the relic and container paths).
@@ -421,6 +455,12 @@ public class RelicboundMod implements ModInitializer {
 
         PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, be) -> {
             if (player instanceof ServerPlayer sp) {
+                if (TEST_RANGE.isInTestRange(sp) && !TEST_RANGE.isAllowedBlockEdit(sp, pos)) {
+                    sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                    "[Test Range] The island floor and exterior are protected.")
+                            .withStyle(net.minecraft.ChatFormatting.RED), true);
+                    return false;
+                }
                 if (EVENTS.isProtectedEventBlock(pos)) {
                     sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(
                             "[Relicbound] You cannot mine active event terrain!").withStyle(net.minecraft.ChatFormatting.RED), true);
@@ -457,6 +497,27 @@ public class RelicboundMod implements ModInitializer {
         });
 
         ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            // Test-range safety nets: keep testers alive and test dummies
+            // dropping nothing. The teardown/respawn is owned by TEST_RANGE.
+            if (entity instanceof ServerPlayer sp
+                    && TEST_RANGE.isInTestRange(sp)
+                    && TEST_RANGE.shouldCancelLethalDamage(sp, amount)) {
+                sp.setHealth(sp.getMaxHealth());
+                sp.clearFire();
+                sp.setRemainingFireTicks(0);
+                for (net.minecraft.world.effect.MobEffectInstance effect
+                        : new java.util.ArrayList<>(sp.getActiveEffects())) {
+                    if (!effect.getEffect().value().isBeneficial()) {
+                        sp.removeEffect(effect.getEffect());
+                    }
+                }
+                return false;
+            }
+            if (entity instanceof net.minecraft.world.entity.LivingEntity living
+                    && TEST_RANGE.isTestDummy(living)) {
+                living.setHealth(living.getMaxHealth());
+                return false;
+            }
             // Credit the killing blow before AFTER_DEATH: fatal damage never
             // reaches AFTER_DAMAGE once the entity is flagged dead.
             EVENTS.onBossFatalDamage(entity, source, amount);
@@ -503,6 +564,12 @@ public class RelicboundMod implements ModInitializer {
         });
 
         ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamageTaken, damageTaken, blocked) -> {
+            // Test dummies report per-hit and rolling 5s DPS to their tester.
+            if (source.getEntity() instanceof ServerPlayer tester
+                    && entity instanceof net.minecraft.world.entity.LivingEntity living
+                    && TEST_RANGE.isTestDummy(living)) {
+                TEST_RANGE.onDummyDamaged(tester, living, damageTaken);
+            }
             // Leaderboard credit must happen even when the hit was partially
             // shielded; only the Soul Mark arrow tagging is skipped.
             EVENTS.onEntityDamaged(entity, source, damageTaken);
@@ -527,6 +594,7 @@ public class RelicboundMod implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             TOURNAMENTS.restoreVaultOnJoin(server, handler.player);
             DUELS.onPlayerJoin(server, handler.player);
+            TEST_RANGE.onPlayerJoin(server, handler.player);
             // Best-effort early notice; the handshake pass below repeats it once
             // EasyAuth has let the player through and chat is guaranteed to work.
             sendXaeroFairPlay(handler.player);
@@ -553,6 +621,7 @@ public class RelicboundMod implements ModInitializer {
             verifiedClients.remove(uuid);
             pendingWelcomes.removeIf(w -> w.uuid().equals(uuid));
             WaystoneGuard.clearPlayer(uuid);
+            TEST_RANGE.onPlayerDisconnect(server, handler.player);
             RELICS.onPlayerDisconnect(server, uuid);
             EVENTS.onPlayerDisconnect(server, uuid);
             DUELS.onPlayerDisconnect(server, handler.player);
@@ -575,46 +644,9 @@ public class RelicboundMod implements ModInitializer {
 
     /** Crisp 4-line PESU MC S4 onboarding card sent once per player. */
     private static void sendWelcomeCard(ServerPlayer sp) {
-        String name = sp.getName().getString();
-        sp.sendSystemMessage(Component.literal("[PESU MC S4] ")
-                .withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD)
-                .append(Component.literal("Welcome, " + name + "!")
-                        .withStyle(net.minecraft.ChatFormatting.WHITE)), false);
-
-        sp.sendSystemMessage(Component.literal("[J] ").withStyle(net.minecraft.ChatFormatting.YELLOW)
-                .append(Component.literal("Quests").withStyle(net.minecraft.ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[M] ").withStyle(net.minecraft.ChatFormatting.YELLOW))
-                .append(Component.literal("Map & Claims").withStyle(net.minecraft.ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[V] ").withStyle(net.minecraft.ChatFormatting.YELLOW))
-                .append(Component.literal("Voice").withStyle(net.minecraft.ChatFormatting.WHITE))
-                .append(Component.literal("  •  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
-                .append(Component.literal("[R] ").withStyle(net.minecraft.ChatFormatting.YELLOW))
-                .append(Component.literal("Relic Active").withStyle(net.minecraft.ChatFormatting.WHITE)),
-                false);
-
-        Component guide = Component.literal("[/relic guide]")
-                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.AQUA)
-                        .withClickEvent(new ClickEvent.RunCommand("/relic guide"))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to open the Relic guide"))));
-        Component leaderboard = Component.literal("[/relic leaderboard]")
-                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.LIGHT_PURPLE)
-                        .withClickEvent(new ClickEvent.RunCommand("/relic leaderboard"))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click to view the leaderboard"))));
-        sp.sendSystemMessage(Component.literal("Relicbound: ").withStyle(net.minecraft.ChatFormatting.GRAY)
-                .append(guide)
-                .append(Component.literal("  ").withStyle(net.minecraft.ChatFormatting.DARK_GRAY))
-                .append(leaderboard), false);
-
-        Component duel = Component.literal("[/duel]")
-                .withStyle(style -> style.withColor(net.minecraft.ChatFormatting.GREEN)
-                        .withClickEvent(new ClickEvent.RunCommand("/duel"))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.literal("Click for safe practice duels"))));
-        sp.sendSystemMessage(Component.literal("New here? Try ").withStyle(net.minecraft.ChatFormatting.GRAY)
-                .append(duel)
-                .append(Component.literal(" for safe practice in the arena.")
-                        .withStyle(net.minecraft.ChatFormatting.GRAY)), false);
+        for (Component line : RelicboundCommands.buildWelcomeCard(sp.getName().getString())) {
+            sp.sendSystemMessage(line, false);
+        }
     }
 
     private static void verifyClientMods(ServerPlayer player, ModCheckPayload payload) {

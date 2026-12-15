@@ -1,11 +1,14 @@
 package com.relicbound.mixin;
 
+import com.relicbound.relic.RelicTestRangeManager;
 import com.relicbound.util.ProgressionGuard;
 
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -40,11 +43,38 @@ public class ContainerThrowLockdownMixin {
                                                     ContainerInput input, Player player,
                                                     CallbackInfo callbackInfo) {
         if (!(player instanceof ServerPlayer serverPlayer)) return;
-        if (!ProgressionGuard.isActionLocked(serverPlayer)) return;
-        if (input == ContainerInput.THROW
-                || (slotId == -999 && input == ContainerInput.PICKUP)) {
+        AbstractContainerMenu menu = (AbstractContainerMenu) (Object) this;
+
+        // Drops / throws are blocked inside the test range (and action locks).
+        if ((input == ContainerInput.THROW
+                || (slotId == -999 && input == ContainerInput.PICKUP))
+                && ProgressionGuard.isDropLocked(serverPlayer)) {
+            ProgressionGuard.syncInventory(serverPlayer);
+            callbackInfo.cancel();
+            return;
+        }
+
+        // Test items may never be moved into a chest / external container.
+        boolean testItemInvolved = RelicTestRangeManager.isTestItem(menu.getCarried());
+        if (slotId >= 0 && slotId < menu.slots.size()) {
+            Slot slot = menu.slots.get(slotId);
+            if (slot != null) testItemInvolved |= RelicTestRangeManager.isTestItem(slot.getItem());
+        }
+        if (testItemInvolved && hasExternalContainer(menu, player)) {
             ProgressionGuard.syncInventory(serverPlayer);
             callbackInfo.cancel();
         }
+    }
+
+    private static boolean hasExternalContainer(AbstractContainerMenu menu, Player player) {
+        if (menu == null || player == null) return false;
+        Inventory playerInventory = player.getInventory();
+        for (Slot slot : menu.slots) {
+            if (slot != null && slot.container != null && slot.container != playerInventory
+                    && !(slot.container instanceof Inventory)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

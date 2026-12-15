@@ -190,4 +190,19 @@ class WhisperwindWeaponTest {
         assertEquals(2.2, WhisperwindWeapon.javelinFlightSpeed(), EPS);
         assertEquals(0.45, WhisperwindWeapon.javelinSubstep(), EPS);
     }
+
+    @Test
+    void rebalancedTenSecondKitMatchesRelicTypeAndTuning() {
+        assertEquals(10, com.relicbound.util.RelicTuning.abilityCooldown("whisperwind", 2, false));
+        assertEquals(10, com.relicbound.util.RelicTuning.abilityCooldown("whisperwind", 2, true));
+        assertEquals(3, WhisperwindWeapon.windupTicks());
+        assertEquals(18.0, WhisperwindWeapon.javelinRange(), EPS);
+        assertEquals(2, com.relicbound.util.RelicTuning.w("whisperwind").i("javelin.entity_pin_ticks") / 20);
+        assertEquals(3.5f, WhisperwindWeapon.arrivalDamage(
+                WhisperwindWeapon.classifyArrival(true, false)), 1.0E-4f);
+        String details = String.join(" ", com.relicbound.relic.RelicType.WHISPERWIND.shiftDetails());
+        assertTrue(details.contains("Skyward Javelin"), "Whisperwind must keep its clean Javelin name");
+        assertTrue(details.contains("armor-piercing"), "Zip impale must remain armor-piercing");
+        assertTrue(details.contains("Cooldown: 10s"), "Whisperwind cooldown must be 10s");
+    }
 }

@@ -1,6 +1,7 @@
 package com.relicbound;
 import com.relicbound.client.ArchitectClientState;
 import com.relicbound.client.ArchitectScreen;
+import com.relicbound.client.RelicGuideScreen;
 import com.relicbound.quest.QuestScreen;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicManager;
@@ -13,6 +14,7 @@ import com.relicbound.net.ArchitectActionPayload;
 import com.relicbound.net.QuestActionPayload;
 import com.relicbound.net.ModCheckAckPayload;
 import com.relicbound.net.ModCheckPayload;
+import com.relicbound.net.RelicGuideOpenPayload;
 import com.relicbound.util.ModCheckRetryPolicy;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -129,6 +131,12 @@ public class RelicboundClientMod implements ClientModInitializer {
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             startModCheckHandshake();
+        });
+
+        ClientPlayNetworking.registerGlobalReceiver(RelicGuideOpenPayload.TYPE, (payload, context) -> {
+            context.client().execute(() -> Minecraft.getInstance().gui.setScreen(
+                    new RelicGuideScreen(payload.initialRelicId(), payload.initialMythic(),
+                            payload.leaderboardLines())));
         });
 
         ClientPlayNetworking.registerGlobalReceiver(ModCheckAckPayload.TYPE, (payload, context) -> {
@@ -430,20 +438,32 @@ public class RelicboundClientMod implements ClientModInitializer {
             rebuilt.add(Component.literal(rt.roleSummary()).withStyle(rt.color));
         }
         if (shift) {
-            for (String detail : rt.shiftDetails()) {
-                rebuilt.add(Component.literal(detail).withStyle(ChatFormatting.GRAY));
+            for (String detail : rt.shiftDetails(realMythic)) {
+                if (detail == null || detail.isEmpty()) {
+                    rebuilt.add(Component.empty());
+                    continue;
+                }
+                ChatFormatting color = (detail.startsWith("Cooldown")
+                        || detail.startsWith("No ability")
+                        || detail.startsWith("Builder Tool"))
+                        ? ChatFormatting.GOLD : ChatFormatting.GRAY;
+                rebuilt.add(Component.literal("▸ " + detail).withStyle(color));
             }
         } else {
-            rebuilt.add(Component.literal("Passive: ").withStyle(ChatFormatting.GRAY)
-                    .append(Component.literal(rt.passiveSummary()).withStyle(ChatFormatting.WHITE)));
-            rebuilt.add(Component.literal("Press R: ").withStyle(ChatFormatting.YELLOW)
-                    .append(Component.literal(rt.activeSummary()).withStyle(ChatFormatting.WHITE)));
+            rebuilt.add(Component.empty());
+            rebuilt.add(Component.literal("▸ Passive: ").withStyle(ChatFormatting.GRAY)
+                    .append(Component.literal(rt.passiveSummary(realMythic))
+                            .withStyle(ChatFormatting.WHITE)));
+            rebuilt.add(Component.literal("▸ Press [R]: ").withStyle(ChatFormatting.YELLOW)
+                    .append(Component.literal(rt.activeSummary(realMythic))
+                            .withStyle(ChatFormatting.WHITE)));
             if (realMythic && !rt.mythicSummary().isEmpty()) {
-                rebuilt.add(Component.literal("Mythic: ").withStyle(ChatFormatting.LIGHT_PURPLE)
+                rebuilt.add(Component.literal("▸ Mythic Bonus: ")
+                        .withStyle(ChatFormatting.LIGHT_PURPLE)
                         .append(Component.literal(rt.mythicSummary())
                                 .withStyle(ChatFormatting.LIGHT_PURPLE)));
             }
-            rebuilt.add(Component.literal(RelicType.HOLD_SHIFT_HINT)
+            rebuilt.add(Component.literal("Hold [Shift] for exact numbers")
                     .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
         }
         rebuilt.addAll(metadata);

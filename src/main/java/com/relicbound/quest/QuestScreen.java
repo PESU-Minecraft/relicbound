@@ -570,26 +570,30 @@ public class QuestScreen extends Screen {
 
     private void drawTooltip(GuiGraphicsExtractor g, QuestSyncPayload.QuestEntry e,
                              int mouseX, int mouseY, float fade) {
-        int pad = 6;
-        int lineH = 10;
-        int maxW = Math.min(250, width - 16);
+        int pad = 4;
+        int lineH = 9;
+        int maxW = Math.min(168, width - 16);
         int textW = maxW - pad * 2;
 
         List<String> lines = new ArrayList<>();
         lines.addAll(wrap(safe(e.desc()), textW));
-        if (e.target() > 0) lines.add("Progress: " + e.progress() + " / " + e.target());
         String reward = safe(e.rewardText());
         if (!reward.isEmpty()) lines.add("Reward: " + reward);
+        if (lines.isEmpty()) return;
 
-        int w = maxW;
-        int h = pad * 2 + (lines.size() + 1) * lineH + 2;
+        int widest = 0;
+        for (String line : lines) {
+            widest = Math.max(widest, font.width(line));
+        }
+        int w = Math.min(maxW, Math.max(48, widest + pad * 2));
+        int h = pad * 2 + lines.size() * lineH;
 
         int x = mouseX + 12;
         int y = mouseY + 12;
         if (x + w > width - 6) x = width - w - 6;
         if (y + h > height - 6) y = mouseY - h - 10;
-        x = Math.max(6, x);
-        y = Math.max(6, y);
+        x = Math.max(6, Math.min(x, Math.max(6, width - w - 6)));
+        y = Math.max(6, Math.min(y, Math.max(6, height - h - 6)));
 
         g.fill(x + 3, y + 3, x + w + 3, y + h + 3, alpha(0x66000000, fade));
         g.fill(x, y, x + w, y + h, alpha(0xF0080C14, fade));
@@ -597,12 +601,9 @@ public class QuestScreen extends Screen {
         g.fill(x, y, x + w, y + 2, alpha(GOLD, fade));
 
         int ty = y + pad;
-        g.text(font, trim(safe(e.title()), textW), x + pad, ty, alpha(GOLD_LIGHT, fade), true);
-        ty += lineH + 2;
         for (String line : lines) {
-            int color = line.startsWith("Reward: ") ? 0xFFE8C565
-                    : (line.startsWith("Progress: ") ? 0xFF98A6C0 : 0xFFD9DEEA);
-            g.text(font, trim(line, textW), x + pad, ty, alpha(color, fade), false);
+            int color = line.startsWith("Reward: ") ? 0xFFE8C565 : 0xFFD9DEEA;
+            g.text(font, trim(line, w - pad * 2), x + pad, ty, alpha(color, fade), false);
             ty += lineH;
         }
     }

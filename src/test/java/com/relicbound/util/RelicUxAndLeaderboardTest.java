@@ -1,12 +1,15 @@
 package com.relicbound.util;
 
+import com.relicbound.RelicboundCommands;
 import com.relicbound.RelicboundCommands.RelicLeaderboard;
 import com.relicbound.relic.RelicType;
+import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -56,6 +59,37 @@ class RelicUxAndLeaderboardTest {
                 String.join(" ", RelicType.WHISPERWIND.shiftDetails()));
         assertTrue(whisperwind.contains("Skyward Javelin"),
                 "Whisperwind should use the clean Skyward Javelin name");
+    }
+
+    @Test
+    void baseRelicTooltipsContainZeroVoiceOrMythicText() {
+        for (RelicType type : RelicType.values()) {
+            List<String> baseTooltip = new ArrayList<>();
+            baseTooltip.addAll(type.compactTooltipLines(false, false));
+            baseTooltip.addAll(type.compactTooltipLines(false, true));
+            baseTooltip.addAll(type.defaultLoreLines());
+            String joined = String.join("\n", baseTooltip).toLowerCase(Locale.ROOT);
+            assertFalse(joined.contains("voice"),
+                    type.name() + " base tooltip leaks global voice keybind");
+            assertFalse(joined.contains("mythic"),
+                    type.name() + " base tooltip leaks Mythic stats/text");
+        }
+    }
+
+    @Test
+    void welcomeCardOmitsRelicActiveAndAdvertisesTestRange() {
+        List<Component> card = RelicboundCommands.buildWelcomeCard("Tester");
+        assertEquals(4, card.size(), "welcome card must stay 4 lines");
+        List<String> lines = card.stream().map(Component::getString).toList();
+        String joined = String.join("\n", lines);
+        assertFalse(joined.contains("Relic Active"),
+                "welcome card must not advertise the removed [R] Relic Active bind");
+        assertTrue(joined.contains("/relics test"),
+                "welcome card must point players at /relics test");
+        assertEquals("[PESU MC S4] Welcome, Tester!", lines.get(0));
+        assertEquals("[J] Quests  •  [M] Map & Claims  •  [V] Voice", lines.get(1));
+        assertEquals("Relicbound: [/relic guide]  [/relic leaderboard]", lines.get(2));
+        assertEquals("Want to test every weapon safely? Try [/relics test]", lines.get(3));
     }
 
     @Test

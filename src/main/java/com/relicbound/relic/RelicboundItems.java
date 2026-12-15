@@ -82,10 +82,10 @@ public final class RelicboundItems {
                         .attributes(ItemAttributeModifiers.builder()
                                 .add(Attributes.ATTACK_DAMAGE, new AttributeModifier(
                                         Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "blackhand_damage"),
-                                        8.5, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
+                                        9.0, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
                                 .add(Attributes.ATTACK_SPEED, new AttributeModifier(
                                         Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "blackhand_speed"),
-                                        -2.9, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
+                                        -2.75, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
                                 .build())
                         .component(DataComponents.WEAPON, new Weapon(1))
                         .fireResistant(), RelicType.BLOODFANG_MACE)));
@@ -155,10 +155,10 @@ public final class RelicboundItems {
                         .attributes(ItemAttributeModifiers.builder()
                                 .add(Attributes.ATTACK_DAMAGE, new AttributeModifier(
                                         Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "mythic_blackhand_damage"),
-                                        9.5, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
+                                        10.0, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
                                 .add(Attributes.ATTACK_SPEED, new AttributeModifier(
                                         Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "mythic_blackhand_speed"),
-                                        -2.85, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
+                                        -2.70, AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND)
                                 .build())
                         .component(DataComponents.WEAPON, new Weapon(1))
                         .fireResistant(), RelicType.BLOODFANG_MACE)));

@@ -1,6 +1,7 @@
 package com.relicbound.mixin;
 
 import com.relicbound.RelicboundMod;
+import com.relicbound.util.ProgressionGuard;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -32,8 +33,9 @@ public class KitEditItemPickupMixin {
             at = @At("HEAD"), cancellable = true)
     private void relicbound$blockLockedPickup(Player player, CallbackInfo callbackInfo) {
         if (player instanceof ServerPlayer serverPlayer
-                && RelicboundMod.DUELS != null
-                && RelicboundMod.DUELS.isPickupLocked(serverPlayer)) {
+                && ((RelicboundMod.DUELS != null
+                        && RelicboundMod.DUELS.isPickupLocked(serverPlayer))
+                    || ProgressionGuard.isInTestRange(serverPlayer.getUUID()))) {
             callbackInfo.cancel();
         }
     }

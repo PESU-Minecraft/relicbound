@@ -50,6 +50,7 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Enemy;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -843,7 +844,13 @@ public class RelicManager {
         return false;
     }
 
+    private static boolean isInTestRange(ServerPlayer player) {
+        return player != null && RelicboundMod.TEST_RANGE != null
+                && RelicboundMod.TEST_RANGE.isInTestRange(player);
+    }
+
     public boolean isLoadoutValid(Player player) {
+        if (player instanceof ServerPlayer sp && isInTestRange(sp)) return true;
         return LoadoutRules.isValid(countCombatRelics(player), countUtilityRelics(player));
     }
 
@@ -1097,14 +1104,17 @@ public class RelicManager {
 
     public boolean craftRelic(MinecraftServer server, ServerPlayer player, RelicType type) {
         RelicboundState state = RelicboundMod.STATE;
-        if (!state.areRelicsUnlocked(RelicboundMod.CONFIG)) {
+        boolean inTestRange = isInTestRange(player);
+        if (!inTestRange && !state.areRelicsUnlocked(RelicboundMod.CONFIG)) {
             player.sendSystemMessage(Component.literal("[Relics] Relics are still in grace period ("
                             + state.remainingGraceMinutes(RelicboundMod.CONFIG) + "m left).")
                     .withStyle(ChatFormatting.RED), true);
             return false;
         }
         if (type == null) return false;
-        boolean uniqueCheck = !RelicboundMod.CONFIG.personalRelics && type != RelicType.ARCHITECT_SCEPTER;
+        boolean uniqueCheck = !inTestRange
+                && !RelicboundMod.CONFIG.personalRelics
+                && type != RelicType.ARCHITECT_SCEPTER;
         if (uniqueCheck && state.relicOwners.containsKey(type.id)) {
             player.sendSystemMessage(Component.literal("[Relics] " + type.displayName + " is already claimed. Pick another relic.")
                     .withStyle(ChatFormatting.RED), true);
@@ -1128,7 +1138,9 @@ public class RelicManager {
                     .withStyle(ChatFormatting.RED), true);
             return false;
         }
-        boolean uniqueCheck = !RelicboundMod.CONFIG.personalRelics && type != RelicType.ARCHITECT_SCEPTER;
+        boolean uniqueCheck = !isInTestRange(player)
+                && !RelicboundMod.CONFIG.personalRelics
+                && type != RelicType.ARCHITECT_SCEPTER;
         if (uniqueCheck && state.relicOwners.containsKey(type.id)) {
             player.sendSystemMessage(Component.literal("[Relics] " + type.displayName + " is already claimed. Pick another relic.")
                     .withStyle(ChatFormatting.RED), true);
@@ -1142,13 +1154,15 @@ public class RelicManager {
     public ItemStack awardSpecificRelic(MinecraftServer server, ServerPlayer winner, RelicType chosen) {
         RelicboundState state = RelicboundMod.STATE;
         boolean isScepter = (chosen == RelicType.ARCHITECT_SCEPTER);
-        if (!RelicboundMod.CONFIG.personalRelics && !isScepter && state.relicOwners.containsKey(chosen.id)) {
+        boolean inTestRange = isInTestRange(winner);
+        if (!inTestRange && !RelicboundMod.CONFIG.personalRelics && !isScepter
+                && state.relicOwners.containsKey(chosen.id)) {
             return ItemStack.EMPTY;
         }
         ItemStack stack = createRelicStack(chosen, winner.getName().getString());
         // Personal mode is not server-unique: writing ownership records there
         // would leave stale entries that look reclaimed if the mode is toggled.
-        if (!isScepter && !RelicboundMod.CONFIG.personalRelics) {
+        if (!inTestRange && !isScepter && !RelicboundMod.CONFIG.personalRelics) {
             state.relicOwners.put(chosen.id, new RelicboundState.OwnerRecord(
                     winner.getUUID(), winner.getName().getString(), getRelicUid(stack), System.currentTimeMillis()));
             state.save(server);
@@ -1305,6 +1319,32 @@ public class RelicManager {
                 continue;
             }
             boolean inMatchOrTourney = isInDuelOrTourney(player);
+            boolean inTestRange = isInTestRange(player);
+
+            // Any stamped test item that somehow escaped the range is stripped
+            // from regular players as defense-in-depth.
+            if (!inTestRange && RelicboundMod.TEST_RANGE != null) {
+                boolean leaked = false;
+                Inventory inv = player.getInventory();
+                for (int i = 0; i < inv.getContainerSize(); i++) {
+                    if (RelicTestRangeManager.isTestItem(inv.getItem(i))) {
+                        leaked = true;
+                        break;
+                    }
+                }
+                if (!leaked && player.containerMenu != null
+                        && RelicTestRangeManager.isTestItem(player.containerMenu.getCarried())) {
+                    leaked = true;
+                }
+                if (leaked) {
+                    ProgressionGuard.beginInventorySwap(player.getUUID());
+                    try {
+                        RelicboundMod.TEST_RANGE.stripTestItems(player);
+                    } finally {
+                        ProgressionGuard.endInventorySwap(player.getUUID());
+                    }
+                }
+            }
 
             // 1. Enforce No Ender Chest storage for Relics — including relics
             // nested inside shulker boxes/bundles. Tournament participants are NOT
@@ -1313,7 +1353,11 @@ public class RelicManager {
             var ender = player.getEnderChestInventory();
             for (int i = 0; i < ender.getContainerSize(); i++) {
                 ItemStack s = ender.getItem(i);
-                if (getRelicType(s) != null || containsRelic(s, 0)) {
+                if (RelicTestRangeManager.isTestItem(s)) {
+                    ender.setItem(i, ItemStack.EMPTY);
+                    continue;
+                }
+                if (!inTestRange && (getRelicType(s) != null || containsRelic(s, 0))) {
                     ender.setItem(i, ItemStack.EMPTY);
                     if (!player.getInventory().add(s)) {
                         player.drop(s, false);
@@ -1323,51 +1367,54 @@ public class RelicManager {
                 }
             }
 
-            // 2. Track live ownership & enforce the anti-dupe fingerprint.
-            // The recursive scan includes shulker boxes, bundles, and Traveler's
-            // Backpack components so relics cannot bypass the ledger one layer down.
-            // One shared budget per player sweep guards against malformed bundles.
-            int[] visitedStacks = {0};
-            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                ItemStack invStack = player.getInventory().getItem(i);
-                int result = scanRelicStack(invStack, 0, true,
-                        (stack, depth, owned) ->
-                                checkRelicStack(player, stack, depth, owned, seenUidsThisTick, now, dirty),
-                        visitedStacks);
-                if ((result & BackpackSupport.REMOVE) != 0) {
-                    player.getInventory().setItem(i, ItemStack.EMPTY);
+            if (!inTestRange) {
+                // 2. Track live ownership & enforce the anti-dupe fingerprint.
+                // The recursive scan includes shulker boxes, bundles, and Traveler's
+                // Backpack components so relics cannot bypass the ledger one layer down.
+                // One shared budget per player sweep guards against malformed bundles.
+                int[] visitedStacks = {0};
+                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                    ItemStack invStack = player.getInventory().getItem(i);
+                    int result = scanRelicStack(invStack, 0, true,
+                            (stack, depth, owned) ->
+                                    checkRelicStack(player, stack, depth, owned, seenUidsThisTick, now, dirty),
+                            visitedStacks);
+                    if ((result & BackpackSupport.REMOVE) != 0) {
+                        player.getInventory().setItem(i, ItemStack.EMPTY);
+                    }
+                }
+
+                // 2b. Worn and placed Traveler's Backpack inventories. Placed backs
+                // are limited to loaded chunks around online players (see bridge doc).
+                // Everything in the worn backpack belongs to this player, including
+                // nested shulkers/bundles. A placed backpack is world storage, so it
+                // is validated but never allowed to silently transfer ownership.
+                BackpackSupport.ItemVisitor wornVisitor = stack ->
+                        scanRelicStack(stack, 0, true,
+                                (nested, depth, owned) ->
+                                        checkRelicStack(player, nested, depth, owned, seenUidsThisTick, now, dirty),
+                                visitedStacks);
+                BackpackSupport.ItemVisitor placedVisitor = stack ->
+                        scanRelicStack(stack, 0, false,
+                                (nested, depth, owned) ->
+                                        checkRelicStack(player, nested, depth, owned, seenUidsThisTick, now, dirty),
+                                visitedStacks);
+                BackpackSupport.scanWorn(player, wornVisitor);
+                BackpackSupport.scanPlacedNear(player, scannedBackpacks, scannedBackpackChunks, placedVisitor);
+
+                // 2c. Secret anvil reskins + provenance/kill lore. Runs after the
+                // anti-dupe pass so a stolen Mythic already carries its new history.
+                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+                    ItemStack held = player.getInventory().getItem(i);
+                    RelicType heldType = getRelicType(held);
+                    if (heldType == null) continue;
+                    syncRelicCosmeticsAndLore(held, heldType, isMythicStack(held), player, inMatchOrTourney);
                 }
             }
 
-            // 2b. Worn and placed Traveler's Backpack inventories. Placed backs
-            // are limited to loaded chunks around online players (see bridge doc).
-            // Everything in the worn backpack belongs to this player, including
-            // nested shulkers/bundles. A placed backpack is world storage, so it
-            // is validated but never allowed to silently transfer ownership.
-            BackpackSupport.ItemVisitor wornVisitor = stack ->
-                    scanRelicStack(stack, 0, true,
-                            (nested, depth, owned) ->
-                                    checkRelicStack(player, nested, depth, owned, seenUidsThisTick, now, dirty),
-                            visitedStacks);
-            BackpackSupport.ItemVisitor placedVisitor = stack ->
-                    scanRelicStack(stack, 0, false,
-                            (nested, depth, owned) ->
-                                    checkRelicStack(player, nested, depth, owned, seenUidsThisTick, now, dirty),
-                            visitedStacks);
-            BackpackSupport.scanWorn(player, wornVisitor);
-            BackpackSupport.scanPlacedNear(player, scannedBackpacks, scannedBackpackChunks, placedVisitor);
-
-            // 2c. Secret anvil reskins + provenance/kill lore. Runs after the
-            // anti-dupe pass so a stolen Mythic already carries its new history.
-            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                ItemStack held = player.getInventory().getItem(i);
-                RelicType heldType = getRelicType(held);
-                if (heldType == null) continue;
-                syncRelicCosmeticsAndLore(held, heldType, isMythicStack(held), player, inMatchOrTourney);
-            }
-
-            // 3. Passives + tradeoffs (loadout-aware)
-            boolean allowed = isLoadoutValid(player);
+            // 3. Passives + tradeoffs (loadout-aware). Test-range copies are
+            // exempt from the 1C+1U cap and server-unique ledger checks.
+            boolean allowed = inTestRange || isLoadoutValid(player);
             if (allowed) {
                 if (getRelicType(player.getMainHandItem()) == RelicType.ARCHITECT_SCEPTER) {
                     player.addEffect(new MobEffectInstance(MobEffects.HASTE, 40, 1, true, false, true));

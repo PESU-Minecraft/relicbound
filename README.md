@@ -169,13 +169,13 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
 
 | Relic | Role | Signature |
 | --- | --- | --- |
-| Arcanite Reaper | Weapon | Two-Handed: Storm Charge (0–5, Mythic 6), 120° Arcing Cleave sweetspot, 4t Chain Tempest (10b, no Slowness), Mythic Afterstorm |
-| Phantom Blade | Weapon | Two-Handed: 2D Ambush + Focus/Sever, 5t Shadow Blink behind target (3t materialise lock), 4s Snapback, ≥135° turn-out flank, Flicker |
-| Blackhand | Weapon | Two-Handed: 3-hit Cinder fuse (+10% Maim risk), Molten Vault + Seismic Slam (4.5b, 1.8b vertical, 9t recovery), fireless fissure |
-| Soulreaper Bow | Weapon | Two-Handed bow: draw rhythm (snap/full/perfect Soul Marks, 1.5s Glow, 50% cross-archer), 8t Soul Piercer (wall 0.55×, obsidian stop, 60% shield block), Repulse |
-| Dawnbreaker | Weapon | Two-Handed: 3rd-hit Radiant Brand ally heal, 8s Sunspire (4.5b ramping Sunburn 1→3, no Blindness), Recall 35%, 3-hit Desecrate +4s |
-| Whisperwind | Weapon | Two-Handed: 1.2b dead zone, horizontal Momentum, 6t spear throw entity/terrain pin + zip (step-assist), impale 35% refund |
-| Blight Scythe | Weapon | Two-Handed: ≥2.2b tip Blight, Execute 25%→37% (8.0 boss cap), boomerang return-only heal (cap 4.0), advancing catch 35% |
+| Arcanite Reaper | Weapon | Two-Handed: Storm Charge (0–3, Mythic 0–4), 120° Arcing Cleave (4.0b/4.5b, +3.0/+3.5), 2t 10b Chain Tempest (3 targets / 4 Mythic, no Slowness), Mythic 3s Afterstorm |
+| Phantom Blade | Weapon | Two-Handed: 4t Shadow Blink behind target (9b/6.5b; Mythic 10.5b/8b), Shadow Strike +3.5/+4.5, 4s Snapback, kill 2.5s Speed I + 40% refund (Mythic 3.5s/60%), Mythic Judgement Slash + Cut Scar |
+| Blackhand | Weapon | Two-Handed: 3-hit Cinder (Mythic 2) 0.3s fuse 4.0/4.5 in 2.8b/3.2b, Molten Vault 13s/11s + Seismic Slam 4.0/5.0 in 4.5b/5.0b, 3b headroom, fireless Fissure |
+| Soulreaper Bow | Weapon | Two-Handed bow: full-draw marks 6s/8s, 2nd mark detonates 2.5 AP (3.5 Mythic) + bounces 1.25/1.75, 6t Soul Piercer 14s/12s (28b/34b, 5.0/6.0 + 2.0/2.5 per mark, wall 0.55×, obsidian stop, 60% shield block), Repulse, Mythic Licht Regen |
+| Dawnbreaker | Weapon | Two-Handed: 3rd-hit Radiant Strike (+2.5 + 2.5 burst, ally heal 4.0/self 1.5, Smite +4.0), 8s Sunspire 4.5b ramping Sunburn 1→3, recall 35%, 3-hit shatter +4s |
+| Whisperwind | Weapon | Two-Handed: Tailwind 0–3 (+0.6/+3% per stack), 3t Skyward Javelin (18b, pin 2s/2.5s) + zip, 3.5 armor-piercing impale + 35% refund, 10s cooldown |
+| Blight Scythe | Weapon | Two-Handed: ≥2.0b tip +1.5 Blight, Execute 25%→37% (2.5/3.5/4.5/5.5, 7.0 boss cap), 10s Reaping Boomerang (2.5 out / 1.0 apex / 3.5 AP return), return heal cap 4.0, 25% catch refund |
 | Forgeheart | Utility | Fells up to 32 logs, auto-smelts iron/copper/gold (Silk/Fortune aware) |
 | Architect's Scepter | Tool | Free in Competitor quest; rebuyable; no loadout slot |
 | Zephyr Boots | Utility | Speed, no fall damage, double-jump, Updraft (Shift+R) |
@@ -209,11 +209,22 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   curses were removed from the entire roster. Defensive stats are now clean and
   PvP balance comes from tuned attack speed and ability numbers instead.
 - **Reconciled tuning defaults:** `relics.json` ships Arcanite Reaper 9s/8s,
-  Phantom Blade 8s/7s, Blackhand 14s/12s, Soulreaper Bow 14s/12s, Dawnbreaker
-  20s/20s, Whisperwind 12s/12s and Blight Scythe 9s/9s (base/Mythic ability
+  Phantom Blade 8s/7s, Blackhand 13s/11s, Soulreaper Bow 14s/12s, Dawnbreaker
+  18s/18s, Whisperwind 10s/10s and Blight Scythe 10s/10s (base/Mythic ability
   cooldowns), with all damage, timing and range values data-driven and
   reloadable via `/relic reload`.
 - **1 Combat + 1 Utility** relic loadout; the Scepter is exempt.
+- **Relic Codex & Weapon Test Range:** `/relic guide` (or `/relics guide`)
+  opens the visual Relic Codex with icons, Base / Mythic toggle, exact stats,
+  rules and leaderboard; `/relic info <id>` opens it focused on one relic.
+  `/relics test` snapshots your survival state and teleports you to a private
+  isolated island in `relicbound:parkour` (1,024 blocks apart) with 3 training
+  dummies, a protected-floor build pad, and test copies of every relic
+  (Base/Mythic). Test items are stamped with `relicbound_test_item` and can
+  never be dropped, picked up, stored, or carried back to survival; `/relics
+  test leave` (or the Leave hotbar item) restores your exact pre-test
+  inventory and position. Vanilla progression, quests and PvP/Parkour commands
+  are paused while inside the test range.
 - Relic AoE abilities are **ally-safe** and **line-of-sight checked**: they
   never damage party members, trusted players, or the wielder, and never reach
   through solid walls. The Soul Piercer beam is the deliberate exception: it
@@ -226,13 +237,13 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   and **Fortune** scales the smelted ingot count with vanilla ore bonus rolls.
   Hold sneak to mine normally. It counts as your Utility slot and mines 22%
   slower than dedicated netherite tools.
-- **Whisperwind** is a two-handed spear: hits inside 1.2b are a
-  0-bonus dead zone, while horizontal Momentum (up to 3 stacks, ignoring fall
-  and Zephyr burst) powers the counter-thrust. Press `R` for a 6-tick windup
-  throw that pins entities (1.5s) or terrain (2.5s); press `R` again to zip to
-  it with a 1-block step-assist, refunding 35% cooldown on an entity impale.
-  Whiffs floor at 3s, pure escapes (>8b from hostiles) keep the full 12s, and
-  snares/cobwebs or ≥4.0 damage interrupt the zip.
+- **Whisperwind** is a two-handed spear: Tailwind Momentum (0–3 stacks, +0.6
+  damage and +3% speed per stack) powers melee without a dead zone. Press `R`
+  (10s cooldown) for a 3-tick windup Skyward Javelin (18b) that pins entities
+  2.0s or terrain 2.5s; press `R` again to zip to it with a 1-block
+  step-assist, dealing 3.5 armor-piercing damage and refunding 35% cooldown on
+  an entity impale (20% on combat terrain). Whiffs floor at 3s, and
+  cobwebs/Slowness II or ≥4.0 damage interrupt the zip.
 - **Zephyr Boots** trigger **Updraft on `Shift + R`** as well as `R`, even while
   a Combat Relic is in your main hand.
 - Base relics are **personal** (`personalRelics = true`), so every player can
@@ -360,7 +371,8 @@ server-approved map/claims setup.
 4. Start the client or server.
 
 The mod works on both the client and the dedicated server. The client entrypoint
-provides the HUD, Architect GUI, ghost preview, double-jump input, and quest book.
+provides the HUD, Architect GUI, ghost preview, double-jump input, quest book,
+and the visual Relic Codex screen.
 
 ## Launching & Configuring the Server
 
@@ -511,9 +523,12 @@ Perfection Legacy** (CC-BY-4.0) and recolored to the relic palette. See
 
 ### Players
 ```
-/relic guide                 In-game quick reference
-/relic info <name>           Exact relic kit and numbers
+/relic guide                 Visual Relic Codex (also /relics guide)
+/relic info <name>           Open the Codex focused on one relic
 /relic leaderboard           Boss MVPs, parkour records, tournament wins
+/relics test                 Enter your isolated weapon test island
+/relics test give <relic> [mythic]  Equip a test copy (no ownership claimed)
+/relics test leave           Restore your survival inventory and position
 /quests                      Open the quest book
 /quests eyes                 Eye checklist: collected vs missing + hints
 /quests unlockhint <eye_id>  Unlock one Eye hint for 1 Relic Shard

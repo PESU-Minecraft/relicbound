@@ -18,7 +18,7 @@ public enum RelicType {
             "stormcaller_axe",
             "Arcanite Reaper",
             "Standing next to your teammate is optional.",
-            "Two-Handed (no offhand) | Melee builds Storm Charge (0-3; Mythic 0-4, 10s decay) | Full charge: 120° Arcing Cleave +3.0 (+3.5 Mythic) | Press R: 2t 10b Chain Tempest 3.0 + 1.5/charge, no Slow",
+            "Two-Handed (no offhand) | Storm Charge 0–3 (resets after 10s out of combat) | Full charge: 120° Arcing Cleave, 4b, +3.0 bonus | [R] 9s: Chain Tempest 10b cone, up to 3 foes, 3.0 + 1.5/charge",
             () -> RelicboundItems.STORMCALLER_AXE,
             ChatFormatting.DARK_AQUA,
             true,
@@ -31,7 +31,7 @@ public enum RelicType {
             "phantom_blade",
             "Phantom Blade",
             "Marked present. Nowhere to be seen.",
-            "Two-Handed (no offhand) | Rear or post-Blink hits: Shadow Strike +3.5 (+4.5 Mythic) | Press R: 4t Shadow Blink 9b target / 6.5b forward (Mythic 10.5b / 8b), 4s Snapback | Kill: Speed I 2.5s + 40% refund (Mythic 3.5s / 60%)",
+            "Two-Handed (no offhand) | Rear or post-Blink hits: Shadow Strike +3.5 | [R] 8s: Shadow Blink 9b target / 6.5b forward, 4s Snapback | Kills: 2.5s Speed I + 40% cooldown refund",
             () -> RelicboundItems.PHANTOM_BLADE,
             ChatFormatting.DARK_PURPLE,
             true,
@@ -44,7 +44,7 @@ public enum RelicType {
             "bloodfang_mace",
             "Blackhand",
             "Hits harder than ISA-1 results.",
-            "Two-Handed (no offhand) | 3 hits (Mythic 2) brand Cinder -> 6t fuse blast 4.0 (5.0 Mythic) | Press R: Molten Vault 8b leap (3b headroom) -> 4.5b Seismic Slam 4.0 (Mythic 5.0b / 5.0) + Fissure",
+            "Two-Handed (no offhand) | Every 3 hits ignite Cinder (0.3s fuse blasts 4.0 in 2.8b) | [R] 13s: Molten Vault 8b leap (3b headroom) -> 4.0 slam in 4.5b + 7b slowing Fissure",
             () -> RelicboundItems.BLOODFANG_MACE,
             ChatFormatting.GOLD,
             true,
@@ -57,7 +57,7 @@ public enum RelicType {
             "soulreaper_bow",
             "Soulreaper Bow",
             "Goes through walls better than PESU Wi-Fi.",
-            "Two-Handed bow (no offhand) | Full-draw arrows apply 1 Soul Mark (6s; Mythic 8s) | 2nd mark detonates 3.0 (+4.0 Mythic) & bounces | Press R: 6t Soul Piercer 28b (34b), 6.0 (+7.0), 0.55x/wall, 60% shield block",
+            "Two-Handed bow (no offhand) | Full-draw shots apply Soul Mark 6s; 2nd mark detonates 2.5 AP + bounces 1.25 within 5b; close foes trigger Soul Repulse 12s | [R] 14s: Soul Piercer 28b beam, 5.0 + 2.0/mark, up to 2 walls",
             () -> RelicboundItems.SOULREAPER_BOW,
             ChatFormatting.LIGHT_PURPLE,
             true,
@@ -70,7 +70,7 @@ public enum RelicType {
             "dawnbreaker",
             "Dawnbreaker",
             "No ID card. No entry.",
-            "Two-Handed (no offhand) | 3rd hit Radiant Brand +2.5 + burst 2.5; heals ally 4.0 (self 1.5) | Press R: 6t plant 8s Sunspire 4.5b, entry cleanse, Slowness II, Sunburn | Right-click to recall (35%); 3 enemy hits shatter (+4s)",
+            "Two-Handed (no offhand) | Every 3rd hit triggers Radiant Strike (+2.5 + 2.5 burst, heals injured ally 4.0 or self 1.5), plus +4.0 Smite vs undead/bosses | [R] 18s: 8s Sunspire 4.5b, cleanse, Slowness II + Sunburn, right-click recall 35%",
             () -> RelicboundItems.DAWNBREAKER,
             ChatFormatting.GOLD,
             true,
@@ -83,7 +83,7 @@ public enum RelicType {
             "whisperwind",
             "Whisperwind",
             "Throw first, catch up later.",
-            "Two-Handed (no offhand) | Tailwind 0-3 stacks: +0.6 dmg/stack, +9% speed | Press R: 3t Skyward Javelin (18b) pins 2.0s entity / 2.5s terrain | R again to zip (1b step-assist); impale 35% refund",
+            "Two-Handed (no offhand) | Tailwind 0–3 stacks: +0.6 dmg and +3% speed per stack (max +9%) | [R] 10s: Skyward Javelin 18b, pins 2s entity / 2.5s terrain; R again to zip (3.5 armor-piercing impale + 35% refund)",
             () -> RelicboundItems.WHISPERWIND,
             ChatFormatting.AQUA,
             true,
@@ -96,7 +96,7 @@ public enum RelicType {
             "blight_scythe",
             "Blight Scythe",
             "Don't forget it comes back.",
-            "Two-Handed (no offhand) | Tip hits (>=2.0b) +1.5 & apply Blight (max 3) | Execute <25% (+4%/stack): 3.0 + 1.5/stack, 8.0 boss cap | Press R: 4t Reaping Boomerang, return-only heal up to 4.0, catch 30% refund",
+            "Two-Handed (no offhand) | Tip hits (2.0b+ reach) deal +1.5 and apply Blight (max 3) | Execute below 25% HP (+4%/stack): 2.5–5.5, 7.0 boss cap | [R] 10s: Reaping Boomerang (2.5 out, 1.0 apex, 3.5 AP Wither return, up to 4.0 heal, 25% catch refund)",
             () -> RelicboundItems.BLIGHT_SCYTHE,
             ChatFormatting.DARK_GREEN,
             true,
@@ -187,12 +187,12 @@ public enum RelicType {
         return itemSupplier.get();
     }
 
-    /** Backwards-compatible long description accessor. */
+    /** Backwards-compatible long description accessor (base stats only, never Mythic). */
     public String description() {
         return description;
     }
 
-    /** Backwards-compatible lore accessor (the cleaned detailed stats line). */
+    /** Backwards-compatible lore accessor (the cleaned detailed base stats line). */
     public String lore() {
         return description;
     }
@@ -213,130 +213,236 @@ public enum RelicType {
         };
     }
 
-    /** One-line, plain-English passive summary (tooltip 5-second rule). */
-    public String passiveSummary() {
+    /** Clean unlock path text for the Codex UI. */
+    public String unlockSummary() {
         return switch (this) {
-            case STORMCALLER_AXE -> "Melee builds Storm Charge; full charge Cleaves 120°.";
-            case PHANTOM_BLADE -> "Rear or post-Blink hits deal +3.5 (+4.5 Mythic).";
-            case BLOODFANG_MACE -> "3 hits (Mythic 2) brand Cinder; 6t fuse blast 4.0.";
-            case SOULREAPER_BOW -> "Full-draw arrows apply 1 Soul Mark; 2nd hit detonates.";
-            case DAWNBREAKER -> "3rd hit Radiant Brand +2.5 burst; heals ally 4.0.";
-            case WHISPERWIND -> "Tailwind 0-3: +0.6 dmg and +3% speed per stack.";
-            case BLIGHT_SCYTHE -> "Tip hits (2.0b+) +1.5 and Blight; Execute under 25%.";
-            case FORGEHEART -> "Axe fells trees; pickaxe auto-smelts ores.";
-            case ARCHITECT_SCEPTER -> "Right-click builds; middle-click picks blocks.";
-            case ZEPHYR_BOOTS -> "Speed I and no fall damage; double-jump Wind Dash.";
+            case ARCHITECT_SCEPTER -> "Quest reward: complete the Competitor quest (free; rebuyable if lost).";
+            default -> "Unlocked via Relic Shards, Bosses, or the Grand Tourney.";
         };
     }
 
-    /** One-line, plain-English R-active summary (without the "Press R:" prefix). */
-    public String activeSummary() {
+    /** Backwards-compatible base passive summary (never mentions Mythic). */
+    public String passiveSummary() {
+        return passiveSummary(false);
+    }
+
+    /** Plain-English passive summary; mythic=true shows only the Mythic variant's stats. */
+    public String passiveSummary(boolean mythic) {
+        if (mythic && hasRealMythic()) {
+            return switch (this) {
+                case STORMCALLER_AXE -> "0–4 Storm Charges; full charge Cleaves 4.5b (+3.5).";
+                case PHANTOM_BLADE -> "Shadow Strike deals +4.5 from behind or post-Blink.";
+                case BLOODFANG_MACE -> "Every 2 hits Cinder 4.5 blast + Slag Pool.";
+                case SOULREAPER_BOW -> "Full-draw marks last 8s; 2nd mark detonates 3.5.";
+                default -> "";
+            };
+        }
         return switch (this) {
-            case STORMCALLER_AXE -> "2t Chain Tempest: 10b cone, 3.0 + 1.5/charge, no Slow.";
-            case PHANTOM_BLADE -> "4t Shadow Blink behind target; 4s Snapback marker.";
-            case BLOODFANG_MACE -> "Vault up, then Seismic Slam 4.0 in 4.5b + Fissure.";
-            case SOULREAPER_BOW -> "6t Soul Piercer: 6.0 (+7.0), 28b, pierces walls.";
-            case DAWNBREAKER -> "Plant 8s Sunspire 4.5b; right-click to recall.";
-            case WHISPERWIND -> "3t Skyward Javelin; press R again to zip to it.";
-            case BLIGHT_SCYTHE -> "4t Reaping Boomerang; catch it for 30% refund.";
+            case STORMCALLER_AXE -> "Melee builds Storm Charge; full charge Cleaves 120°.";
+            case PHANTOM_BLADE -> "Rear or post-Blink hits deal +3.5 damage.";
+            case BLOODFANG_MACE -> "Every 3 hits ignite Cinder: 0.3s fuse, 4.0 blast.";
+            case SOULREAPER_BOW -> "Full-draw shots apply Soul Mark; 2nd mark detonates 2.5.";
+            case DAWNBREAKER -> "3rd hit Radiant Strike +2.5; heals ally 4.0 or self 1.5.";
+            case WHISPERWIND -> "Tailwind 0–3: +0.6 dmg and +3% speed per stack.";
+            case BLIGHT_SCYTHE -> "Tip hits +1.5 and Blight; Execute under 25%.";
+            case FORGEHEART -> "Axe fells trees; pickaxe auto-smelts ores.";
+            case ARCHITECT_SCEPTER -> "Right-click builds; middle-click picks blocks.";
+            case ZEPHYR_BOOTS -> "Speed I, no fall damage; double-jump Wind Dash.";
+        };
+    }
+
+    /** Backwards-compatible base R-active summary (never mentions Mythic). */
+    public String activeSummary() {
+        return activeSummary(false);
+    }
+
+    /** Plain-English R-active summary (without the "Press R:" prefix). */
+    public String activeSummary(boolean mythic) {
+        if (mythic && hasRealMythic()) {
+            return switch (this) {
+                case STORMCALLER_AXE -> "8s Chain Tempest: 4 foes + 3s Afterstorm (50%).";
+                case PHANTOM_BLADE -> "7s Shadow Blink + 0.3s Judgement + 3s Cut Scar.";
+                case BLOODFANG_MACE -> "11s Molten Vault: 5.0 slam in 5.0b + ring Fissure.";
+                case SOULREAPER_BOW -> "12s Soul Piercer 34b + 4s Licht Regen (3 arrows).";
+                default -> "";
+            };
+        }
+        return switch (this) {
+            case STORMCALLER_AXE -> "9s Chain Tempest: 10b cone, 3 foes, 60% chain.";
+            case PHANTOM_BLADE -> "8s Shadow Blink behind foe + 4s Snapback.";
+            case BLOODFANG_MACE -> "13s Molten Vault: leap 8b, 4.0 slam in 4.5b + Fissure.";
+            case SOULREAPER_BOW -> "14s Soul Piercer: 28b beam, 5.0 + 2.0/mark.";
+            case DAWNBREAKER -> "18s Sunspire 8s, 4.5b; right-click recalls (35%).";
+            case WHISPERWIND -> "10s Skyward Javelin 18b; R again to zip (35%).";
+            case BLIGHT_SCYTHE -> "10s Reaping Boomerang; catch it for 25% refund.";
             case FORGEHEART -> "No R active — Sneak to mine normally.";
-            case ARCHITECT_SCEPTER -> "Press R for radial build menu (shape/size/mode).";
-            case ZEPHYR_BOOTS -> "Press R or Shift+R for Updraft.";
+            case ARCHITECT_SCEPTER -> "R opens the radial build menu (shape/size/mode).";
+            case ZEPHYR_BOOTS -> "R or Shift+R casts Updraft.";
         };
     }
 
     /** One-line Mythic twist ONLY for the 4 real 1-of-1 Mythics. */
     public String mythicSummary() {
         return switch (this) {
-            case STORMCALLER_AXE -> "4 charges, +3.5 Cleave, 4-target Tempest, 3s Afterstorm.";
-            case PHANTOM_BLADE -> "7s Blink 10.5b, +4.5 Strike, 3.5s kill, 60% refund.";
-            case BLOODFANG_MACE -> "Cinder at 2 hits (5.0), 11s Vault, 5.0b Slam (5.0).";
-            case SOULREAPER_BOW -> "8s Marks, 11s 34b 7.0 Piercer + 3.0 wallbang splash.";
+            case STORMCALLER_AXE -> "0–4 charges, 4.5b Cleave +3.5, 4 foes, 3s Afterstorm.";
+            case PHANTOM_BLADE -> "7s Blink 10.5b/8b, +4.5 Strike, 3.5s kill, 60% refund.";
+            case BLOODFANG_MACE -> "2-hit Cinder 4.5 + Slag, 11s Vault, 5.0b Slam 5.0.";
+            case SOULREAPER_BOW -> "8s marks 3.5, 12s 34b Piercer 6.0 + 4s Licht.";
             default -> "";
         };
     }
 
-    /** Exact numbers/controls, revealed only while holding Shift. */
+    /** Backwards-compatible base detail list (never mentions Mythic). */
     public List<String> shiftDetails() {
+        return shiftDetails(false);
+    }
+
+    /**
+     * Exact numbers/controls, revealed only while holding Shift. The base
+     * variant never contains any Mythic stat; the Mythic variant contains only
+     * the Mythic item's own stats.
+     */
+    public List<String> shiftDetails(boolean mythic) {
         List<String> out = new ArrayList<>();
+        boolean realMythic = mythic && hasRealMythic();
+        if (realMythic) {
+            switch (this) {
+                case STORMCALLER_AXE -> {
+                    out.add("Cooldown: 8s • Mythic 1-of-1 • Two-Handed (no offhand)");
+                    out.add("");
+                    out.add("Storm Charge: 0–4 stacks; melee hits add 1; resets after 10s out of combat.");
+                    out.add("Full charge Arcing Cleave: 120°, 4.5b reach, +3.5 bonus damage.");
+                    out.add("Active [R] (8s): Chain Tempest hits up to 4 foes in a 10b cone for 3.0 + 1.5 per charge (60% chain).");
+                    out.add("3s Afterstorm grants a free recast that deals 50% of the Tempest primary.");
+                    out.add("No Tempest Slow or action lock; a full whiff refunds the entire cooldown.");
+                }
+                case PHANTOM_BLADE -> {
+                    out.add("Cooldown: 7s • Mythic 1-of-1 • Two-Handed (no offhand)");
+                    out.add("");
+                    out.add("Shadow Strike: rear hits or hits within 1.5s after Blink deal +4.5 damage.");
+                    out.add("Active [R] (7s): Shadow Blink behind your foe (10.5b target / 8b forward).");
+                    out.add("4s Snapback marker (0.1s recast). Adds a 0.3s delayed Judgement Slash (4.0 AP).");
+                    out.add("Snapback also leaves a 3s Cut Scar (1.0 AP).");
+                    out.add("Kill: 3.5s Speed I and 60% cooldown refund, floored at 2.5s.");
+                    out.add("Hostile Sunspire refuses Blink and adds a 2s cooldown penalty.");
+                }
+                case BLOODFANG_MACE -> {
+                    out.add("Cooldown: 11s • Mythic 1-of-1 • Two-Handed (no offhand)");
+                    out.add("");
+                    out.add("Every 2 hits ignite Cinder: a 0.3s fuse blasts for 4.5 in 3.2b (shield-blockable).");
+                    out.add("Detonation also leaves a burning Slag Pool.");
+                    out.add("Active [R] (11s): Molten Vault leaps 8b (needs 3b headroom) and slams for 5.0 in 5.0b.");
+                    out.add("The slam leaves a ring Fissure around the crater.");
+                    out.add("Facing shield halves slam damage. Zephyr Boots Updraft cancels Vault for a 50% refund.");
+                }
+                case SOULREAPER_BOW -> {
+                    out.add("Cooldown: 12s • Mythic 1-of-1 • Two-Handed bow (no offhand)");
+                    out.add("");
+                    out.add("Full-draw shots (85%+) apply Soul Mark for 8s.");
+                    out.add("A 2nd mark detonates for 3.5 AP and bounces for 1.75 within 5b.");
+                    out.add("Close attackers within 4.5b trigger Soul Repulse (12s).");
+                    out.add("Active [R] (12s): Soul Piercer beam reaches 34b for 6.0 + 2.5 per mark.");
+                    out.add("Pierces up to 2 walls; wallbang splash deals 3.0 in 2.5b. Obsidian stops the beam.");
+                    out.add("Also fires 4s Licht Regen: 3 piercing arrows.");
+                }
+                default -> {
+                }
+            }
+            return out;
+        }
         switch (this) {
             case STORMCALLER_AXE -> {
-                out.add("Cooldown: 9s base / 8s Mythic • Two-Handed (no offhand)");
-                out.add("Storm Charge: 0-3 (Mythic 0-4); melee adds 1; resets after 10s out of combat.");
-                out.add("Arcing Cleave at full charge: 120°, 4.0b (Mythic 4.5b), +3.0 (+3.5 Mythic) in the same swing.");
-                out.add("R: 2t cast, 10b cone, 3 targets (Mythic 4), 3.0 + 1.5/charge, 60% chain falloff.");
-                out.add("No Tempest Slow or action lock; whiff refunds 100% cooldown.");
-                out.add("Mythic 3.0s Afterstorm recast deals 50% of the Tempest primary.");
+                out.add("Cooldown: 9s • Two-Handed (no offhand)");
+                out.add("");
+                out.add("Storm Charge: 0–3 stacks; melee hits add 1; resets after 10s out of combat.");
+                out.add("Full charge Arcing Cleave: 120° arc, 4b reach, +3.0 bonus damage.");
+                out.add("Active [R] (9s): Chain Tempest hits up to 3 foes in a 10b cone for 3.0 + 1.5 per charge (60% chain).");
+                out.add("A full whiff refunds the entire cooldown.");
+                out.add("Chain Tempest has no Slow and no action lock.");
             }
             case PHANTOM_BLADE -> {
-                out.add("Cooldown: 8s base / 7s Mythic • Two-Handed (no offhand)");
-                out.add("Shadow Strike: rear or 1.5s post-Blink hit adds +3.5 (+4.5 Mythic) in the same swing.");
-                out.add("R: 4t Shadow Blink, 9b target / 6.5b forward (Mythic 10.5b / 8b), lands 1.3b behind.");
-                out.add("4s Snapback marker (2t recast); hostile Sunspire refuses Blink (+2s penalty).");
-                out.add("Kill: Speed I 2.5s + 40% refund (Mythic 3.5s / 60%), floored at 2.5s.");
-                out.add("Mythic: 6t Judgement Slash (2.5b, 4.0 AP) + 3s Cut Scar (1.0 AP) on Snapback.");
+                out.add("Cooldown: 8s • Two-Handed (no offhand)");
+                out.add("");
+                out.add("Shadow Strike: rear hits or hits within 1.5s after Blink deal +3.5 damage.");
+                out.add("Active [R] (8s): Shadow Blink lands behind your foe (9b target / 6.5b forward).");
+                out.add("4s Snapback marker lets you recast after 0.1s to return.");
+                out.add("Kill: 2.5s Speed I and 40% cooldown refund, floored at 2.5s.");
+                out.add("Hostile Sunspire refuses Blink and adds a 2s cooldown penalty.");
             }
             case BLOODFANG_MACE -> {
-                out.add("Cooldown: 13s base / 11s Mythic • Two-Handed (no offhand)");
-                out.add("3 hits (Mythic 2) brand Cinder; 6t fuse blast 4.0 (5.0 Mythic) in 2.8b (3.2b).");
-                out.add("R: 5t Vault telegraph, 8b leap preview, 3.0b headroom; slam 4.5b/5.0b, 4.0/5.0, 1.8b vertical.");
-                out.add("Facing shield halves slam damage and zeros push/fire; no post-slam lock.");
-                out.add("Fissure 1.0 AP/10t, Slowness I, no fire; Zephyr Updraft cancels Vault for 50% refund.");
-                out.add("Mythic adds a Slag Pool on detonation and a ring Fissure around the crater.");
+                out.add("Cooldown: 13s • Two-Handed (no offhand)");
+                out.add("");
+                out.add("Every 3 hits ignite Cinder: a 0.3s fuse blasts for 4.0 in 2.8b (shield-blockable).");
+                out.add("Active [R] (13s): Molten Vault leaps 8b (needs 3b headroom) and slams for 4.0 in 4.5b.");
+                out.add("The slam leaves a 7b slowing Fissure. A facing shield halves slam damage.");
+                out.add("Fissure pulses 1.0 damage every 0.5s with Slowness I and no fire.");
+                out.add("Zephyr Boots Updraft cancels Vault for a 50% cooldown refund.");
             }
             case SOULREAPER_BOW -> {
-                out.add("Cooldown: 13s base / 11s Mythic • Two-Handed bow (no offhand)");
-                out.add("Full-draw arrows (>=85%) apply 1 Soul Mark (6s; Mythic 8s, 1.5s Glow, 2s Wither).");
-                out.add("2nd mark detonates 3.0 (4.0 Mythic) AP and bounces 1.5 (2.0) within 5b.");
-                out.add("R: 6t Soul Piercer windup, 28b (34b), 6.0 (7.0) + 2.5 (3.0)/mark, 0.55x/wall (max 2).");
-                out.add("Shields block 60%; obsidian stops; wallbang splash 2.5 (3.0); Mythic Licht Regen x3.");
+                out.add("Cooldown: 14s • Two-Handed bow (no offhand)");
+                out.add("");
+                out.add("Full-draw shots (85%+) apply Soul Mark for 6s.");
+                out.add("A 2nd mark detonates for 2.5 AP and bounces for 1.25 within 5b.");
+                out.add("Close attackers within 4.5b trigger Soul Repulse (12s) for 1.0 damage.");
+                out.add("Active [R] (14s): Soul Piercer beam reaches 28b for 5.0 + 2.0 per mark.");
+                out.add("Pierces up to 2 walls; each wall weakens the beam. Obsidian stops it.");
+                out.add("Shields block 60% of Soul Piercer damage.");
             }
             case DAWNBREAKER -> {
                 out.add("Cooldown: 18s • Two-Handed (no offhand)");
-                out.add("3rd hit Radiant Brand: +2.5 in swing, 2.5 burst; heals ally 4.0 or self 1.5.");
-                out.add("Smite: +4.0 on undead/bosses; qualifying hit gate 85% and 8t.");
-                out.add("R: 6t Sunspire windup, 8s active 4.5b; entry cleanse, ally +2 dmg/+1 armor, bearer +1 armor.");
-                out.add("Enemies: 1.5s Slowness II + Glowing, ramping Sunburn 1/2/3 each second.");
-                out.add("Right-click to recall (35% refund + 60t Speed I); 3 enemy hits shatter (+4s cooldown).");
+                out.add("");
+                out.add("Every 3rd hit triggers Radiant Strike: +2.5 in the swing and a 2.5 burst in 2.5b.");
+                out.add("Radiant Strike heals an injured ally for 4.0 or self for 1.5.");
+                out.add("Smite adds +4.0 damage vs undead and bosses.");
+                out.add("Active [R] (18s): Plants an 8s Sunspire (4.5b radius, 0.3s windup).");
+                out.add("Entry cleanses allies; allies gain +2 damage and +1 armor.");
+                out.add("Enemies suffer Slowness II + Glowing and ramping Sunburn (1/2/3 each second).");
+                out.add("Right-click recalls for a 35% refund + 3s Speed I; 3 enemy hits shatter it (+4s cooldown).");
             }
             case WHISPERWIND -> {
                 out.add("Cooldown: 10s • Two-Handed (no offhand)");
-                out.add("Tailwind 0-3: +0.6 dmg and +3% speed per stack (speed capped at +9%).");
-                out.add("R: 3t throw Skyward Javelin (18b, 8t flight); entity pin 2.0s / terrain 2.5s.");
-                out.add("R again: zip to javelin (1b step-assist); impale 3.5 + 35% cooldown refund.");
-                out.add(">=4.0 damage or cobweb/Slowness II interrupts zip; Better Combat range +0.55b.");
-                out.add("No 3rd-hit teleport or melee dead zone; zipping is always player-driven.");
+                out.add("");
+                out.add("Tailwind stacks 0–3: each stack gives +0.6 damage and +3% speed (max +9%).");
+                out.add("Active [R] (10s): Throws a Skyward Javelin up to 18b.");
+                out.add("Pins entities for 2s and terrain for 2.5s; press R again to zip to it.");
+                out.add("Zip impales for 3.5 armor-piercing damage and refunds 35% cooldown.");
+                out.add("Taking 4.0+ damage or Slowness II interrupts the zip.");
             }
             case BLIGHT_SCYTHE -> {
-                out.add("Cooldown: 9s • Two-Handed (no offhand)");
-                out.add("Tip hits (>=2.0b eye-to-AABB) add +1.5 in the same swing and 1 Blight (max 3).");
-                out.add("Harvest Execute under 25% (+4%/stack): 3.0 + 1.5/stack, 8.0 boss cap, 1.5s ICD.");
-                out.add("R: 4t windup -> 9t outbound 3.5 -> 5t apex 1.5 -> accelerating return 4.5 AP.");
-                out.add("Return applies Wither and Blight; return-only heal 1.5 + 0.75/extra (cap 4.0).");
-                out.add("Catch within 1.6b for a flat 30% refund; early R at apex recalls at 1.5x speed.");
+                out.add("Cooldown: 10s • Two-Handed (no offhand)");
+                out.add("");
+                out.add("Tip hits (2.0b+ reach) deal +1.5 damage and apply Blight (max 3).");
+                out.add("Harvest Execute below 25% HP (+4% per stack) deals 2.5–5.5, capped at 7.0 vs bosses (1.5s cooldown per target).");
+                out.add("Active [R] (10s): Reaping Boomerang deals 2.5 out and 1.0 at the apex.");
+                out.add("On return it deals 3.5 AP damage, applies Wither, and heals up to 4.0.");
+                out.add("Catch it on return for a 25% refund; pressing R at the apex recalls it faster.");
             }
             case FORGEHEART -> {
                 out.add("No ability cooldown • Utility Relic (1 Combat + 1 Utility cap)");
+                out.add("");
                 out.add("Axe: fells connected trees up to 32 logs.");
                 out.add("Pickaxe: auto-smelts iron, copper, and gold ore drops.");
                 out.add("Sneak: mine normally (disables fell tree and auto-smelt).");
             }
             case ARCHITECT_SCEPTER -> {
-                out.add("Builder tool: does not count toward weapon or utility limit.");
-                out.add("Right-Click: Build • Press R: radial menu • Middle-Click: pick block.");
-                out.add("Radial menu: shape, size, mode (place/erase/replace), undo/redo, fill corners.");
+                out.add("Builder Tool • Free slot (does not count toward loadout limits)");
+                out.add("");
+                out.add("Right-click: Build.");
+                out.add("Press [R]: Radial build menu.");
+                out.add("Middle-click: Pick block.");
+                out.add("Radial menu: shapes, sizes, modes (place/erase/replace), undo/redo, corner fill.");
                 out.add("Free in the Competitor quest; rebuyable if lost.");
             }
             case ZEPHYR_BOOTS -> {
-                out.add("Cooldowns: Wind Dash 15s (double-jump) • Updraft 12s (R or Shift+R).");
-                out.add("Passive: Speed I + full fall-damage immunity.");
+                out.add("Cooldowns: Wind Dash 15s • Updraft 12s • Utility Relic");
+                out.add("");
+                out.add("Passive: Speed I and full fall-damage immunity.");
                 out.add("Double-jump in mid-air (release Space first) for Wind Dash.");
-                out.add("Updraft works with a combat relic in main hand; cancels Vault for 50% refund.");
-                out.add("Movement bursts share a 1.5s displacement lockout.");
+                out.add("Press [R] or [Shift+R] for Updraft.");
+                out.add("Updraft works while holding a combat relic and cancels Molten Vault for a 50% refund.");
+                out.add("Movement bursts share a 1.5s displacement cooldown.");
             }
         }
-        out.add("Controls: R ability • Shift+R boots/mode • J quests • M map/claims • V voice.");
-        out.add("Loadout cap: 1 Combat + 1 Utility • No Ender Chests.");
         return out;
     }
 
@@ -349,10 +455,10 @@ public enum RelicType {
      */
     public String mythicPerkLine() {
         return switch (this) {
-            case STORMCALLER_AXE -> "Mythic Perk: Two-Handed (no offhand) | Charges 0-4 | +3.5 Cleave | 4-target Tempest (3.0 + 1.5/charge) | 3s Afterstorm recast at 50%";
-            case PHANTOM_BLADE -> "Mythic Perk: Two-Handed (no offhand) | 7s Shadow Blink (10.5b / 8b forward) | Shadow Strike +4.5 | 3.5s Speed I + 60% refund | 6t Judgement Slash + 3s Cut Scar";
-            case BLOODFANG_MACE -> "Mythic Perk: Two-Handed (no offhand) | Cinder at 2 hits (5.0, 6t fuse, 3.2b blast) | 11s Vault | 5.0b Slam (5.0) | Slag Pool + 80t ring Fissure";
-            case SOULREAPER_BOW -> "Mythic Perk: Two-Handed bow (no offhand) | Marks last 8s | 11s Soul Piercer (34b, 7.0, 3.0/stack) | 3.0 wallbang splash | Licht Regen x3 arrows";
+            case STORMCALLER_AXE -> "Mythic Perk: Charges 0–4 | 120° Arcing Cleave 4.5b (+3.5) | [R] 8s 4-foe Chain Tempest | 3s Afterstorm free recast (50%)";
+            case PHANTOM_BLADE -> "Mythic Perk: [R] 7s Shadow Blink (10.5b / 8b) | Shadow Strike +4.5 | 3.5s Speed I + 60% refund | 0.3s Judgement Slash (4.0 AP) + 3s Cut Scar (1.0 AP)";
+            case BLOODFANG_MACE -> "Mythic Perk: Every 2 hits Cinder 4.5 in 3.2b + Slag Pool | [R] 11s Molten Vault 5.0 in 5.0b + ring Fissure";
+            case SOULREAPER_BOW -> "Mythic Perk: Marks 8s (3.5 AP, 1.75 bounce) | [R] 12s Soul Piercer 34b (6.0 + 2.5/mark) + 3.0 wallbang splash + 4s Licht Regen (3 arrows)";
             default -> "";
         };
     }
@@ -362,8 +468,8 @@ public enum RelicType {
         List<String> out = new ArrayList<>();
         out.add(flavor);
         out.add(description);
-        out.add("Passive: " + passiveSummary());
-        out.add("Press R: " + activeSummary());
+        out.add("Passive: " + passiveSummary(false));
+        out.add("Press R: " + activeSummary(false));
         out.add(tradeoff);
         out.add("1 Weapon + 1 Utility | No Ender Chests");
         return out;
@@ -374,9 +480,8 @@ public enum RelicType {
         List<String> out = new ArrayList<>();
         out.add("1-of-1 Server-Unique Mythic Relic");
         out.add(flavor);
-        out.add(description);
-        out.add("Passive: " + passiveSummary());
-        out.add("Press R: " + activeSummary());
+        out.add("Passive: " + passiveSummary(true));
+        out.add("Press R: " + activeSummary(true));
         if (hasRealMythic() && !mythicSummary().isEmpty()) {
             out.add("Mythic: " + mythicSummary());
         }
@@ -398,10 +503,10 @@ public enum RelicType {
         boolean realMythic = mythic && hasRealMythic();
         out.add(realMythic ? "MYTHIC • 1-of-1" : roleSummary());
         if (shiftDown) {
-            out.addAll(shiftDetails());
+            out.addAll(shiftDetails(realMythic));
         } else {
-            out.add("Passive: " + passiveSummary());
-            out.add("Press R: " + activeSummary());
+            out.add("Passive: " + passiveSummary(realMythic));
+            out.add("Press R: " + activeSummary(realMythic));
             if (realMythic && !mythicSummary().isEmpty()) {
                 out.add("Mythic: " + mythicSummary());
             }
@@ -418,8 +523,8 @@ public enum RelicType {
         List<Component> lore = new ArrayList<>();
         lore.add(Component.literal(flavor).withStyle(ChatFormatting.ITALIC, ChatFormatting.GRAY));
         lore.add(Component.literal(description).withStyle(ChatFormatting.YELLOW));
-        lore.add(Component.literal("Passive: " + passiveSummary()).withStyle(ChatFormatting.GRAY));
-        lore.add(Component.literal("Press R: " + activeSummary()).withStyle(ChatFormatting.AQUA));
+        lore.add(Component.literal("Passive: " + passiveSummary(false)).withStyle(ChatFormatting.GRAY));
+        lore.add(Component.literal("Press R: " + activeSummary(false)).withStyle(ChatFormatting.AQUA));
         lore.add(Component.literal(tradeoff).withStyle(ChatFormatting.RED));
         lore.add(Component.literal("1 Weapon + 1 Utility | No Ender Chests").withStyle(ChatFormatting.DARK_GRAY));
         return new ItemLore(lore);
@@ -435,9 +540,8 @@ public enum RelicType {
         lore.add(Component.literal("1-of-1 Server-Unique Mythic Relic")
                 .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
         lore.add(Component.literal(flavor).withStyle(ChatFormatting.ITALIC, ChatFormatting.GRAY));
-        lore.add(Component.literal(description).withStyle(ChatFormatting.YELLOW));
-        lore.add(Component.literal("Passive: " + passiveSummary()).withStyle(ChatFormatting.GRAY));
-        lore.add(Component.literal("Press R: " + activeSummary()).withStyle(ChatFormatting.AQUA));
+        lore.add(Component.literal("Passive: " + passiveSummary(true)).withStyle(ChatFormatting.GRAY));
+        lore.add(Component.literal("Press R: " + activeSummary(true)).withStyle(ChatFormatting.AQUA));
         if (hasRealMythic() && !mythicSummary().isEmpty()) {
             lore.add(Component.literal("Mythic: " + mythicSummary()).withStyle(ChatFormatting.LIGHT_PURPLE));
         }

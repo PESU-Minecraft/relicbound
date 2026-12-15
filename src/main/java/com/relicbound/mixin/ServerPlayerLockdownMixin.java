@@ -63,7 +63,7 @@ public abstract class ServerPlayerLockdownMixin {
     @Inject(method = "drop(Z)V", at = @At("HEAD"), cancellable = true)
     private void relicbound$blockDropAll(boolean dropAll, CallbackInfo callbackInfo) {
         ServerPlayer self = (ServerPlayer) (Object) this;
-        if (ProgressionGuard.isActionLocked(self)) {
+        if (ProgressionGuard.isDropLocked(self)) {
             ProgressionGuard.syncInventory(self);
             callbackInfo.cancel();
         }
@@ -75,7 +75,7 @@ public abstract class ServerPlayerLockdownMixin {
     private void relicbound$blockDropStack(ItemStack stack, boolean dropAround, boolean traceItem,
                                            CallbackInfoReturnable<ItemEntity> callbackInfo) {
         ServerPlayer self = (ServerPlayer) (Object) this;
-        if (ProgressionGuard.isActionLocked(self)) {
+        if (ProgressionGuard.isDropLocked(self)) {
             ProgressionGuard.syncInventory(self);
             callbackInfo.setReturnValue(null);
         }

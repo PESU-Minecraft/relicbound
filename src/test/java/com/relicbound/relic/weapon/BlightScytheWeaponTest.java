@@ -70,29 +70,29 @@ class BlightScytheWeaponTest {
     }
 
     // ------------------------------------------------------------------
-    // Execute damage curve 3.0 + 1.5/stack, boss cap 8.0, 1.5s ICD
+    // Execute damage curve 2.5 / 3.5 / 4.5 / 5.5, boss cap 7.0, 1.5s ICD
     // ------------------------------------------------------------------
 
     @Test
     void executeDamageCurveMatchesStackTable() {
-        assertEquals(3.0f, BlightScytheWeapon.executeDamageForStacks(0), EPS);
-        assertEquals(4.5f, BlightScytheWeapon.executeDamageForStacks(1), EPS);
-        assertEquals(6.0f, BlightScytheWeapon.executeDamageForStacks(2), EPS);
-        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(3), EPS);
-        assertEquals(3.0f, BlightScytheWeapon.executeDamageForStacks(-1), EPS);
-        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(10), EPS);
+        assertEquals(2.5f, BlightScytheWeapon.executeDamageForStacks(0), EPS);
+        assertEquals(3.5f, BlightScytheWeapon.executeDamageForStacks(1), EPS);
+        assertEquals(4.5f, BlightScytheWeapon.executeDamageForStacks(2), EPS);
+        assertEquals(5.5f, BlightScytheWeapon.executeDamageForStacks(3), EPS);
+        assertEquals(2.5f, BlightScytheWeapon.executeDamageForStacks(-1), EPS);
+        assertEquals(5.5f, BlightScytheWeapon.executeDamageForStacks(10), EPS);
     }
 
     @Test
-    void executeDamageIsCappedAtEightAgainstBosses() {
-        assertEquals(8.0f, BlightScytheWeapon.capExecuteDamage(12.0f, true, 8.0f), EPS);
-        assertEquals(8.0f, BlightScytheWeapon.capExecuteDamage(8.0f, true, 8.0f), EPS);
-        assertEquals(7.5f, BlightScytheWeapon.capExecuteDamage(7.5f, true, 8.0f), EPS);
-        assertEquals(12.0f, BlightScytheWeapon.capExecuteDamage(12.0f, false, 8.0f), EPS);
+    void executeDamageIsCappedAtSevenAgainstBosses() {
+        assertEquals(7.0f, BlightScytheWeapon.capExecuteDamage(12.0f, true, 7.0f), EPS);
+        assertEquals(7.0f, BlightScytheWeapon.capExecuteDamage(7.0f, true, 7.0f), EPS);
+        assertEquals(5.5f, BlightScytheWeapon.capExecuteDamage(5.5f, true, 7.0f), EPS);
+        assertEquals(12.0f, BlightScytheWeapon.capExecuteDamage(12.0f, false, 7.0f), EPS);
 
-        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(3, true, 8.0), EPS);
-        assertEquals(6.0f, BlightScytheWeapon.executeDamageForStacks(2, true, 8.0), EPS);
-        assertEquals(7.5f, BlightScytheWeapon.executeDamageForStacks(3, false, 8.0), EPS);
+        assertEquals(5.5f, BlightScytheWeapon.executeDamageForStacks(3, true, 7.0), EPS);
+        assertEquals(4.5f, BlightScytheWeapon.executeDamageForStacks(2, true, 7.0), EPS);
+        assertEquals(5.5f, BlightScytheWeapon.executeDamageForStacks(3, false, 7.0), EPS);
     }
 
     @Test
@@ -164,8 +164,8 @@ class BlightScytheWeaponTest {
     }
 
     @Test
-    void catchRefundIsFlatThirtyPercentWithoutAdvancingSplit() {
-        assertEquals(0.30, BlightScytheWeapon.catchRefundFraction(), EPS);
+    void catchRefundIsFlatTwentyFivePercentWithoutAdvancingSplit() {
+        assertEquals(0.25, BlightScytheWeapon.catchRefundFraction(), EPS);
     }
 
     @Test

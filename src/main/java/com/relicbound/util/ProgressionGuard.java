@@ -91,6 +91,21 @@ public final class ProgressionGuard {
         return PARKOUR_DIMENSION_ID.equals(dimensionId);
     }
 
+    /** True while this player has an active isolated test-range session. */
+    public static boolean isInTestRange(UUID id) {
+        return id != null && RelicboundMod.TEST_RANGE != null
+                && RelicboundMod.TEST_RANGE.isInTestRange(id);
+    }
+
+    /**
+     * Drops are blocked during action-locked sessions AND inside the test range,
+     * so test relics/config items can never be thrown out of the isolated island.
+     */
+    public static boolean isDropLocked(ServerPlayer player) {
+        return player != null
+                && (isActionLocked(player) || isInTestRange(player.getUUID()));
+    }
+
     public static boolean isParkourDimension(Identifier dimensionId) {
         return dimensionId != null && isParkourDimension(dimensionId.toString());
     }
@@ -121,7 +136,8 @@ public final class ProgressionGuard {
         Identifier dimensionId = player.level().dimension().identifier();
         return evaluateProgressionSuppression(isSwappingInventory(id), inKitEdit,
                 inBetting, spectating, inMatch, tournamentParticipant,
-                dimensionId == null ? null : dimensionId.toString());
+                dimensionId == null ? null : dimensionId.toString())
+                || isInTestRange(id);
     }
 
     /**

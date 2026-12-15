@@ -1177,20 +1177,27 @@ finishes count for best times; only completed tournament wins count for win tota
 All seven combat relics are **Two-Handed (no offhand)**; melee passives require a ≥85%
 full-charge swing and share an 8-tick per-attacker gate. `R` is Ability 2.
 
-* **Arcanite Reaper:** Storm Charge 0→5 (Mythic 6); 3+ charges → 120° Arcing Cleave with
-  2.2–4.0b outer sweetspot; `R` → 4t 10b Chain Tempest (no Slowness), Mythic Afterstorm.
-* **Phantom Blade:** rear Ambush +3 and Focus (3 stacks → +3.5); `R` → 5t Blink behind
-  target, 3t materialise lock, 4s Snapback; kills grant Flicker + refund.
-* **Blackhand:** 3 hits (Mythic 2) light Cinder brand; `R` → Molten Vault into 4.5b
-  Seismic Slam (1.8b vertical, 9t recovery), shield halves, ceilings refund.
-* **Soulreaper Bow:** full/perfect draw applies 1/2 Soul Marks; `R` → 8t Soul Piercer
-  (28b/34b, 0.55× per wall max 2, obsidian stops, shield blocks 60%); close Repulse.
-* **Dawnbreaker:** every 3rd hit Radiant Brand + ally heal 4.0; `R` → 8s 4.5b Sunspire
-  (ramping Sunburn, ally buffs, no Blindness, recall 35%, 3-hit Desecrate).
-* **Whisperwind:** 1.2b dead zone, horizontal Momentum ×3; `R` → 6t spear throw pins 1.5s
-  entity/2.5s terrain, `R` again to zip (step-assist), impale refunds 35%.
-* **Blight Scythe:** ≥2.2b tip Blight (max 3), Execute 25%→37% (8.0 boss cap); `R` →
-  boomerang with return-only heal (cap 4.0) and advancing-catch 35% refund.
+* **Arcanite Reaper:** Storm Charge 0→3 (Mythic 0→4); full charge → 120° Arcing Cleave
+  (4.0b/4.5b, +3.0/+3.5); `R` (9s/8s) → 2t 10b Chain Tempest, 3 targets (Mythic 4),
+  no Slowness; Mythic 3s Afterstorm.
+* **Phantom Blade:** rear / post-Blink Shadow Strike +3.5 (+4.5 Mythic); `R` (8s/7s) →
+  4t Shadow Blink behind target (9b/6.5b; Mythic 10.5b/8b), 4s Snapback; kill grants
+  2.5s Speed I + 40% refund (Mythic 3.5s/60%, 2.5s floor); Mythic Judgement Slash + Cut Scar.
+* **Blackhand:** 3 hits (Mythic 2) light Cinder (0.3s fuse 4.0/4.5 in 2.8b/3.2b); `R`
+  (13s/11s) → Molten Vault into 4.5b/5.0b Seismic Slam for 4.0/5.0 (1.8b vertical,
+  3b headroom), shield halves, ceilings refund; fireless Fissure.
+* **Soulreaper Bow:** full draw applies 1 Soul Mark (6s/8s); 2nd mark detonates 2.5 AP
+  (3.5 Mythic) + bounces 1.25/1.75; `R` (14s/12s) → 6t Soul Piercer (28b/34b,
+  5.0/6.0 + 2.0/2.5 per mark, 0.55× per wall max 2, obsidian stops, shield blocks 60%);
+  close Repulse; Mythic Licht Regen.
+* **Dawnbreaker:** every 3rd hit Radiant Strike (+2.5 + 2.5 burst, ally heal 4.0/self 1.5);
+  `R` (18s) → 8s 4.5b Sunspire (ramping Sunburn, ally buffs, recall 35%, 3-hit shatter).
+* **Whisperwind:** Tailwind 0→3 (+0.6 dmg / +3% speed per stack); `R` (10s) → 3t
+  Skyward Javelin (18b) pins 2s entity/2.5s terrain, `R` again to zip (step-assist),
+  3.5 armor-piercing impale refunds 35%.
+* **Blight Scythe:** ≥2.0b tip Blight (max 3), Execute 25%→37%
+  (2.5/3.5/4.5/5.5, 7.0 boss cap); `R` (10s) → boomerang (2.5 out / 1.0 apex / 3.5 AP
+  return), return-only heal (cap 4.0), 25% catch refund.
 * **Utility/tool (3):** Forgeheart (tree felling up to 32 logs + auto-smelt, sneak normal),
   Zephyr Boots (Speed I, no fall damage, Wind Dash double-jump, `Shift+R` Updraft), and
   Architect's Scepter (free Competitor tool, exempt from the 1C+1U slot, build GUI/undo).

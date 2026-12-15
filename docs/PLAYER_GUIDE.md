@@ -3,9 +3,11 @@
 Welcome to **PESU MC S4** — a Minecraft **26.2 / Fabric** survival season with hourly events,
 telegraphed Boss Raids, duels, parkour, tournaments, a Quest Book and ten custom Relics.
 
-This guide is the short version. In game, run **`/relic guide`** for the live reference and
-**`/relic info <name>`** for any relic's exact moves. Use **`/relic leaderboard`** to see boss
-MVPs, parkour records and tournament wins.
+This guide is the short version. In game, run **`/relic guide`** (or **`/relics guide`**) to open
+the visual **Relic Codex** with every relic's icon, Base / Mythic toggle, exact numbers, rules and
+leaderboard. **`/relic info <name>`** opens the Codex focused on that relic. Use
+**`/relic leaderboard`** to see boss MVPs, parkour records and tournament wins. Want to try every
+weapon safely? Run **`/relics test`** for your own isolated test island.
 
 ---
 
@@ -47,11 +49,11 @@ spam-clicking does not stack them. Press **`R`** for Ability 2.
 | --- | --- |
 | **Arcanite Reaper** | Melee hits bank Storm Charge (0–3; Mythic 0–4), resetting after 10s out of combat. At full charge, a 120° Arcing Cleave adds +3.0 (+3.5 Mythic) in the same swing. **`R`**: 2t 10b Chain Tempest — 3.0 + 1.5 per charge, 3 targets (Mythic 4), 60% chain falloff, no Slow or lock; a whiff refunds the cooldown. Mythic can recast a 3s Afterstorm for 50% damage. |
 | **Phantom Blade** | Rear hits or hits within 1.5s after Blink add +3.5 (+4.5 Mythic) Shadow Strike in the same swing. **`R`**: 4t Shadow Blink to a 9b target or 6.5b forward (Mythic 10.5b / 8b), landing 1.3b behind with a 4s Snapback marker. Kills grant 2.5s Speed I and a 40% Blink refund (Mythic 3.5s / 60%, 2.5s floor). Mythic adds a 6t Judgement Slash (2.5b, 4.0 AP) and a 3s Cut Scar (1.0 AP) on Snapback. |
-| **Blackhand** | 3 full-charge hits (Mythic 2) light a Cinder brand; a 6t fuse blasts for 4.0 (5.0 Mythic) inside 2.8b (3.2b). **`R`**: Molten Vault (5t telegraph, 8b leap preview, 3.0b headroom) → 4.5b/5.0b Seismic Slam for 4.0/5.0 with a 1.8b vertical envelope, plus a 7b fireless Fissure. A facing shield halves slam damage and cancels its push/fire; low ceilings refund Vault, and Zephyr Updraft cancels it for 50%. Mythic adds a Slag Pool and ring Fissure. |
-| **Soulreaper Bow** | Full-draw arrows apply 1 Soul Mark (6s; Mythic 8s, 1.5s Glow, 2s Wither). A second mark detonates for 3.0 AP (4.0 Mythic) and bounces to a nearby enemy for 1.5 (2.0); cross-archer detonations deal 50%. **`R`**: 6t Soul Piercer beam — 13s/11s cooldown, 28b (34b Mythic), 6.0 (7.0) plus 2.5 (3.0) per mark, 0.55× per wall (max 2 walls), obsidian stops it, shields block 60%, and wallbangs splash 2.5 (3.0). Close hits trigger Soul Repulse (12s). Mythic adds Licht Regen (3 piercing arrows). |
+| **Blackhand** | 3 full-charge hits (Mythic 2) light a Cinder brand; a 6t fuse blasts for 4.0 (4.5 Mythic) inside 2.8b (3.2b). **`R`**: Molten Vault (5t telegraph, 8b leap preview, 3.0b headroom) → 4.5b/5.0b Seismic Slam for 4.0/5.0 with a 1.8b vertical envelope, plus a 7b fireless Fissure. A facing shield halves slam damage and cancels its push/fire; low ceilings refund Vault, and Zephyr Updraft cancels it for 50%. Mythic adds a Slag Pool and ring Fissure. |
+| **Soulreaper Bow** | Full-draw arrows apply 1 Soul Mark (6s; Mythic 8s, 1.5s Glow, 2s Wither). A second mark detonates for 2.5 AP (3.5 Mythic) and bounces to a nearby enemy for 1.25 (1.75); cross-archer detonations deal 50%. **`R`**: 6t Soul Piercer beam — 14s/12s cooldown, 28b (34b Mythic), 5.0 (6.0) plus 2.0 (2.5) per mark, 0.55× per wall (max 2 walls), obsidian stops it, shields block 60%, and wallbangs splash 2.5 (3.0). Close hits trigger Soul Repulse (12s). Mythic adds Licht Regen (3 piercing arrows). |
 | **Dawnbreaker** | Every 3rd hit fires Radiant Brand: +2.5 in the swing plus a 2.5 burst, healing the lowest injured ally for 4.0 (self 1.5 if solo). Smite adds +4.0 against undead/bosses. **`R`**: 6t windup plants an 8s, 4.5b Sunspire (18s cooldown) that cleanses allies on entry (Wither/Poison/Blindness/Darkness/fire), grants allies +2 damage/+1 armor (+1 bearer armor), and hits enemies with 1.5s Slowness II + Glowing and ramping Sunburn 1/2/3 each second. Right-click the Sunspire to recall for a 35% refund and 60t Speed I; 3 enemy hits in 60t shatter it and add a 4s Broken Oath cooldown. |
-| **Whisperwind** | Tailwind builds 0–3 Momentum stacks: +0.6 damage and +3% speed per stack (speed capped at +9%). **`R`**: 3t windup throws the Skyward Javelin (18b) — pins entities 2.0s or terrain 2.5s (shield block falls back to terrain); press **`R`** again to zip to it with a 1-block step-assist. Entity impales deal 3.5 and refund 35%; combat terrain refunds 20%; whiffs floor the cooldown at 3s. Taking ≥4.0 damage or cobwebs/Slowness II interrupts the zip. Better Combat reach +0.55b; no 3rd-hit teleport and no melee dead zone. |
-| **Blight Scythe** | Tip hits (≥2.0b eye-to-hitbox) add +1.5 and apply Blight (max 3). Execute triggers under 25% HP (+4% per stack) for 3.0 + 1.5 per stack (8.0 boss cap, 1.5s ICD). **`R`**: 4t-windup Reaping Boomerang — 9t outbound, 5t apex, then an accelerating 4.5 AP return that applies Wither/Blight; return hits heal 1.5 + 0.75 per extra target (cap 4.0). Catching it within 1.6b refunds a flat 30%; pressing R at apex recalls early. |
+| **Whisperwind** | Tailwind builds 0–3 Momentum stacks: +0.6 damage and +3% speed per stack (speed capped at +9%). **`R`** (10s): 3t windup throws the Skyward Javelin (18b) — pins entities 2.0s or terrain 2.5s (shield block falls back to terrain); press **`R`** again to zip to it with a 1-block step-assist. Entity impales deal 3.5 armor-piercing damage and refund 35%; combat terrain refunds 20%; whiffs floor the cooldown at 3s. Taking ≥4.0 damage or cobwebs/Slowness II interrupts the zip. Better Combat reach +0.55b; no 3rd-hit teleport and no melee dead zone. |
+| **Blight Scythe** | Tip hits (≥2.0b eye-to-hitbox) add +1.5 and apply Blight (max 3). Execute triggers under 25% HP (+4% per stack) for 2.5 / 3.5 / 4.5 / 5.5 by stack (7.0 boss cap, 1.5s ICD). **`R`** (10s): 4t-windup Reaping Boomerang — 9t outbound (2.5), 5t apex (1.0), then an accelerating 3.5 AP return that applies Wither/Blight; return hits heal 1.5 + 0.75 per extra target (cap 4.0). Catching it within 1.6b refunds a flat 25%; pressing R at apex recalls early. |
 
 ### Three utility / tool relics
 
@@ -87,15 +89,32 @@ spam-clicking does not stack them. Press **`R`** for Ability 2.
 | `C` | Hold to zoom (Zoomify); rebind in Controls if it conflicts. |
 
 ```text
-/relic guide                 In-game quick reference
-/relic info <name>           Exact relic kit and numbers
+/relic guide                 Visual Relic Codex (also /relics guide)
+/relic info <name>           Open the Codex focused on one relic
 /relic leaderboard           Boss MVPs, parkour records, tournament wins
+/relics test                 Enter your isolated weapon test island
+/relics test give <relic> [mythic]  Equip a test copy (no ownership claimed)
+/relics test leave           Restore your survival inventory and position
 /relic status                Active event + timer
 /relic submit                Turn in Scavenger Rush items / claim Structure Hunt
 /relics                      Relic codex, Mythic holders, your Shards/Tokens
 /quests                      Quest Book (also J)
 /duel                        Safe practice duels menu
 ```
+
+### Weapon test range (`/relics test`)
+
+Run **`/relics test`** to enter a private, isolated island in `relicbound:parkour` with three
+200 HP training dummies (unarmored, Protection IV netherite, and a wallbang target), a safe
+build pad and all relic test copies. Your survival inventory, location, XP, health and effects
+are snapshotted and restored when you run **`/relics test leave`** (or the Leave Test Range
+hotbar item); test items are stamped and can never be dropped, picked up, stored or carried back
+to survival.
+Use the **Relic Selector** hotbar item (or run `/relics test` again) to pick Base or Mythic
+relics, toggle enchants, reset dummies and cooldowns. The island floor and exterior are
+protected while the Architect's Scepter and building inside the island work normally.
+Advancements, recipes, stats, quests and PvP/Parkour/Tournament commands are paused while you
+are in the test range — run **`/relics test leave`** first.
 
 Xaero's maps run in **Fair-Play** mode (no global radar/cave maps); party and mutual-ally
 markers still show through OPAC location sharing.

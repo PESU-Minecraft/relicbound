@@ -41,26 +41,26 @@ class SoulreaperBowWeaponTest {
     }
 
     @Test
-    void ownedMarkDetonationIsFlatThreeOrFourArmorPiercing() {
+    void ownedMarkDetonationIsFlatTwoPointFiveOrThreePointFiveArmorPiercing() {
         assertEquals(1, SoulreaperBowWeapon.maxMarkStacks(false));
         assertEquals(1, SoulreaperBowWeapon.maxMarkStacks(true));
 
         assertEquals(1, SoulreaperBowWeapon.nextMarkStacks(0, 1, 1));
         assertEquals(1, SoulreaperBowWeapon.nextMarkStacks(1, 1, 1));
 
-        assertEquals(3.0f, SoulreaperBowWeapon.markDetonationDamage(false, 1, 1.0), 1.0E-5);
-        assertEquals(4.0f, SoulreaperBowWeapon.markDetonationDamage(true, 1, 1.0), 1.0E-5);
+        assertEquals(2.5f, SoulreaperBowWeapon.markDetonationDamage(false, 1, 1.0), 1.0E-5);
+        assertEquals(3.5f, SoulreaperBowWeapon.markDetonationDamage(true, 1, 1.0), 1.0E-5);
         // Stacks are capped at the single simplified mark.
-        assertEquals(3.0f, SoulreaperBowWeapon.markDetonationDamage(false, 3, 1.0), 1.0E-5);
-        assertEquals(4.0f, SoulreaperBowWeapon.markDetonationDamage(true, 3, 1.0), 1.0E-5);
+        assertEquals(2.5f, SoulreaperBowWeapon.markDetonationDamage(false, 3, 1.0), 1.0E-5);
+        assertEquals(3.5f, SoulreaperBowWeapon.markDetonationDamage(true, 3, 1.0), 1.0E-5);
     }
 
     @Test
     void crossArcherDetonationTriggersFiftyPercentOrHundredForFriendly() {
         assertEquals(0.5, SoulreaperBowWeapon.crossArcherFraction(false), 1.0E-9);
         assertEquals(1.0, SoulreaperBowWeapon.crossArcherFraction(true), 1.0E-9);
-        assertEquals(1.5f, SoulreaperBowWeapon.markDetonationDamage(false, 1, 0.5), 1.0E-5);
-        assertEquals(2.0f, SoulreaperBowWeapon.markDetonationDamage(true, 1, 0.5), 1.0E-5);
+        assertEquals(1.25f, SoulreaperBowWeapon.markDetonationDamage(false, 1, 0.5), 1.0E-5);
+        assertEquals(1.75f, SoulreaperBowWeapon.markDetonationDamage(true, 1, 0.5), 1.0E-5);
     }
 
     @Test
@@ -101,10 +101,10 @@ class SoulreaperBowWeaponTest {
         assertEquals(0.5, SoulreaperBowWeapon.markBonusWallMultiplier(1), 1.0E-9);
         assertEquals(0.5, SoulreaperBowWeapon.markBonusWallMultiplier(2), 1.0E-9);
 
-        assertEquals(11.0f, SoulreaperBowWeapon.piercerDamage(false, 2, 0), 1.0E-4);
-        assertEquals(5.8f, SoulreaperBowWeapon.piercerDamage(false, 2, 1), 1.0E-4);
-        assertEquals(13.0f, SoulreaperBowWeapon.piercerDamage(true, 2, 0), 1.0E-4);
-        assertEquals(6.85f, SoulreaperBowWeapon.piercerDamage(true, 2, 1), 1.0E-4);
+        assertEquals(9.0f, SoulreaperBowWeapon.piercerDamage(false, 2, 0), 1.0E-4);
+        assertEquals(4.75f, SoulreaperBowWeapon.piercerDamage(false, 2, 1), 1.0E-4);
+        assertEquals(11.0f, SoulreaperBowWeapon.piercerDamage(true, 2, 0), 1.0E-4);
+        assertEquals(5.8f, SoulreaperBowWeapon.piercerDamage(true, 2, 1), 1.0E-4);
     }
 
     @Test
@@ -114,10 +114,10 @@ class SoulreaperBowWeaponTest {
         assertEquals(0.45, SoulreaperBowWeapon.windupSlowFractionFor(), 1.0E-9);
         assertEquals(0.5, SoulreaperBowWeapon.windupRefundFractionFor(), 1.0E-9);
 
-        assertEquals(13, SoulreaperBowWeapon.piercerCooldownSecondsFor(false));
-        assertEquals(11, SoulreaperBowWeapon.piercerCooldownSecondsFor(true));
-        assertEquals(6.5, 13 * SoulreaperBowWeapon.windupRefundFractionFor(), 1.0E-9);
-        assertEquals(5.5, 11 * SoulreaperBowWeapon.windupRefundFractionFor(), 1.0E-9);
+        assertEquals(14, SoulreaperBowWeapon.piercerCooldownSecondsFor(false));
+        assertEquals(12, SoulreaperBowWeapon.piercerCooldownSecondsFor(true));
+        assertEquals(7.0, 14 * SoulreaperBowWeapon.windupRefundFractionFor(), 1.0E-9);
+        assertEquals(6.0, 12 * SoulreaperBowWeapon.windupRefundFractionFor(), 1.0E-9);
     }
 
     @Test

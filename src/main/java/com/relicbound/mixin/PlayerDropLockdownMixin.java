@@ -28,7 +28,7 @@ public class PlayerDropLockdownMixin {
     private void relicbound$blockPlayerDrop(ItemStack stack, boolean dropAround,
                                             CallbackInfoReturnable<ItemEntity> callbackInfo) {
         if ((Object) this instanceof ServerPlayer serverPlayer
-                && ProgressionGuard.isActionLocked(serverPlayer)) {
+                && ProgressionGuard.isDropLocked(serverPlayer)) {
             ProgressionGuard.syncInventory(serverPlayer);
             callbackInfo.setReturnValue(null);
         }

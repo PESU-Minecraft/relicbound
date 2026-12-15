@@ -75,19 +75,19 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
     // Shipped redesign defaults. Keep these in lockstep with
     // tools/weapon_tuning_fragments/soulreaper_bow.json.
-    private static final double DEFAULT_PIERCER_COOLDOWN = 13.0;
-    private static final double DEFAULT_MYTHIC_PIERCER_COOLDOWN = 11.0;
+    private static final double DEFAULT_PIERCER_COOLDOWN = 14.0;
+    private static final double DEFAULT_MYTHIC_PIERCER_COOLDOWN = 12.0;
     private static final double DEFAULT_MARK_MAX_STACKS = 1.0;
     private static final double DEFAULT_MYTHIC_MARK_MAX_STACKS = 1.0;
     private static final double DEFAULT_MARK_DURATION_MS = 6000.0;
     private static final double DEFAULT_MYTHIC_MARK_DURATION_MS = 8000.0;
     private static final double DEFAULT_MARK_REVEAL_TICKS = 30.0;
     private static final double DEFAULT_MARK_WITHER_TICKS = 40.0;
-    private static final double DEFAULT_MARK_DETONATE_PER_STACK = 3.0;
-    private static final double DEFAULT_MYTHIC_MARK_DETONATE_PER_STACK = 4.0;
+    private static final double DEFAULT_MARK_DETONATE_PER_STACK = 2.5;
+    private static final double DEFAULT_MYTHIC_MARK_DETONATE_PER_STACK = 3.5;
     private static final double DEFAULT_MARK_RICOCHET_RADIUS = 5.0;
-    private static final double DEFAULT_MARK_RICOCHET_DAMAGE = 1.5;
-    private static final double DEFAULT_MYTHIC_MARK_RICOCHET_DAMAGE = 2.0;
+    private static final double DEFAULT_MARK_RICOCHET_DAMAGE = 1.25;
+    private static final double DEFAULT_MYTHIC_MARK_RICOCHET_DAMAGE = 1.75;
     private static final double DEFAULT_CROSS_ARCHER_FRACTION = 0.5;
     private static final double DEFAULT_FRIENDLY_CROSS_ARCHER_FRACTION = 1.0;
     private static final double DEFAULT_REPULSE_COOLDOWN_SECONDS = 12.0;
@@ -107,10 +107,10 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private static final double DEFAULT_PIERCER_HITBOX_RADIUS = 0.5;
     private static final double DEFAULT_PIERCER_HITBOX_DOWN = 0.9;
     private static final double DEFAULT_PIERCER_HITBOX_UP = 1.1;
-    private static final double DEFAULT_PIERCER_BASE_DAMAGE = 6.0;
-    private static final double DEFAULT_MYTHIC_PIERCER_BASE_DAMAGE = 7.0;
-    private static final double DEFAULT_PIERCER_MARK_DAMAGE = 2.5;
-    private static final double DEFAULT_MYTHIC_PIERCER_MARK_DAMAGE = 3.0;
+    private static final double DEFAULT_PIERCER_BASE_DAMAGE = 5.0;
+    private static final double DEFAULT_MYTHIC_PIERCER_BASE_DAMAGE = 6.0;
+    private static final double DEFAULT_PIERCER_MARK_DAMAGE = 2.0;
+    private static final double DEFAULT_MYTHIC_PIERCER_MARK_DAMAGE = 2.5;
     private static final double DEFAULT_PIERCER_WALL_ATTENUATION = 0.55;
     private static final double DEFAULT_PIERCER_MAX_WALLS = 2.0;
     private static final double DEFAULT_PIERCER_BLAST_STOP = 100.0;
@@ -161,8 +161,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         int fallback = (int) Math.round(mythic
                 ? DEFAULT_MYTHIC_PIERCER_COOLDOWN : DEFAULT_PIERCER_COOLDOWN);
         int configured = (int) Math.round(tune("piercer.cooldown_seconds", mythic, fallback));
-        // Simplified 13s / 11s (Mythic) cooldown even if an older config ships 14/12.
-        return Math.max(1, Math.min(fallback, configured));
+        return Math.max(1, configured);
     }
 
     private static int markMaxStacks(boolean mythic) {
@@ -186,8 +185,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private static double markDetonatePerStack(boolean mythic) {
         double fallback = mythic ? DEFAULT_MYTHIC_MARK_DETONATE_PER_STACK
                 : DEFAULT_MARK_DETONATE_PER_STACK;
-        // Older tuning shipped 2.0/2.5; the simplified detonation is 3.0/4.0.
-        return Math.max(fallback, tune("mark.detonate_per_stack", mythic, fallback));
+        return tune("mark.detonate_per_stack", mythic, fallback);
     }
 
     private static double markRicochetRadius() {
