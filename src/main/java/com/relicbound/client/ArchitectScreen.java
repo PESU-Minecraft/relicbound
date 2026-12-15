@@ -1,5 +1,6 @@
 package com.relicbound.client;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.relicbound.net.ArchitectSyncPayload;
 import com.relicbound.net.ArchitectActionPayload;
 import com.relicbound.relic.RelicManager;
@@ -14,6 +15,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.BlockItem;
@@ -21,6 +23,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.material.MapColor;
+
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Relicbound Architect's Scepter studio.
@@ -48,17 +57,31 @@ public class ArchitectScreen extends Screen {
     private static final int COLOR_MUTED = 0xFF8AA6B8;
 
     /** Face definitions: 0=+Y, 1=-Y, 2=+Z, 3=-Z, 4=+X, 5=-X. */
-    private static final int[][] FACE_NORMAL = {
+    static final int[][] FACE_NORMAL = {
             {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-1, 0, 0}
     };
-    /** Corner bit indices per face (bit0=+X, bit1=+Y, bit2=+Z), in cyclic order. */
-    private static final int[][] FACE_VERTS = {
-            {0b010, 0b110, 0b111, 0b011},
+    /**
+     * Corner bit indices per face (bit0=+X, bit1=+Y, bit2=+Z), cyclic order:
+     * [v0 (u=0,v=1), v1 (u=1,v=1), v2 (u=1,v=0), v3 (u=0,v=0)] so that
+     * (v1-v0) x (v3-v0) points along the outward face normal.
+     */
+    static final int[][] FACE_VERTS = {
+            {0b110, 0b111, 0b011, 0b010},
             {0b000, 0b001, 0b101, 0b100},
-            {0b001, 0b101, 0b111, 0b011},
-            {0b100, 0b000, 0b010, 0b110},
-            {0b100, 0b110, 0b111, 0b101},
-            {0b011, 0b010, 0b000, 0b001}
+            {0b100, 0b101, 0b111, 0b110},
+            {0b001, 0b000, 0b010, 0b011},
+            {0b101, 0b001, 0b011, 0b111},
+            {0b000, 0b100, 0b110, 0b010}
+    };
+
+    private static final int MAX_TEXTURE_CACHE = 24;
+    private static final int TEX_SIZE = 16;
+
+    private final Map<Block, BlockTexSet> textureCache = new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Block, BlockTexSet> eldest) {
+            return size() > MAX_TEXTURE_CACHE;
+        }
     };
 
     private int panelX;
@@ -612,10 +635,9 @@ public class ArchitectScreen extends Screen {
         // Canvas backdrop.
         g.fillGradient(canvasX, canvasY, canvasX + canvasW, canvasY + canvasH, 0xFF0B1520, 0xFF060A10);
 
-        int baseRgb = blockBaseRgb(mat.block);
         g.enableScissor(canvasX, canvasY, canvasX + canvasW, canvasY + canvasH);
         try {
-            drawVoxelScene(g, previewShape, previewSize, previewMode, baseRgb);
+            drawVoxelScene(g, previewShape, previewSize, previewMode, mat.block);
         } finally {
             g.disableScissor();
         }
@@ -685,7 +707,7 @@ public class ArchitectScreen extends Screen {
     // Software 3D voxel renderer (orthographic isometric, painter's order)
     // ------------------------------------------------------------------
 
-    private static final class Camera {
+    static final class Camera {
         final float cosY;
         final float sinY;
         final float cosP;
@@ -723,21 +745,14 @@ public class ArchitectScreen extends Screen {
         }
     }
 
-    private void drawVoxelScene(GuiGraphicsExtractor g, int shapeOrdinal, int size,
-                                int modeOrdinal, int baseRgb) {
-        RelicManager.BuildShape[] allShapes = RelicManager.BuildShape.values();
-        RelicManager.BuildShape shape = shapeOrdinal >= 0 && shapeOrdinal < allShapes.length
-                ? allShapes[shapeOrdinal] : RelicManager.BuildShape.PLANE;
-        RelicManager.BuildMode[] allModes = RelicManager.BuildMode.values();
-        RelicManager.BuildMode mode = modeOrdinal >= 0 && modeOrdinal < allModes.length
-                ? allModes[modeOrdinal] : RelicManager.BuildMode.PLACE;
-
-        int[] dims = shapeDims(shapeOrdinal, size);
-        int sx = dims[0];
-        int sy = dims[1];
-        int sz = dims[2];
-
-        Camera base = new Camera(previewYaw, previewPitch, 1f, 0f, 0f);
+    /**
+     * Fits the orthographic preview camera to a {@code sx x sy x sz} voxel shape
+     * inside the canvas rectangle. Package-private so preview math tests can
+     * exercise the exact same framing as the live renderer.
+     */
+    static Camera fitCamera(float yaw, float pitch, int sx, int sy, int sz,
+                            int canvasX, int canvasY, int canvasW, int canvasH) {
+        Camera base = new Camera(yaw, pitch, 1f, 0f, 0f);
         float hx = sx * 0.5f;
         float hy = sy * 0.5f;
         float hz = sz * 0.5f;
@@ -771,7 +786,26 @@ public class ArchitectScreen extends Screen {
         float centerY = canvasY + topInset + availH * 0.5f;
         float ox = centerX - (minPx + maxPx) * 0.5f * scale;
         float oy = centerY - (minPy + maxPy) * 0.5f * scale;
-        Camera cam = new Camera(previewYaw, previewPitch, scale, ox, oy);
+        return new Camera(yaw, pitch, scale, ox, oy);
+    }
+
+    private void drawVoxelScene(GuiGraphicsExtractor g, int shapeOrdinal, int size,
+                                int modeOrdinal, Block block) {
+        RelicManager.BuildShape[] allShapes = RelicManager.BuildShape.values();
+        RelicManager.BuildShape shape = shapeOrdinal >= 0 && shapeOrdinal < allShapes.length
+                ? allShapes[shapeOrdinal] : RelicManager.BuildShape.PLANE;
+        RelicManager.BuildMode[] allModes = RelicManager.BuildMode.values();
+        RelicManager.BuildMode mode = modeOrdinal >= 0 && modeOrdinal < allModes.length
+                ? allModes[modeOrdinal] : RelicManager.BuildMode.PLACE;
+
+        int[] dims = shapeDims(shapeOrdinal, size);
+        int sx = dims[0];
+        int sy = dims[1];
+        int sz = dims[2];
+
+        Camera cam = fitCamera(previewYaw, previewPitch, sx, sy, sz,
+                canvasX, canvasY, canvasW, canvasH);
+        BlockTexSet blockTex = blockTextureSet(block);
 
         // Faint isometric ground grid under the structure (at bottom of minY).
         float baseY = -(sy - 1) * 0.5f - 0.5f;
@@ -895,31 +929,39 @@ public class ArchitectScreen extends Screen {
 
                 float factor;
                 if (ny > 0) {
-                    factor = 1.12f;
+                    factor = 1.04f;
                 } else if (ny < 0) {
                     factor = 0.55f;
                 } else {
                     float screenNormalX = nx * cam.cosY - nz * cam.sinY;
-                    factor = screenNormalX < 0f ? 0.86f : 0.66f;
+                    factor = screenNormalX < 0f ? 0.86f : 0.68f;
                 }
 
-                int fillArgb;
-                int edgeArgb;
+                int[] texels = ny > 0 ? blockTex.top : (ny < 0 ? blockTex.bottom : blockTex.side);
+                int tintRgb = 0;
+                float tintAmount = 0f;
+                int modeAlpha = 0xFF;
+                int edgeArgb = 0;
                 if (mode == RelicManager.BuildMode.ERASE) {
-                    int crimson = shadeRgb(0xCC3344, factor * 0.94f);
-                    int alpha = ny > 0 ? 0x9A : 0x88;
-                    fillArgb = (alpha << 24) | crimson;
+                    tintRgb = 0xCC3344;
+                    tintAmount = 0.55f;
+                    modeAlpha = ny > 0 ? 0x9A : 0x88;
                     edgeArgb = 0xFFFF5566;
                 } else if (highlight) {
-                    int rgb = blendRgb(shadeRgb(baseRgb, factor), 0x55FFFF, 0.58f);
-                    fillArgb = 0xFF000000 | rgb;
+                    tintRgb = 0x55FFFF;
+                    tintAmount = 0.58f;
                     edgeArgb = 0xFF66FFFF;
-                } else {
-                    fillArgb = 0xFF000000 | shadeRgb(baseRgb, factor);
-                    edgeArgb = mode == RelicManager.BuildMode.REPLACE ? 0xFFFFC857 : 0x66060B12;
+                } else if (mode == RelicManager.BuildMode.REPLACE) {
+                    tintRgb = 0xFFB060;
+                    tintAmount = 0.16f;
+                    edgeArgb = 0xCCFFC857;
                 }
 
-                fillQuad(g, qx, qy, fillArgb, edgeArgb, clipX0, clipY0, clipX1, clipY1);
+                fillTexturedQuad(g, qx, qy, texels, factor, tintRgb, tintAmount, modeAlpha,
+                        clipX0, clipY0, clipX1, clipY1);
+                if (edgeArgb != 0) {
+                    drawQuadOutline(g, qx, qy, edgeArgb, clipX0, clipY0, clipX1, clipY1);
+                }
             }
         }
     }
@@ -935,20 +977,29 @@ public class ArchitectScreen extends Screen {
                 canvasX, canvasY, canvasX + canvasW, canvasY + canvasH);
     }
 
-    /** Scanline polygon fill with a 1px perimeter border, clipped by fill calls. */
-    private void fillQuad(GuiGraphicsExtractor g, float[] xs, float[] ys,
-                          int fillColor, int borderColor,
-                          int clipX0, int clipY0, int clipX1, int clipY1) {
-        float minYf = Math.min(Math.min(ys[0], ys[1]), Math.min(ys[2], ys[3]));
-        float maxYf = Math.max(Math.max(ys[0], ys[1]), Math.max(ys[2], ys[3]));
-        int yStart = Math.max(clipY0, (int) Math.floor(minYf));
-        int yEnd = Math.min(clipY1, (int) Math.ceil(maxYf));
-        if (yEnd <= yStart) return;
-        int rows = yEnd - yStart;
-        if (rows > scanMin.length) rows = scanMin.length;
+    /**
+     * Inverts the affine screen-space delta mapping for quad corners ordered
+     * [v0(u=0,v=1), v1(u=1,v=1), v2(u=1,v=0), v3(u=0,v=0)].
+     *
+     * <p>With {@code uVec = v1-v0} and {@code vVec = v3-v0}, any screen point
+     * {@code p = v0 + a*uVec + b*vVec} maps to texture coordinates
+     * {@code u=a}, {@code v=1-b}. Returns {@code {det, aDx, aDy, bDx, bDy}}
+     * or {@code null} when the quad is degenerate.</p>
+     */
+    static float[] affineQuadInverse(float[] xs, float[] ys) {
+        float ux = xs[1] - xs[0];
+        float uy = ys[1] - ys[0];
+        float vx = xs[3] - xs[0];
+        float vy = ys[3] - ys[0];
+        float det = ux * vy - uy * vx;
+        if (Math.abs(det) < 1E-4f) return null;
+        float invDet = 1f / det;
+        return new float[]{det, vy * invDet, -vx * invDet, -uy * invDet, ux * invDet};
+    }
 
-        int first = -1;
-        int last = -1;
+    /** Computes the horizontal min/max x intersection of a quad for each scanline row. */
+    static void computeQuadScanlines(float[] xs, float[] ys, int yStart, int rows,
+                                     float[] minOut, float[] maxOut) {
         for (int r = 0; r < rows; r++) {
             int y = yStart + r;
             float scanY = y + 0.5f;
@@ -966,18 +1017,40 @@ public class ArchitectScreen extends Screen {
                 }
             }
             if (xMin < xMax) {
-                scanMin[r] = xMin;
-                scanMax[r] = xMax;
-                if (first < 0) first = r;
-                last = r;
+                minOut[r] = xMin;
+                maxOut[r] = xMax;
             } else {
-                scanMin[r] = 1f;
-                scanMax[r] = 0f;
+                minOut[r] = 1f;
+                maxOut[r] = 0f;
             }
         }
-        if (first < 0) return;
+    }
 
-        for (int r = first; r <= last; r++) {
+    /** Scanline affine-textured quad fill with batched same-color horizontal runs. */
+    private void fillTexturedQuad(GuiGraphicsExtractor g, float[] xs, float[] ys,
+                                  int[] texels, float shadeFactor,
+                                  int tintRgb, float tintAmount, int modeAlpha,
+                                  int clipX0, int clipY0, int clipX1, int clipY1) {
+        float[] inv = affineQuadInverse(xs, ys);
+        if (inv == null) return;
+        float aDx = inv[1];
+        float aDy = inv[2];
+        float bDx = inv[3];
+        float bDy = inv[4];
+        float x0 = xs[0];
+        float y0 = ys[0];
+
+        float minYf = Math.min(Math.min(ys[0], ys[1]), Math.min(ys[2], ys[3]));
+        float maxYf = Math.max(Math.max(ys[0], ys[1]), Math.max(ys[2], ys[3]));
+        int yStart = Math.max(clipY0, (int) Math.floor(minYf));
+        int yEnd = Math.min(clipY1, (int) Math.ceil(maxYf));
+        if (yEnd <= yStart) return;
+        int rows = yEnd - yStart;
+        if (rows > scanMin.length) rows = scanMin.length;
+        if (rows > scanMax.length) rows = scanMax.length;
+        computeQuadScanlines(xs, ys, yStart, rows, scanMin, scanMax);
+
+        for (int r = 0; r < rows; r++) {
             if (scanMin[r] >= scanMax[r]) continue;
             int xa = (int) Math.ceil(scanMin[r] - 0.5f);
             int xb = (int) Math.floor(scanMax[r] - 0.5f) + 1;
@@ -988,20 +1061,59 @@ public class ArchitectScreen extends Screen {
             xa = Math.max(clipX0, xa);
             xb = Math.min(clipX1, xb);
             if (xa >= xb) continue;
+
             int y = yStart + r;
-            int width = xb - xa;
-            if (borderColor == 0) {
-                g.fill(xa, y, xb, y + 1, fillColor);
-            } else if (width <= 2 || r == first || r == last) {
-                g.fill(xa, y, xb, y + 1, borderColor);
-            } else if ((fillColor >>> 24) < 0xFF) {
-                g.fill(xa, y, xa + 1, y + 1, borderColor);
-                g.fill(xb - 1, y, xb, y + 1, borderColor);
-                g.fill(xa + 1, y, xb - 1, y + 1, fillColor);
-            } else {
-                g.fill(xa, y, xb, y + 1, borderColor);
-                g.fill(xa + 1, y, xb - 1, y + 1, fillColor);
+            float dy = (y + 0.5f) - y0;
+            float dx0 = (xa + 0.5f) - x0;
+            float a = aDx * dx0 + aDy * dy;
+            float b = bDx * dx0 + bDy * dy;
+
+            int runStart = xa;
+            int runColor = texturePixel(texels, a, b, shadeFactor, tintRgb, tintAmount, modeAlpha);
+            for (int x = xa + 1; x < xb; x++) {
+                a += aDx;
+                b += bDx;
+                int color = texturePixel(texels, a, b, shadeFactor, tintRgb, tintAmount, modeAlpha);
+                if (color != runColor) {
+                    if ((runColor >>> 24) != 0) {
+                        g.fill(runStart, y, x, y + 1, runColor);
+                    }
+                    runStart = x;
+                    runColor = color;
+                }
             }
+            if ((runColor >>> 24) != 0) {
+                g.fill(runStart, y, xb, y + 1, runColor);
+            }
+        }
+    }
+
+    private static int texturePixel(int[] texels, float a, float b, float shadeFactor,
+                                    int tintRgb, float tintAmount, int modeAlpha) {
+        float u = a;
+        float v = 1f - b;
+        int tx = (int) (u * TEX_SIZE);
+        int ty = (int) (v * TEX_SIZE);
+        if (tx < 0) tx = 0;
+        else if (tx >= TEX_SIZE) tx = TEX_SIZE - 1;
+        if (ty < 0) ty = 0;
+        else if (ty >= TEX_SIZE) ty = TEX_SIZE - 1;
+        int texel = texels[(ty << 4) | tx];
+        int texA = (texel >>> 24) & 0xFF;
+        if (texA == 0 || modeAlpha == 0) return 0;
+        int rgb = shadeRgb(texel & 0xFFFFFF, shadeFactor);
+        if (tintAmount > 0f) rgb = blendRgb(rgb, tintRgb, tintAmount);
+        int outA = (modeAlpha * texA + 127) / 255;
+        return (outA << 24) | rgb;
+    }
+
+    private static void drawQuadOutline(GuiGraphicsExtractor g, float[] xs, float[] ys,
+                                        int color, int clipX0, int clipY0, int clipX1, int clipY1) {
+        for (int i = 0; i < 4; i++) {
+            int j = (i + 1) & 3;
+            drawLine(g, Math.round(xs[i]), Math.round(ys[i]),
+                    Math.round(xs[j]), Math.round(ys[j]), color,
+                    clipX0, clipY0, clipX1, clipY1);
         }
     }
 
@@ -1038,6 +1150,174 @@ public class ArchitectScreen extends Screen {
                 g.fill(lo, y, hi + 1, y + 1, color);
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Block texture sampling (16x16 ARGB tiles, cached per screen)
+    // ------------------------------------------------------------------
+
+    private static final class BlockTexSet {
+        final int[] top;
+        final int[] side;
+        final int[] bottom;
+
+        BlockTexSet(int[] top, int[] side, int[] bottom) {
+            this.top = top;
+            this.side = side;
+            this.bottom = bottom;
+        }
+    }
+
+    private BlockTexSet blockTextureSet(Block block) {
+        BlockTexSet cached = textureCache.get(block);
+        if (cached != null) return cached;
+        BlockTexSet built = buildBlockTexSet(block);
+        textureCache.put(block, built);
+        return built;
+    }
+
+    private static BlockTexSet buildBlockTexSet(Block block) {
+        Identifier id = BuiltInRegistries.BLOCK.getKey(block);
+        String namespace = id != null ? id.getNamespace() : Identifier.DEFAULT_NAMESPACE;
+        String path = id != null ? id.getPath() : "stone";
+        List<String> bases = textureBasePaths(path);
+
+        int[] top = loadFaceTexture(namespace, bases, path, 0);
+        int[] side = loadFaceTexture(namespace, bases, path, 1);
+
+        List<String> bottomBases = new ArrayList<>(bases);
+        if (path.equals("grass_block") || path.equals("mycelium") || path.equals("podzol")
+                || path.equals("dirt_path")) {
+            addUnique(bottomBases, "dirt");
+        }
+        int[] bottom = loadFaceTexture(namespace, bottomBases, path, 2);
+
+        if (top == null) top = fallbackTile(block, path);
+        if (side == null) side = fallbackTile(block, path + "_side");
+        if (bottom == null) bottom = top;
+        return new BlockTexSet(top, side, bottom);
+    }
+
+    private static List<String> textureBasePaths(String path) {
+        List<String> bases = new ArrayList<>(8);
+        addUnique(bases, path);
+        String stripped = stripShapeSuffix(path);
+        if (!stripped.equals(path)) {
+            addUnique(bases, stripped);
+            if (isWoodType(stripped)) addUnique(bases, stripped + "_planks");
+            if (stripped.endsWith("brick")) addUnique(bases, stripped + "s");
+        }
+        if (path.equals("smooth_stone_slab")) addUnique(bases, "smooth_stone");
+        return bases;
+    }
+
+    private static String stripShapeSuffix(String path) {
+        String[] suffixes = {
+                "_fence_gate", "_pressure_plate", "_trapdoor", "_stairs",
+                "_slab", "_wall", "_fence", "_button", "_door"
+        };
+        for (String suffix : suffixes) {
+            if (path.endsWith(suffix) && path.length() > suffix.length()) {
+                return path.substring(0, path.length() - suffix.length());
+            }
+        }
+        return path;
+    }
+
+    private static boolean isWoodType(String name) {
+        return name.equals("oak") || name.equals("spruce") || name.equals("birch")
+                || name.equals("jungle") || name.equals("acacia") || name.equals("dark_oak")
+                || name.equals("mangrove") || name.equals("cherry") || name.equals("bamboo")
+                || name.equals("crimson") || name.equals("warped") || name.equals("pale_oak");
+    }
+
+    private static void addUnique(List<String> list, String value) {
+        if (value != null && !value.isEmpty() && !list.contains(value)) list.add(value);
+    }
+
+    private static int[] loadFaceTexture(String namespace, List<String> bases, String path, int faceType) {
+        String[] suffixes;
+        if (faceType == 0) {
+            suffixes = new String[]{"_top", "_end", ""};
+        } else if (faceType == 1) {
+            suffixes = new String[]{"_side", "_front", ""};
+        } else {
+            suffixes = new String[]{"_bottom", "_end", ""};
+        }
+        int tintRgb = 0;
+        if (path.equals("grass_block")) {
+            if (faceType == 0) tintRgb = 0x7CBD6B;
+        } else if (path.contains("leaves")) {
+            tintRgb = 0x59A844;
+        } else if (path.contains("water")) {
+            tintRgb = 0x3F76E4;
+        }
+        for (String base : bases) {
+            for (String suffix : suffixes) {
+                int[] tex = loadBlockPng(namespace, base + suffix, tintRgb);
+                if (tex != null) return tex;
+            }
+        }
+        return null;
+    }
+
+    private static int[] loadBlockPng(String namespace, String texName, int tintRgb) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) return null;
+        ResourceManager rm = mc.getResourceManager();
+        if (rm == null) return null;
+        Identifier loc = Identifier.tryBuild(namespace, "textures/block/" + texName + ".png");
+        if (loc == null) return null;
+        Optional<net.minecraft.server.packs.resources.Resource> res = rm.getResource(loc);
+        if (res.isEmpty()) return null;
+        try (InputStream in = res.get().open(); NativeImage img = NativeImage.read(in)) {
+            int w = img.getWidth();
+            int h = img.getHeight();
+            if (w <= 0 || h <= 0) return null;
+            // Animated textures are vertical strips (e.g. 16x256): sample frame 0 only.
+            int frameH = h > w ? w : h;
+            int[] out = new int[TEX_SIZE * TEX_SIZE];
+            for (int y = 0; y < TEX_SIZE; y++) {
+                int sy = Math.min(frameH - 1, (y * frameH) / TEX_SIZE);
+                for (int x = 0; x < TEX_SIZE; x++) {
+                    int sx = Math.min(w - 1, (x * w) / TEX_SIZE);
+                    // MC 26.2 NativeImage.getPixel(x, y) returns ARGB (ARGB.fromABGR(getPixelABGR)).
+                    int argb = img.getPixel(sx, sy);
+                    out[(y << 4) | x] = tintRgb != 0 ? multiplyRgb(argb, tintRgb) : argb;
+                }
+            }
+            return out;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static int multiplyRgb(int argb, int tintRgb) {
+        int a = (argb >>> 24) & 0xFF;
+        int r = (((argb >>> 16) & 0xFF) * ((tintRgb >>> 16) & 0xFF) + 127) / 255;
+        int g = (((argb >>> 8) & 0xFF) * ((tintRgb >>> 8) & 0xFF) + 127) / 255;
+        int b = ((argb & 0xFF) * (tintRgb & 0xFF) + 127) / 255;
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static int[] fallbackTile(Block block, String path) {
+        int baseRgb = blockBaseRgb(block);
+        int seed = path.hashCode();
+        int[] out = new int[TEX_SIZE * TEX_SIZE];
+        for (int y = 0; y < TEX_SIZE; y++) {
+            for (int x = 0; x < TEX_SIZE; x++) {
+                int h = seed ^ (x * 0x1F1F1F1F) ^ (y * 0x045D9F3B);
+                h ^= h >>> 16;
+                h *= 0x45D9F3B;
+                h ^= h >>> 16;
+                int noise = ((h >>> 8) & 0xFF) - 128;
+                float factor = 1f + noise * 0.00055f;
+                if (x == 0 || y == 0) factor *= 1.08f;
+                if (x == TEX_SIZE - 1 || y == TEX_SIZE - 1) factor *= 0.86f;
+                out[(y << 4) | x] = 0xFF000000 | shadeRgb(baseRgb, factor);
+            }
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------

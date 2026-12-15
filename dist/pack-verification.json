@@ -8,16 +8,16 @@
   },
   "archive": {
     "pack": "PESU-MC-S4-26.2.mrpack",
-    "sha256": "0fe5eb9b53bcee341d58293df6b9ad57a8d735b6a286e41328fec722fd207940",
-    "sha512": "db02d77a2e6fc947750f493398d256f294b52857b557e697c2ee109be1c90b895f49f40f2f56c3d8a4455a3a0facc60a19537c63436cf8e4ebdcd5ac2692682e",
-    "size": 1888886
+    "sha256": "7a348d4164b7f6d1526986c80d7fcac3773943690a4d3f826410fbe235484bb7",
+    "sha512": "07a39671dacd6958127252c1dae9fceb442cfed0e76c41f27c6c997f1e115fba48115c01c7875ae4b8a63121af15f3497180332a2256f4298ebd60fca0ad3916",
+    "size": 1894923
   },
   "bundledMod": {
     "path": "overrides/mods/relicbound-1.0.0.jar",
-    "sha1": "ac248cef813d0edbc57f6c03f38893ef08f511ba",
-    "sha256": "8957ddeaa5f71ba4a58a50a0af42461012fd11d9aec4cd7b5f980d7f3a7c79bd",
-    "sha512": "41c2ddc83b97c594345d69352a63b17a6bbdcac7c15f38abfacac0db4d98a6f811c3242c0cf429dd8c11c3101a1e45bbee9dc44901a4adbe5f28a8e96fde5f2b",
-    "size": 1966074
+    "sha1": "eaede060a21ed6224d21aa5568ab82af83877d8f",
+    "sha256": "a8abcd31170b8cf8e7f847add7a78ac2c7756332ced53f497f29793ae8347241",
+    "sha512": "c81e9f37350610c9820bf3a26cafe1f98338ba401594fd06c62b86b4166afff14aa240b415e15f8fa77b582d8567ef79acda2f2be2d1ec277853cd4b33e2f6b0",
+    "size": 1972772
   },
   "replaced": [
     {
