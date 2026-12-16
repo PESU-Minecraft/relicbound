@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -243,7 +244,8 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
     private record AfterstormState(long readyUntilTick, float primaryDamage) {
     }
 
-    private record PendingArc(UUID victim, float bonus, long expiryTick) {
+    private record PendingArc(UUID victim, float bonus, boolean fullCharge,
+                              boolean primaryHit, boolean mythic, long expiryTick) {
     }
 
     private static final class TempestCast {
@@ -310,53 +312,43 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
         if (sp == null || sl == null || victim == null || !victim.isAlive()) {
             return false;
         }
+        if (!ctx.isAttackableTarget(sp, victim)) {
+            return false;
+        }
+        UUID id = sp.getUUID();
         long now = ctx.serverTick(sl);
         double strengthGate = globalTune("melee_attack_strength_gate", 0.85);
         int gateTicks = (int) Math.round(globalTune("melee_passive_gate_ticks", 8.0));
-        long lastProc = lastQualifyingHit.getOrDefault(sp.getUUID(), NO_TICK);
+        long lastProc = lastQualifyingHit.getOrDefault(id, NO_TICK);
         if (!qualifyingMeleeHit(sp.getAttackStrengthScale(0.5f), now, lastProc,
                 strengthGate, gateTicks)) {
             return false;
         }
-        lastQualifyingHit.put(sp.getUUID(), now);
-        refreshCombat(sp, now);
-
+        // Pre-swing only: verify full charge and record the token. Charge
+        // banking / Arcing Cleave execution happen on the confirmed hit so a
+        // blocked or cancelled swing can never consume or gain charge.
         int baseCap = baseChargeCap();
         int mythicCap = mythicChargeCap();
         int cap = chargeCap(mythic, baseCap, mythicCap);
         int current = Math.min(Math.max(0, getCharges(sp)), cap);
-
-        if (current >= cap) {
+        boolean fullCharge = current >= cap;
+        float bonus = 0.0f;
+        boolean primaryHit = false;
+        if (fullCharge) {
             Vec3 origin = sp.position();
             Vec3 dir = horizontalDirection(sp);
             double range = mythic
                     ? tuned("arc.mythic_range", false, 4.5, 4.5)
                     : tuned("arc.range", false, 4.0, 4.0);
             double coneRadians = Math.toRadians(tuned("arc.cone_degrees", false, 120.0, 120.0));
-            float bonus = (float) tuned("arc.bonus_damage", mythic, 3.0, 3.5);
+            bonus = (float) tuned("arc.bonus_damage", mythic, 3.0, 3.5);
             Vec3 victimCenter = victim.getBoundingBox().getCenter();
-            boolean primaryHit = inFrontalCone(origin.x, origin.z, dir.x, dir.z,
+            primaryHit = inFrontalCone(origin.x, origin.z, dir.x, dir.z,
                     victimCenter.x, victimCenter.z, range, coneRadians)
                     && ctx.hasLineOfSight(sl, sp.getEyePosition(), victim.getEyePosition());
-            if (primaryHit) {
-                pendingArc.put(sp.getUUID(), new PendingArc(victim.getUUID(), bonus, now + 5));
-            }
-            int secondaryHits = dealArcSecondary(sp, sl, victim, dir, range, coneRadians, bonus);
-            if (primaryHit || secondaryHits > 0) {
-                charges.put(sp.getUUID(), 0);
-                if (!primaryHit) {
-                    sl.playSound(null, sp.blockPosition(), RelicboundSounds.REAPER_WAVE,
-                            SoundSource.PLAYERS, 1.0f, 1.1f);
-                }
-                ctx.sendCombatFeedback(sp, Component.literal(prefix(mythic) + "Arcing Cleave!")
-                        .withStyle(mythic ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.DARK_AQUA),
-                        FEEDBACK_ABILITY);
-            }
-            return true;
         }
-
-        int gain = Math.max(0, tunedI("charge.melee_gain", mythic, 1, 1));
-        charges.put(sp.getUUID(), addCharges(current, gain, mythic, baseCap, mythicCap));
+        pendingArc.put(id, new PendingArc(victim.getUUID(), bonus, fullCharge,
+                primaryHit, mythic, now + 5L));
         return true;
     }
 
@@ -367,17 +359,63 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
             return baseAmount;
         }
         PendingArc pending = pendingArc.get(attacker.getUUID());
-        if (pending == null) {
+        if (pending == null || !pending.fullCharge() || !pending.primaryHit()) {
             return baseAmount;
         }
         long now = ctx.serverTick(sl);
         if (now > pending.expiryTick() || !pending.victim().equals(victim.getUUID())) {
             return baseAmount;
         }
-        pendingArc.remove(attacker.getUUID());
-        ctx.recordAbilityHit(attacker, victim, AbilityKillKind.ARCANITE_CLEAVE);
-        spawnCleaveFeedback(sl, victim, mythic, true);
-        return baseAmount + pending.bonus();
+        // Pure damage calculation: no state mutation/VFX/sound here.
+        return baseAmount + (pending.bonus() > 0.0f ? pending.bonus() : 0.0f);
+    }
+
+    @Override
+    public void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                    ItemStack weapon, boolean mythic, float dealtAmount,
+                                    RelicWeaponContext context) {
+        if (attacker == null || level == null || victim == null) return;
+        UUID id = attacker.getUUID();
+        PendingArc pending = pendingArc.remove(id);
+        if (pending == null || !pending.victim().equals(victim.getUUID())) return;
+        long now = ctx.serverTick(level);
+        if (now > pending.expiryTick()) return;
+        lastQualifyingHit.put(id, now);
+        refreshCombat(attacker, now);
+
+        int baseCap = baseChargeCap();
+        int mythicCap = mythicChargeCap();
+        int cap = chargeCap(pending.mythic(), baseCap, mythicCap);
+        if (!pending.fullCharge()) {
+            int current = Math.min(Math.max(0, getCharges(attacker)), cap);
+            int gain = Math.max(0, tunedI("charge.melee_gain", pending.mythic(), 1, 1));
+            charges.put(id, addCharges(current, gain, pending.mythic(), baseCap, mythicCap));
+            return;
+        }
+
+        Vec3 dir = horizontalDirection(attacker);
+        double range = pending.mythic()
+                ? tuned("arc.mythic_range", false, 4.5, 4.5)
+                : tuned("arc.range", false, 4.0, 4.0);
+        double coneRadians = Math.toRadians(tuned("arc.cone_degrees", false, 120.0, 120.0));
+        boolean primaryHit = pending.primaryHit();
+        if (primaryHit) {
+            ctx.recordAbilityHit(attacker, victim, AbilityKillKind.ARCANITE_CLEAVE);
+            spawnCleaveFeedback(level, victim, pending.mythic(), true);
+        }
+        int secondaryHits = dealArcSecondary(attacker, level, victim,
+                dir, range, coneRadians, pending.bonus());
+        if (primaryHit || secondaryHits > 0) {
+            charges.put(id, 0);
+            if (!primaryHit) {
+                level.playSound(null, attacker.blockPosition(), RelicboundSounds.REAPER_WAVE,
+                        SoundSource.PLAYERS, 1.0f, 1.1f);
+            }
+            ctx.sendCombatFeedback(attacker, Component.literal(prefix(pending.mythic()) + "Arcing Cleave!")
+                    .withStyle(pending.mythic()
+                            ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.DARK_AQUA),
+                    FEEDBACK_ABILITY);
+        }
     }
 
     @Override
@@ -413,12 +451,12 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
 
     @Override
     public void cleanupOnDeath(UUID uuid) {
-        cleanupPlayerState(uuid);
+        cleanupPlayer(uuid);
     }
 
     @Override
     public void cleanupOnDisconnect(UUID uuid) {
-        cleanupPlayerState(uuid);
+        cleanupPlayer(uuid);
     }
 
     @Override
@@ -445,7 +483,8 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
         }
     }
 
-    private void cleanupPlayerState(UUID uuid) {
+    @Override
+    public void cleanupPlayer(UUID uuid) {
         if (uuid == null) {
             return;
         }
@@ -478,8 +517,7 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
         UUID primaryId = primaryVictim.getUUID();
         int hits = 0;
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e != sp && e.isAlive() && !ctx.isFriendly(sp, e)
-                        && !e.getUUID().equals(primaryId))) {
+                e -> ctx.isAttackableTarget(sp, e) && !e.getUUID().equals(primaryId))) {
             Vec3 center = e.getBoundingBox().getCenter();
             if (!inFrontalCone(origin.x, origin.z, dir.x, dir.z,
                     center.x, center.z, range, coneRadians)) {
@@ -553,9 +591,20 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
             }
             ServerPlayer sp = server.getPlayerList().getPlayer(uuid);
             ServerLevel sl = sp != null && sp.level() instanceof ServerLevel level ? level : null;
-            if (sp == null || sl == null || sp.isDeadOrDying() || sp.isSpectator()
-                    || sl != cast.level) {
+            if (sp == null) {
                 casts.remove(uuid);
+                continue;
+            }
+            if (sl == null || sp.isDeadOrDying() || sp.isSpectator()) {
+                casts.remove(uuid);
+                continue;
+            }
+            if (sl != cast.level) {
+                casts.remove(uuid);
+                ctx.refundAbility(sp, RelicType.STORMCALLER_AXE.ability2CooldownKey, 1.0);
+                ctx.sendCombatFeedback(sp, Component.literal(prefix(cast.mythic)
+                                + "Tempest cancelled — dimension changed.")
+                        .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
                 continue;
             }
             if (ctx.heldRelic(sp) != RelicType.STORMCALLER_AXE) {
@@ -583,7 +632,7 @@ public final class StormcallerAxeWeapon implements RelicWeaponHandler {
                 origin.x + range, origin.y + 4.0, origin.z + range);
         List<LivingEntity> result = new ArrayList<>();
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e != sp && e.isAlive() && !ctx.isFriendly(sp, e))) {
+                e -> ctx.isAttackableTarget(sp, e))) {
             Vec3 center = e.getBoundingBox().getCenter();
             if (!inFrontalCone(origin.x, origin.z, dir.x, dir.z,
                     center.x, center.z, range, coneRadians)) {

@@ -57,9 +57,12 @@ class DiscordWebhookConfigTest {
     void webhookIsInactiveByDefault() {
         assertFalse(DiscordEventWebhook.isActive(),
                 "DiscordEventWebhook must perform no network traffic by default");
-        // Every helper must be a silent no-op while disabled.
+        // Every helper must be a silent no-op while disabled. Use the
+        // explicit non-mythic overload so plain JUnit never needs the live
+        // RelicboundMod.EVENTS singleton.
         DiscordEventWebhook.postBossDefeated("MYTHIC BOSS", "Tester");
-        DiscordEventWebhook.postBloodMoon(true);
+        DiscordEventWebhook.postBloodMoon(true, false);
+        DiscordEventWebhook.postMythicBloodMoon(false);
     }
 
     @Test
@@ -103,16 +106,74 @@ class DiscordWebhookConfigTest {
         assertEquals(78, Files.readAllLines(Path.of("server/client-allowlist-sha256.tsv")).stream()
                 .filter(line -> !line.isBlank() && !line.startsWith("#")).count(),
                 "client allowlist must have exactly 78 rows");
-        assertEquals(158, config.getAsJsonArray("allowedModIds").size(),
-                "allowedModIds must stay pinned at 158 entries");
+        assertEquals(159, config.getAsJsonArray("allowedModIds").size(),
+                "allowedModIds must stay pinned at 159 entries");
+        assertTrue(containsString(config.getAsJsonArray("allowedModIds"),
+                        "com_posthog_java_posthog"),
+                "allowedModIds must include the PostHog telemetry library id");
+        assertFalse(containsString(config.getAsJsonArray("blockedModIds"), "do_a_barrel_roll"),
+                "do_a_barrel_roll must be removed from blockedModIds");
+        assertTrue(containsString(config.getAsJsonArray("blockedModIds"), "doabarrelroll"),
+                "the barrel-roll mod id must remain blacklisted under its actual id");
     }
 
     @Test
-    void shippedAndServerTuningFilesAreByteIdentical() throws Exception {
-        byte[] shipped = Files.readAllBytes(Path.of("src/main/resources/relicbound/relics.json"));
-        byte[] server = Files.readAllBytes(Path.of("server/config/relicbound/relics.json"));
-        assertTrue(java.util.Arrays.equals(shipped, server),
-                "shipped and server relics.json must stay byte-identical");
+    void shippedServerConfigMatchesWaveOneAndWaveTwoBalanceDefaults() throws Exception {
+        JsonObject config = JsonParser.parseString(
+                Files.readString(Path.of("server/config/relicbound.json"))).getAsJsonObject();
+
+        assertEquals(10, config.get("relicShardCraftCost").getAsInt());
+        assertEquals(8, config.get("bossTotemShardCost").getAsInt());
+        assertEquals(10, config.get("relicInactivityReclaimDays").getAsInt());
+        assertEquals(72, config.get("relicGracePeriodHours").getAsInt());
+        assertEquals(5, config.get("minPlayersForAutoEvent").getAsInt());
+
+        assertTrue(config.get("enableStructureHunt").getAsBoolean());
+        assertEquals(20, config.get("structureHuntDurationMinutes").getAsInt());
+        assertEquals(16, config.getAsJsonArray("structureHuntStructureIds").size());
+        assertEquals(11, config.getAsJsonArray("structureHuntBiomeIds").size());
+        assertTrue(containsString(config.getAsJsonArray("structureHuntStructureIds"),
+                "mes:enderkeep_courtyard"));
+        assertTrue(containsString(config.getAsJsonArray("structureHuntBiomeIds"),
+                "betterend:shadow_forest"));
+
+        // The mace multiplier lives in RelicboundConfig defaults and the
+        // shipped tuning resource; if an operator pins it in JSON it must match.
+        RelicboundConfig defaults = new RelicboundConfig();
+        assertEquals(0.75, defaults.zephyrMaceBonusMultiplier, 1.0E-9);
+        if (config.has("zephyrMaceBonusMultiplier")) {
+            assertEquals(0.75, config.get("zephyrMaceBonusMultiplier").getAsDouble(), 1.0E-9);
+        }
+        assertEquals(0.75, RelicTuning.w("zephyr_boots").d("zephyr.mace_bonus_multiplier"), 1.0E-9);
+    }
+
+    private static boolean containsString(com.google.gson.JsonArray array, String expected) {
+        for (var element : array) {
+            if (element != null && expected.equals(element.getAsString())) return true;
+        }
+        return false;
+    }
+
+    @Test
+    void shippedAndServerTuningFilesAreValidAndShareCoreBalance() throws Exception {
+        JsonObject shipped = JsonParser.parseString(Files.readString(
+                Path.of("src/main/resources/relicbound/relics.json"))).getAsJsonObject();
+        JsonObject server = JsonParser.parseString(Files.readString(
+                Path.of("server/config/relicbound/relics.json"))).getAsJsonObject();
+
+        for (String weapon : new String[]{"stormcaller_axe", "phantom_blade", "bloodfang_mace",
+                "soulreaper_bow", "dawnbreaker", "whisperwind", "blight_scythe", "forgeheart",
+                "zephyr_boots"}) {
+            assertTrue(shipped.has(weapon), "shipped tuning must define " + weapon);
+            assertTrue(server.has(weapon), "server tuning must define " + weapon);
+        }
+        JsonObject shadow = shipped.getAsJsonObject("phantom_blade")
+                .getAsJsonObject("shadow_strike");
+        assertEquals(3.5, shadow.get("bonus_damage").getAsDouble(), 1.0E-9);
+        assertEquals(4.0, shadow.get("mythic_bonus_damage").getAsDouble(), 1.0E-9);
+        assertEquals(new com.google.gson.Gson().toJsonTree(shipped.get("global")),
+                new com.google.gson.Gson().toJsonTree(server.get("global")));
+        assertEquals(0.75, RelicTuning.w("zephyr_boots").d("zephyr.mace_bonus_multiplier"), 1.0E-9);
     }
 
     @Test

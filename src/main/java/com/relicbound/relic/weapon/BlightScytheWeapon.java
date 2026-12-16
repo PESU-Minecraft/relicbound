@@ -23,11 +23,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -53,7 +51,6 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     private final Map<UUID, Boomerang> boomerangs = new HashMap<>();
     private final Map<UUID, BlightState> blightStacks = new HashMap<>();
     private final Map<UUID, Long> lastExecuteMillis = new HashMap<>();
-    private final List<PendingHit> pendingHits = new ArrayList<>();
     /** Per-player victims that already chimed "Reap: READY" while below threshold. */
     private final Map<UUID, Set<UUID>> readyNotified = new HashMap<>();
 
@@ -92,25 +89,6 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         }
     }
 
-    private static final class PendingHit {
-        final ServerPlayer attacker;
-        final LivingEntity victim;
-        final ServerLevel level;
-        final long resolveTick;
-        final float healthBefore;
-        final boolean tip;
-
-        PendingHit(ServerPlayer attacker, LivingEntity victim, ServerLevel level,
-                   long resolveTick, float healthBefore, boolean tip) {
-            this.attacker = attacker;
-            this.victim = victim;
-            this.level = level;
-            this.resolveTick = resolveTick;
-            this.healthBefore = healthBefore;
-            this.tip = tip;
-        }
-    }
-
     @Override
     public RelicType type() {
         return RelicType.BLIGHT_SCYTHE;
@@ -134,10 +112,24 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         if (!swingGateReady(attacker)) return baseAmount;
         boolean tip = isTipSweetspot(attacker.getEyePosition(), victim.getBoundingBox(),
                 tipMinDistance());
-        float bonus = tip ? (float) tune("tip.bonus_damage", 1.5) : 0.0f;
-        pendingHits.add(new PendingHit(attacker, victim, sl,
-                ctx.serverTick(sl) + 1L, victim.getHealth(), tip));
-        return baseAmount + bonus;
+        return baseAmount + (tip ? (float) tune("tip.bonus_damage", 1.5) : 0.0f);
+    }
+
+    @Override
+    public void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                    ItemStack weapon, boolean mythic, float dealtAmount,
+                                    RelicWeaponContext ctx) {
+        if (attacker == null || level == null || victim == null) return;
+        if (!swingGateReady(attacker)) return;
+        long nowMillis = System.currentTimeMillis();
+        boolean tip = isTipSweetspot(attacker.getEyePosition(), victim.getBoundingBox(),
+                tipMinDistance());
+        if (tip && victim.isAlive()) {
+            applyBlightStack(attacker, level, victim, nowMillis, 1);
+        }
+        if (victim.isAlive()) {
+            tryHarvestExecute(attacker, level, victim, nowMillis);
+        }
     }
 
     private static boolean swingGateReady(ServerPlayer attacker) {
@@ -170,48 +162,30 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         if (server == null) return;
         long nowTick = server.getTickCount();
         tickBoomerangs(server, nowTick);
-        tickPendingHits(server, nowTick);
         tickPassiveReady(server);
         long now = System.currentTimeMillis();
         blightStacks.entrySet().removeIf(e -> now > e.getValue().expiryMillis());
         lastExecuteMillis.entrySet().removeIf(e -> now - e.getValue() > 60_000L);
     }
 
-    private void tickPendingHits(MinecraftServer server, long nowTick) {
-        if (pendingHits.isEmpty()) return;
-        Iterator<PendingHit> it = pendingHits.iterator();
-        while (it.hasNext()) {
-            PendingHit p = it.next();
-            if (nowTick < p.resolveTick) continue;
-            it.remove();
-            if (p.level.getServer() != server) continue;
-            LivingEntity victim = p.victim;
-            boolean landed = victim != null
-                    && (!victim.isAlive()
-                    || victim.getHealth() < p.healthBefore - 1.0E-4f
-                    || victim.hurtTime > 0);
-            if (!landed) continue;
-            long nowMillis = System.currentTimeMillis();
-            if (p.tip && victim.isAlive()) {
-                applyBlightStack(p.attacker, p.level, victim, nowMillis, 1);
-            }
-            if (victim.isAlive()) {
-                tryHarvestExecute(p.attacker, p.level, victim, nowMillis);
-            }
-        }
-    }
-
     @Override
     public void cleanupOnDeath(UUID uuid) {
-        Boomerang b = boomerangs.remove(uuid);
-        if (b != null) ctx.discardEntity(b.display);
-        pendingHits.removeIf(p -> p.attacker.getUUID().equals(uuid));
-        readyNotified.remove(uuid);
+        cleanupPlayer(uuid);
     }
 
     @Override
     public void cleanupOnDisconnect(UUID uuid) {
-        cleanupOnDeath(uuid);
+        cleanupPlayer(uuid);
+    }
+
+    @Override
+    public void cleanupPlayer(UUID playerId) {
+        if (playerId == null) return;
+        Boomerang b = boomerangs.remove(playerId);
+        if (b != null) ctx.discardEntity(b.display);
+        readyNotified.remove(playerId);
+        blightStacks.remove(playerId);
+        lastExecuteMillis.remove(playerId);
     }
 
     @Override
@@ -222,7 +196,6 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         boomerangs.clear();
         blightStacks.clear();
         lastExecuteMillis.clear();
-        pendingHits.clear();
         readyNotified.clear();
     }
 
@@ -729,12 +702,12 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         long icd = Math.max(0L, Math.round(tune("execute.icd_millis", 1500.0)));
         if (!executeReady(nowMillis, lastExecuteMillis.get(victim.getUUID()), icd)) return false;
 
-        lastExecuteMillis.put(victim.getUUID(), nowMillis);
-        blightStacks.remove(victim.getUUID());
         float dmg = executeDamage(stacks, ctx.isBoss(victim));
         ctx.recordAbilityHit(sp, victim, AbilityKillKind.BLIGHT_EXECUTE);
         boolean landed = ctx.dealArmorPiercing(sp, sl, victim, dmg, true);
         if (landed) {
+            lastExecuteMillis.put(victim.getUUID(), nowMillis);
+            blightStacks.remove(victim.getUUID());
             sl.sendParticles(ParticleTypes.ITEM_SLIME, victim.getX(), victim.getY() + 0.9, victim.getZ(),
                     18, 0.35, 0.5, 0.35, 0.04);
             sl.sendParticles(ParticleTypes.HAPPY_VILLAGER, victim.getX(), victim.getY() + 1.0, victim.getZ(),
@@ -794,7 +767,8 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             float baseThreshold = (float) tune("execute.base_threshold", 0.25);
             float perStack = (float) tune("execute.threshold_per_stack", 0.04);
             for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, area,
-                    e -> e.isAlive() && !ctx.isFriendly(sp, e))) {
+                    e -> e.isAlive() && ctx.isAttackableTarget(sp, e)
+                            && !e.isInvisible() && sp.hasLineOfSight(e))) {
                 if (eyeToAabbDistance(eye, e.getBoundingBox()) > range) continue;
                 int stacks = currentBlightStacks(e, nowMillis);
                 float threshold = executeThreshold(stacks, baseThreshold, perStack);

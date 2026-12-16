@@ -11,6 +11,7 @@ import com.relicbound.relic.weapon.StormcallerAxeWeapon;
 import com.relicbound.relic.weapon.WhisperwindWeapon;
 import com.relicbound.util.ProgressionGuard;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -18,12 +19,16 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -62,8 +67,13 @@ public final class RelicWeaponEngine {
     private final java.util.Set<UUID> pendingExitCleanup = ConcurrentHashMap.newKeySet();
     private boolean ticking = false;
 
+    /** Weak bridge so the damage mixin can route confirmed hits to this engine. */
+    private static final Map<RelicManager, RelicWeaponEngine> ENGINES =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
     RelicWeaponEngine(RelicManager relics) {
         this.relics = relics;
+        ENGINES.put(relics, this);
         this.context = new RelicWeaponContext(relics, this);
         this.stormcaller = new StormcallerAxeWeapon(context);
         this.phantom = new PhantomBladeWeapon(context);
@@ -109,13 +119,19 @@ public final class RelicWeaponEngine {
         if (sp == null || ProgressionGuard.isActionLocked(sp)) return false;
         if (sp.isDeadOrDying() || sp.isSpectator()) return false;
         // Main-hand reworked weapons always win. The Soulreaper Bow is also
-        // allowed to fire R from the offhand when the main hand is not another
-        // reworked combat relic (so it can be paired with a utility item).
-        RelicType target = relics.getRelicType(sp.getMainHandItem());
+        // allowed to fire R from the offhand only while the main hand holds
+        // neither a weapon nor any relic (two-handed server-side rule).
+        RelicType mainType = relics.getRelicType(sp.getMainHandItem());
+        RelicType target = mainType;
         boolean offhandBow = false;
-        if (!isReworkedWeapon(target)) {
+        if (!isReworkedWeapon(mainType)) {
             RelicType off = relics.getRelicType(sp.getOffhandItem());
             if (off == RelicType.SOULREAPER_BOW) {
+                if (context.isHeldWeaponOrRelic(sp.getMainHandItem())) {
+                    warnBlockedConfiguration(sp,
+                            Component.literal("[Relic] Offhand Soulreaper Bow requires an empty or non-weapon main hand."));
+                    return true;
+                }
                 target = off;
                 offhandBow = true;
             } else {
@@ -123,6 +139,11 @@ public final class RelicWeaponEngine {
             }
         }
         if (!isReworkedWeapon(target)) return false;
+        if (!offhandBow && context.hasOffhandBlockingTwoHanded(sp, target)) {
+            warnBlockedConfiguration(sp,
+                    Component.literal("[Relic] Two-handed weapon — empty your offhand to use it."));
+            return true;
+        }
         RelicWeaponHandler h = handler(target);
         if (h == null) return false;
         boolean mythic = offhandBow
@@ -132,6 +153,11 @@ public final class RelicWeaponEngine {
         return true;
     }
 
+    private void warnBlockedConfiguration(ServerPlayer sp, Component message) {
+        if (sp == null) return;
+        context.sendCombatFeedback(sp, message.copy().withStyle(net.minecraft.ChatFormatting.RED), 3);
+    }
+
     // ------------------------------------------------------------------
     // Melee dispatcher (called before vanilla resolves the swing)
     // ------------------------------------------------------------------
@@ -139,7 +165,9 @@ public final class RelicWeaponEngine {
     boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
         if (sp.isDeadOrDying() || sp.isSpectator()) return false;
         // Defensive mirror of the RelicManager gate: a half-charged spam click
-        // must never fire a melee passive.
+        // must never fire a melee passive. This pre-swing callback runs before
+        // Player.attack() resets the attack-strength ticker, so it is the only
+        // safe place to verify full charge before the hurtServer mixin runs.
         if (sp.getAttackStrengthScale(0.5f)
                 < (float) com.relicbound.util.RelicTuning.w("global").d("melee_attack_strength_gate")) {
             return false;
@@ -147,6 +175,11 @@ public final class RelicWeaponEngine {
         RelicType rt = relics.getRelicType(sp.getMainHandItem());
         RelicWeaponHandler h = rt == null ? null : handler(rt);
         if (h == null) return false;
+        if (context.hasOffhandBlockingTwoHanded(sp, rt)) {
+            warnBlockedConfiguration(sp,
+                    Component.literal("[Relic] Two-handed weapon — empty your offhand to use it."));
+            return false;
+        }
         return h.onMeleeAttack(sp, sl, victim, context.isMythic(sp));
     }
 
@@ -182,9 +215,42 @@ public final class RelicWeaponEngine {
         RelicType rt = relics.getRelicType(attacker.getMainHandItem());
         RelicWeaponHandler h = rt == null ? null : handler(rt);
         if (h == null) return amount;
+        if (context.hasOffhandBlockingTwoHanded(attacker, rt)) return amount;
         if (!relics.canUseRelicQuietly(attacker)) return amount;
-        if (relics.isFriendly(attacker, victim)) return amount;
+        if (!context.isAttackableTarget(attacker, victim)) return amount;
         return h.modifyOutgoingMeleeDamage(attacker, victim, sl, amount, context.isMythic(attacker));
+    }
+
+    /**
+     * Cross-wave confirmed-hit entry point. Invoked once after the original
+     * {@code PLAYER_ATTACK} hurtServer call returned true. Never invoked for
+     * internal ability sub-hits or cancelled/invulnerable swings.
+     */
+    public void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                    float dealtAmount) {
+        if (attacker == null || level == null || victim == null) return;
+        if (attacker.getUUID().equals(victim.getUUID())) return;
+        ItemStack weapon = attacker.getMainHandItem();
+        RelicType rt = relics.getRelicType(weapon);
+        if (rt == null || !isReworkedWeapon(rt)) return;
+        if (context.hasOffhandBlockingTwoHanded(attacker, rt)) return;
+        RelicWeaponHandler h = handler(rt);
+        if (h == null) return;
+        if (!relics.canUseRelicQuietly(attacker)) return;
+        if (relics.isFriendly(attacker, victim)) return;
+        h.onConfirmedMeleeHit(attacker, level, victim, weapon.copy(),
+                context.isMythic(attacker), dealtAmount, context);
+    }
+
+    /** Static bridge used by {@code LokaDamageMixin} (no RelicManager edit needed). */
+    public static void notifyConfirmedMeleeHit(RelicManager relics, ServerPlayer attacker,
+                                               ServerLevel level, LivingEntity victim,
+                                               float dealtAmount) {
+        if (relics == null) return;
+        RelicWeaponEngine engine = ENGINES.get(relics);
+        if (engine != null) {
+            engine.onConfirmedMeleeHit(attacker, level, victim, dealtAmount);
+        }
     }
 
     void onEntityKilled(ServerPlayer killer, LivingEntity killed) {
@@ -218,7 +284,12 @@ public final class RelicWeaponEngine {
         return false;
     }
 
-    boolean isActionLocked(ServerPlayer sp, ServerLevel sl) {
+    public boolean isActionLocked(ServerPlayer sp) {
+        if (sp == null) return false;
+        return isActionLocked(sp, sp.level() instanceof ServerLevel sl ? sl : null);
+    }
+
+    public boolean isActionLocked(ServerPlayer sp, ServerLevel sl) {
         if (sp == null) return false;
         for (RelicWeaponHandler h : handlers) {
             if (h.isActionLocked(sp, sl)) return true;
@@ -311,20 +382,30 @@ public final class RelicWeaponEngine {
         }
     }
 
+    /** Unified cross-wave cleanup: every handler plus shared context state. */
+    public void cleanupPlayer(UUID playerId) {
+        if (playerId == null) return;
+        pendingDeathCleanup.remove(playerId);
+        pendingExitCleanup.remove(playerId);
+        for (RelicWeaponHandler h : handlers) {
+            h.cleanupPlayer(playerId);
+        }
+        context.discardOwnerDisplays(playerId);
+        context.cleanupDisplacement(playerId);
+    }
+
     private void cleanupOnDeath(UUID uuid) {
         for (RelicWeaponHandler h : handlers) {
             h.cleanupOnDeath(uuid);
         }
-        context.discardOwnerDisplays(uuid);
-        context.cleanupDisplacement(uuid);
+        cleanupPlayer(uuid);
     }
 
     private void cleanupOnDisconnect(UUID uuid) {
         for (RelicWeaponHandler h : handlers) {
             h.cleanupOnDisconnect(uuid);
         }
-        context.discardOwnerDisplays(uuid);
-        context.cleanupDisplacement(uuid);
+        cleanupPlayer(uuid);
     }
 
     /** Discards every active VFX entity. Called on SERVER_STOPPING. */

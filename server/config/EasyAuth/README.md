@@ -25,10 +25,11 @@ EasyAuth writes its config on first start:
 
 * `config/EasyAuth/main.conf` — HOCON main settings (auth, sessions, storage).
 * `config/EasyAuth/extended.conf` — extended/client-companion settings.
-* `config/EasyAuth/` also holds the SQLite database by default.
+* `EasyAuth/easyauth.db` — SQLite database at the **server root** (not under `config/`),
+  matching EasyAuth's default `EasyAuth/easyauth.db` `sqlitePath`.
 
 The S4 bundle ships `main.conf` and `extended.conf` as partial pre-boot overlays
-(`session-timeout=86400`, `max-login-tries=5`, `kick-timeout=60`,
+(`session-timeout=0`, `max-login-tries=5`, `kick-timeout=120`,
 `reset-login-attempts-timeout=120`, `min-password-length=6`,
 `hide-player-coords=false`, `allowed-custom-packets=["relicbound:mod_check"]`, and a
 NAT-safe `ip-limit` block). EasyAuth fills any missing keys from its own defaults. Do not
@@ -71,7 +72,9 @@ re-verify the column (or run `/easyauth setspawn` in-game before enabling the fl
 
 Also keep `teleportation-timeout-ms = 500` (not the old 20 ms) so the first
 movement/teleport-confirm round-trip is not re-teleported on almost every packet, and
-`session-timeout = 86400` for a 24-hour login session.
+`session-timeout = 0` (disables persistent auto-login sessions, so players run `/login` each
+join and `/logout` on shared or lab PCs). `kick-timeout = 120` covers the 90-second Relicbound ModCheck window and
+`max-concurrent-sessions-per-ip = 60` leaves headroom above `max-players=50` on campus NAT.
 
 ## Deployment modes (choose one deliberately)
 
@@ -104,7 +107,8 @@ enforce-whitelist=true
   username because there is no Mojang UUID check. The whitelist is the only admission
   gate, so add every student before launch.
 * Harden `config/EasyAuth/main.conf` (password rules, session persistence, login timeout)
-  and back up the EasyAuth SQLite database together with the world.
+  and back up the EasyAuth SQLite database (`EasyAuth/easyauth.db`) plus LuckPerms storage
+  (`mods/luckperms/`) together with the world.
 * EasyAuth cancels serverbound custom payloads from unauthenticated players. The Relicbound
   client retries `relicbound:mod_check` every 2s until the server acks, so this is not
   fatal; the shipped `config/EasyAuth/extended.conf` also exempts the very first packet:
@@ -128,7 +132,7 @@ Apply in this order; every item is verifiable from the shipped config or a conso
 - [ ] `whitelist.json` contains every admitted username; `whitelist reload` then
       `whitelist list` shows them. Remove players with `whitelist remove <name>`.
 - [ ] `main.conf`: `premium-auto-login=false`, `offline-by-default=false`,
-      `session-timeout=86400`, `max-login-tries=5`, `kick-timeout=60`,
+      `session-timeout=0`, `max-login-tries=5`, `kick-timeout=120`,
       `reset-login-attempts-timeout=120`.
 - [ ] `extended.conf`: `min-password-length=6`, `max-password-length=-1`,
       `allow-case-insensitive-username=false`,
@@ -140,16 +144,19 @@ Apply in this order; every item is verifiable from the shipped config or a conso
       `player-ignored=true`, `hide-inventory=true`.
 - [ ] `ip-limit` reviewed for the venue's NAT. Shipped values (`enabled=true`,
       `max-accounts-per-ip=100`, `block-excess-registration=true`,
-      `max-concurrent-sessions-per-ip=20`) are a flood guard for campus/hostel Wi-Fi
+      `max-concurrent-sessions-per-ip=60`) are a flood guard for campus/hostel Wi-Fi
       where many students share one egress IP. If launch-day registrations exceed the
       cap, raise it or set `enabled=false`; do not lower it to 2-3 on a NAT network.
+      Note `exempt-online-players` only applies when `premium-auto-login = true` (it has
+      no effect in Mode B).
 - [ ] `hide-player-coords=false` until `world-spawn` is re-verified in this world (or
       `/easyauth setspawn` was run). Then set it `true` to hide unauthenticated coords.
-- [ ] The EasyAuth SQLite DB (`config/EasyAuth/easyauth.db` by default) is included in
-      `server/backup.sh` and any off-host backup. Never commit it to git.
+- [ ] The EasyAuth SQLite DB (`EasyAuth/easyauth.db` at the server root) and LuckPerms
+      storage (`mods/luckperms/luckperms-h2-v2.mv.db`) are included in `server/backup.sh`
+      and any off-host backup/restore. Never commit either to git.
 - [ ] First-run test with a fresh cracked client: join → `/register pass pass` →
       disconnect → rejoin → `/login pass`; then try a wrong password 6× and confirm the
-      60-second kick.
+      120-second kick (and test `/logout` on a shared PC).
 - [ ] Do not run `/easyauth` admin commands (`markAsOnline`, `markAsOffline`, `clearUuid`)
       to bypass the password gate in production; they are rescue tools only.
 

@@ -1,6 +1,10 @@
 package com.relicbound.relic.weapon;
 
+import com.relicbound.util.RelicTuning;
 import org.junit.jupiter.api.Test;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -74,15 +78,39 @@ class PhantomBladeWeaponTest {
     }
 
     @Test
-    void shadowStrikeBonusMatchesBaseAndMythicNumbers() {
+    void shadowStrikeBonusMatchesExactBaseAndMythicNumbers() {
+        // The shipped tuning resource is authoritative for live gameplay:
+        // +3.5 base and +4.0 Mythic. The compiled BASE constant mirrors it.
         assertEquals(3.5f, PhantomBladeWeapon.BASE_SHADOW_STRIKE_BONUS, EPS);
-        assertEquals(4.5f, PhantomBladeWeapon.MYTHIC_SHADOW_STRIKE_BONUS, EPS);
-        // The simplified tuning keys are not present in the legacy shipped
-        // resource, so the compiled fallbacks apply.
-        assertTrue(PhantomBladeWeapon.shadowStrikeBonus(false) >= 0.0f);
+        assertEquals(3.5f, PhantomBladeWeapon.shadowStrikeBonus(false), EPS);
+        assertEquals(4.0f, PhantomBladeWeapon.shadowStrikeBonus(true), EPS);
         assertTrue(PhantomBladeWeapon.isPrimedActive(1500L, 1499L));
         assertFalse(PhantomBladeWeapon.isPrimedActive(1500L, 1500L));
         assertFalse(PhantomBladeWeapon.isPrimedActive(1500L, 1501L));
+    }
+
+    @Test
+    void zeroPercentChargeMeleeIsRejectedBeforeShadowStrikeDispatch() throws Exception {
+        // Pure registry-free gate contract: both the manager entry point and the
+        // engine mirror refuse sub-gate (0%-charge) swings before onMeleeAttack.
+        assertEquals(0.85, RelicTuning.w("global").d("melee_attack_strength_gate"), 1.0E-9);
+        assertEquals(8, RelicTuning.w("global").i("melee_passive_gate_ticks"));
+
+        String manager = Files.readString(
+                Path.of("src/main/java/com/relicbound/relic/RelicManager.java"));
+        int managerGate = manager.indexOf("getAttackStrengthScale(0.5f)");
+        int managerDispatch = manager.indexOf("weapons.onMeleeAttack", managerGate);
+        assertTrue(managerGate >= 0 && managerDispatch > managerGate,
+                "RelicManager must check attack charge before handing off to the weapon");
+        assertTrue(manager.contains("sp.getAttackStrengthScale(0.5f) < (float) GLOBAL.d(\"melee_attack_strength_gate\")"),
+                "the manager must compare attack charge against the shared 0.85 gate");
+
+        String engine = Files.readString(
+                Path.of("src/main/java/com/relicbound/relic/RelicWeaponEngine.java"));
+        int engineGate = engine.indexOf("getAttackStrengthScale(0.5f)");
+        int engineDispatch = engine.indexOf("h.onMeleeAttack", engineGate);
+        assertTrue(engineGate >= 0 && engineDispatch > engineGate,
+                "RelicWeaponEngine must mirror the 0%-charge rejection before dispatch");
     }
 
     @Test

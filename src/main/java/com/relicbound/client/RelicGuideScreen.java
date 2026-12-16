@@ -193,6 +193,11 @@ public class RelicGuideScreen extends Screen {
     @Override
     public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, 0x74070910);
+        // Screen.extractBackground normally drains deferred accessibility
+        // subtitles after painting the background; preserve that contract.
+        if (minecraft != null && minecraft.gui != null && minecraft.gui.hud != null) {
+            minecraft.gui.hud.extractDeferredSubtitles();
+        }
     }
 
     @Override
@@ -201,10 +206,12 @@ public class RelicGuideScreen extends Screen {
     }
 
     private void layout() {
-        int availW = Math.max(1, width - 16);
-        int availH = Math.max(1, height - 16);
-        panelW = Math.min(PANEL_MAX_W, availW);
-        panelH = Math.min(PANEL_MAX_H, availH);
+        int marginX = width < 320 ? 8 : 16;
+        int marginY = height < 200 ? 8 : 16;
+        int availW = Math.max(1, width - marginX);
+        int availH = Math.max(1, height - marginY);
+        panelW = Math.max(1, Math.min(PANEL_MAX_W, availW));
+        panelH = Math.max(1, Math.min(PANEL_MAX_H, availH));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
@@ -213,12 +220,20 @@ public class RelicGuideScreen extends Screen {
 
         sideX = panelX + PAD;
         sideY = bodyTop + 4;
-        sideW = Math.min(SIDEBAR_W, Math.max(60, panelW / 3));
-        sideH = Math.max(0, footerY - sideY - 4);
-
-        rightX = sideX + sideW + 7;
+        int interiorW = Math.max(0, panelW - PAD * 2);
+        int desiredSide = Math.min(SIDEBAR_W, Math.max(Math.min(60, interiorW), interiorW / 3));
+        sideW = Math.max(0, Math.min(desiredSide, Math.max(0, interiorW - 47)));
+        int rightStart = sideX + sideW + 7;
+        int rightAvailable = Math.max(0, panelX + panelW - PAD - rightStart);
+        if (rightAvailable < 40) {
+            int desiredSideForRight = Math.max(0, interiorW - 7 - 40);
+            sideW = Math.max(0, Math.min(sideW, desiredSideForRight));
+            rightStart = sideX + sideW + 7;
+        }
+        rightX = rightStart;
         rightY = bodyTop + 4;
-        rightW = Math.max(60, panelX + panelW - PAD - rightX);
+        rightW = Math.max(0, panelX + panelW - PAD - rightX);
+        sideH = Math.max(0, footerY - sideY - 4);
         rightH = Math.max(0, footerY - rightY - 4);
 
         closeW = 14;
@@ -286,9 +301,18 @@ public class RelicGuideScreen extends Screen {
     private void drawHeader(GuiGraphicsExtractor g, int mouseX, int mouseY, float fade) {
         g.item(new ItemStack(RelicType.STORMCALLER_AXE.getItem()), panelX + PAD, panelY + 4);
         String title = "RELICBOUND CODEX";
-        g.text(font, title, panelX + PAD + 20, panelY + 8, alpha(GOLD_LIGHT, fade), true);
-        g.text(font, "Relic Guide", panelX + PAD + 20 + font.width(title) + 8, panelY + 8,
-                alpha(0xFF7E8AA3, fade), false);
+        String subtitle = "Relic Guide";
+        int titleX = panelX + PAD + 20;
+        int maxTitleW = Math.max(0, closeX - 6 - titleX);
+        int subW = font.width(subtitle);
+        int titleMaxWithSub = Math.max(0, maxTitleW - subW - 6);
+        String drawTitle = trim(title, titleMaxWithSub);
+        g.text(font, drawTitle, titleX, panelY + 8, alpha(GOLD_LIGHT, fade), true);
+        int subX = titleX + font.width(drawTitle) + 6;
+        if (subX + 4 < closeX - 4) {
+            g.text(font, trim(subtitle, Math.max(0, closeX - 4 - subX)), subX, panelY + 8,
+                    alpha(0xFF7E8AA3, fade), false);
+        }
 
         boolean hover = in(mouseX, mouseY, closeX, closeY, closeW, closeH);
         g.fill(closeX, closeY, closeX + closeW, closeY + closeH,
@@ -308,6 +332,11 @@ public class RelicGuideScreen extends Screen {
 
     private void drawSidebar(GuiGraphicsExtractor g, int mouseX, int mouseY, float fade) {
         int total = sidebarContentHeight();
+        if (sideW <= 0 || sideH <= 0) {
+            maxSidebarScroll = 0;
+            sidebarScroll = 0.0;
+            return;
+        }
         maxSidebarScroll = Math.max(0, total - sideH);
         sidebarScroll = Math.max(0.0, Math.min(maxSidebarScroll, sidebarScroll));
 
@@ -378,6 +407,7 @@ public class RelicGuideScreen extends Screen {
     }
 
     private void drawRight(GuiGraphicsExtractor g, int mouseX, int mouseY, float fade) {
+        if (rightW <= 0 || rightH <= 0) return;
         if (showingRules || showingLeaderboard) {
             String title = showingRules ? "RULES & CONTROLS" : "LEADERBOARD";
             g.text(font, title, rightX + 2, rightY + 1, alpha(GOLD_LIGHT, fade), true);
@@ -418,29 +448,32 @@ public class RelicGuideScreen extends Screen {
             String mythLabel = "Mythic 1-of-1";
             int baseW = font.width(baseLabel) + 10;
             int mythW = font.width(mythLabel) + 10;
-            int tx = x + w - baseW - mythW - 2 - 6;
-            int ty = y + 5;
-            int th = 12;
-            toggleBaseX = tx;
-            toggleBaseY = ty;
-            toggleBaseW = baseW;
-            toggleBaseH = th;
-            toggleMythX = tx + baseW + 2;
-            toggleMythY = ty;
-            toggleMythW = mythW;
-            toggleMythH = th;
-            hasToggle = true;
+            int toggleW = baseW + mythW + 2;
+            int tx = Math.max(x + 4, x + w - toggleW - 6);
+            if (tx + toggleW <= x + w - 4) {
+                int ty = y + 5;
+                int th = 12;
+                toggleBaseX = tx;
+                toggleBaseY = ty;
+                toggleBaseW = baseW;
+                toggleBaseH = th;
+                toggleMythX = tx + baseW + 2;
+                toggleMythY = ty;
+                toggleMythW = mythW;
+                toggleMythH = th;
+                hasToggle = true;
 
-            boolean baseHover = in(mouseX, mouseY, toggleBaseX, toggleBaseY, toggleBaseW, toggleBaseH);
-            boolean mythHover = in(mouseX, mouseY, toggleMythX, toggleMythY, toggleMythW, toggleMythH);
-            drawToggleSegment(g, toggleBaseX, toggleBaseY, toggleBaseW, toggleBaseH,
-                    baseLabel, !mythic, baseHover, fade, false);
-            drawToggleSegment(g, toggleMythX, toggleMythY, toggleMythW, toggleMythH,
-                    mythLabel, mythic, mythHover, fade, true);
+                boolean baseHover = in(mouseX, mouseY, toggleBaseX, toggleBaseY, toggleBaseW, toggleBaseH);
+                boolean mythHover = in(mouseX, mouseY, toggleMythX, toggleMythY, toggleMythW, toggleMythH);
+                drawToggleSegment(g, toggleBaseX, toggleBaseY, toggleBaseW, toggleBaseH,
+                        baseLabel, !mythic, baseHover, fade, false);
+                drawToggleSegment(g, toggleMythX, toggleMythY, toggleMythW, toggleMythH,
+                        mythLabel, mythic, mythHover, fade, true);
+            }
         }
 
-        int titleX = x + 49;
-        int maxTitleW = Math.max(20, x + w - 6 - titleX);
+        int titleX = Math.min(x + 49, x + Math.max(0, w - 4));
+        int maxTitleW = Math.max(0, x + w - 6 - titleX);
         int titleColor = mythic ? 0xFFFFD786 : lighten(rt.argbColor(), 0.25f);
         g.text(font, trim(rt.displayName, maxTitleW), titleX, y + 18,
                 alpha(titleColor, fade), true);
@@ -638,9 +671,9 @@ public class RelicGuideScreen extends Screen {
     private void drawFooter(GuiGraphicsExtractor g, int mouseX, int mouseY, float fade) {
         String[] labels = {"\u2726 Test in Void Range", "Quest Book [J]", "Dueling Arena"};
         String[] commands = {"relics test", "quests", "duel"};
-        int gap = 5;
-        int totalW = panelW - PAD * 2 - gap * 2;
-        int bw = Math.max(30, totalW / 3);
+        int availW = Math.max(3, panelW - PAD * 2);
+        int gap = availW >= 180 ? 5 : 3;
+        int bw = Math.max(1, (availW - gap * 2) / 3);
         int by = footerY + 3;
         int bh = Math.max(12, FOOTER_H - 6);
 
@@ -830,6 +863,13 @@ public class RelicGuideScreen extends Screen {
     public boolean keyPressed(KeyEvent event) {
         if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
             onClose();
+            return true;
+        }
+        // Footer advertises "Quest Book [J]": jump to the Quest Book cleanly,
+        // but do not swallow modified shortcuts (Ctrl/Alt+J).
+        if (event.key() == GLFW.GLFW_KEY_J
+                && !event.hasControlDown() && !event.hasAltDown()) {
+            runCommand("quests");
             return true;
         }
         return super.keyPressed(event);

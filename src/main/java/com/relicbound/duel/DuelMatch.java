@@ -145,7 +145,10 @@ public final class DuelMatch {
         List<Fighter> backedUp = new ArrayList<>();
         try {
             for (Fighter fighter : fighters) {
-                ServerPlayer player = fighter.player;
+                ServerPlayer player = online(fighter);
+                if (player == null || player.isDeadOrDying() || player.isRemoved()) {
+                    throw new IllegalStateException("fighter unavailable: " + fighterName(fighter));
+                }
                 // Own-inventory duels snapshot the player's real gear BEFORE the
                 // vault clears it, then hand out a disposable clone for the match.
                 fighter.ownGear = cloneInventory(player);
@@ -155,14 +158,18 @@ public final class DuelMatch {
                 }
                 backedUp.add(fighter);
                 prepareForRound(fighter);
-                GrimExemption.grant(player);
-                fighter.lastHealth = player.getHealth();
+                ServerPlayer live = online(fighter);
+                if (live != null) {
+                    GrimExemption.grant(live);
+                    fighter.lastHealth = live.getHealth();
+                }
             }
         } catch (RuntimeException e) {
             RelicboundMod.LOGGER.error("[Duel] Aborting match start: {}", e.getMessage());
             for (Fighter fighter : backedUp) {
-                if (manager.vault.isVaulted(fighter.player.getUUID())) {
-                    manager.vault.restorePlayer(server, fighter.player);
+                ServerPlayer live = online(fighter);
+                if (live != null && manager.vault.isVaulted(live.getUUID())) {
+                    manager.vault.restorePlayer(server, live);
                 }
             }
             phase = Phase.FINISHED;
@@ -201,7 +208,8 @@ public final class DuelMatch {
             if (round == 1) fightStartTick = now;
             phase = Phase.FIGHTING;
             for (Fighter fighter : fighters) {
-                ServerPlayer p = fighter.player;
+                ServerPlayer p = online(fighter);
+                if (p == null || fighter.left) continue;
                 p.setHealth(p.getMaxHealth());
                 p.getFoodData().setFoodLevel(20);
                 p.getFoodData().setSaturation(5.0f);
@@ -222,9 +230,9 @@ public final class DuelMatch {
         }
         for (Fighter fighter : fighters) {
             if (fighter.eliminated) continue;
-            ServerPlayer p = fighter.player;
-            if (p.isRemoved() || !p.isAlive()) {
-                eliminate(p, "died");
+            ServerPlayer p = online(fighter);
+            if (p == null || p.isRemoved() || !p.isAlive()) {
+                eliminateByUuid(fighter.uuid, "died");
                 return;
             }
             if (kit != null && kit.hasCharacteristic(DuelCharacteristic.HUNGER)) {
@@ -237,7 +245,7 @@ public final class DuelMatch {
             }
             if (kit != null && kit.hasCharacteristic(DuelCharacteristic.SUMO)) {
                 if (isInSumoKillLiquid(p) || p.getY() < slot.worldSumoKillY()) {
-                    eliminate(p, "sumo");
+                    eliminateByUuid(fighter.uuid, "sumo");
                     return;
                 }
             }
@@ -251,8 +259,8 @@ public final class DuelMatch {
         if (now % 10 == 0) {
             for (Fighter fighter : fighters) {
                 if (fighter.left) continue;
-                ServerPlayer p = fighter.player;
-                if (p.isAlive()) {
+                ServerPlayer p = online(fighter);
+                if (p != null && p.isAlive()) {
                     p.setHealth(Math.min(p.getMaxHealth(), p.getHealth() + 1.0f));
                 }
             }
@@ -276,15 +284,18 @@ public final class DuelMatch {
     private void showTitle(Component title, Component subtitle) {
         for (Fighter fighter : fighters) {
             if (fighter.left) continue;
-            ServerPlayer p = fighter.player;
+            ServerPlayer p = online(fighter);
+            if (p == null) continue;
             p.connection.send(new ClientboundSetTitlesAnimationPacket(0, 20, 5));
             p.connection.send(new ClientboundSetTitleTextPacket(title));
             p.connection.send(new ClientboundSetSubtitleTextPacket(subtitle));
         }
-        for (ServerPlayer spectator : spectators) {
-            spectator.connection.send(new ClientboundSetTitlesAnimationPacket(0, 20, 5));
-            spectator.connection.send(new ClientboundSetTitleTextPacket(title));
-            spectator.connection.send(new ClientboundSetSubtitleTextPacket(subtitle));
+        for (ServerPlayer spectator : new ArrayList<>(spectators)) {
+            ServerPlayer live = server.getPlayerList().getPlayer(spectator.getUUID());
+            if (live == null) continue;
+            live.connection.send(new ClientboundSetTitlesAnimationPacket(0, 20, 5));
+            live.connection.send(new ClientboundSetTitleTextPacket(title));
+            live.connection.send(new ClientboundSetSubtitleTextPacket(subtitle));
         }
     }
 
@@ -321,11 +332,16 @@ public final class DuelMatch {
                 killerFighter.damageDealt += Math.max(0, victim.getMaxHealth());
                 // Genuine enemy round kill: attribute ability-kill copy and the
                 // clutch callout. Kill counters stay SMP-only.
-                RelicboundMod.RELICS.onPlayerPvpKill(server, killer, victim, true);
-                // Weapon handlers may reward their relic's passive on a duel
-                // elimination (no real death event fires here).
-                RelicboundMod.RELICS.onDuelElimination(killer, victim);
+                if (RelicboundMod.RELICS != null) {
+                    RelicboundMod.RELICS.onPlayerPvpKill(server, killer, victim, true);
+                    // Weapon handlers may reward their relic's passive on a duel
+                    // elimination (no real death event fires here).
+                    RelicboundMod.RELICS.onDuelElimination(killer, victim);
+                }
             }
+        }
+        if (RelicboundMod.RELICS != null) {
+            RelicboundMod.RELICS.onPlayerDeath(victim);
         }
         eliminate(victim, "died");
         return true;
@@ -333,15 +349,25 @@ public final class DuelMatch {
 
     /** A forfeit/disconnect, a ring-out, or a fatal hit. */
     public void eliminate(ServerPlayer victim, String reason) {
-        Fighter fighter = fighter(victim.getUUID());
+        if (victim == null) return;
+        eliminateByUuid(victim.getUUID(), reason);
+    }
+
+    private void eliminateByUuid(UUID victimId, String reason) {
+        Fighter fighter = fighter(victimId);
         if (fighter == null || fighter.eliminated || phase != Phase.FIGHTING) return;
+        ServerPlayer victim = online(fighter);
+        String victimName = fighterName(fighter);
 
         fighter.eliminated = true;
+        if (RelicboundMod.RELICS != null && victim != null) {
+            RelicboundMod.RELICS.onPlayerDeath(victim);
+        }
         int winningTeam = fighter.team == 0 ? 1 : 0;
         if (aliveCount(fighter.team) > 0) {
             // A team round does not end until the whole team is out.
             makeEliminatedSpectator(fighter);
-            broadcastToMatch(Component.literal(victim.getName().getString()
+            broadcastToMatch(Component.literal(victimName
                             + " was eliminated — their team fights on!")
                     .withStyle(ChatFormatting.YELLOW));
             return;
@@ -350,11 +376,11 @@ public final class DuelMatch {
         if (isRounds3()) {
             if (winningTeam == 0) roundWinsA++; else roundWinsB++;
             String score = roundWinsA + "-" + roundWinsB;
-            broadcastToMatch(Component.literal(victim.getName().getString() + " lost round " + round
+            broadcastToMatch(Component.literal(victimName + " lost round " + round
                             + " (" + score + ")").withStyle(ChatFormatting.YELLOW));
             if (roundWinsA >= 2 || roundWinsB >= 2) {
                 finish(winningTeam, reason);
-                victim.setHealth(victim.getMaxHealth());
+                if (victim != null) victim.setHealth(victim.getMaxHealth());
                 return;
             }
             startNextRound();
@@ -363,7 +389,7 @@ public final class DuelMatch {
         finish(winningTeam, reason);
         // The fatal hit was cancelled; snapshots are already captured at 0 HP,
         // so keep the loser displayable during the 5s celebration.
-        victim.setHealth(victim.getMaxHealth());
+        if (victim != null) victim.setHealth(victim.getMaxHealth());
     }
 
     private int aliveCount(int team) {
@@ -375,7 +401,8 @@ public final class DuelMatch {
     }
 
     private void makeEliminatedSpectator(Fighter fighter) {
-        ServerPlayer p = fighter.player;
+        ServerPlayer p = online(fighter);
+        if (p == null) return;
         p.clearFire();
         p.setRemainingFireTicks(0);
         p.resetFallDistance();
@@ -398,8 +425,11 @@ public final class DuelMatch {
         clearProjectiles();
         for (Fighter fighter : fighters) {
             prepareForRound(fighter);
-            GrimExemption.grant(fighter.player);
-            fighter.lastHealth = fighter.player.getHealth();
+            ServerPlayer live = online(fighter);
+            if (live != null) {
+                GrimExemption.grant(live);
+                fighter.lastHealth = live.getHealth();
+            }
         }
         String banner = "Round " + round + "  •  " + roundWinsA + "-" + roundWinsB;
         if (roundWinsA == 1 || roundWinsB == 1) banner += "  •  MATCH POINT";
@@ -408,12 +438,17 @@ public final class DuelMatch {
     }
 
     private void prepareForRound(Fighter fighter) {
-        if (fighter.left) {
+        ServerPlayer p = online(fighter);
+        if (p == null || fighter.left) {
             fighter.eliminated = true;
             return;
         }
+        // Clear any stale relic death/VFX state for every fighter entering a
+        // round, including the initial round of the match.
+        if (RelicboundMod.RELICS != null) {
+            RelicboundMod.RELICS.onPlayerDeath(p);
+        }
         fighter.eliminated = false;
-        ServerPlayer p = fighter.player;
         p.clearFire();
         p.setRemainingFireTicks(0);
         p.resetFallDistance();
@@ -440,9 +475,9 @@ public final class DuelMatch {
         double b = 0;
         for (Fighter fighter : fighters) {
             if (fighter.eliminated || fighter.left) continue;
-            double pct = fighter.player.getMaxHealth() <= 0
-                    ? 0
-                    : fighter.player.getHealth() / fighter.player.getMaxHealth();
+            ServerPlayer p = online(fighter);
+            if (p == null) continue;
+            double pct = p.getMaxHealth() <= 0 ? 0 : p.getHealth() / p.getMaxHealth();
             if (fighter.team == 0) a += pct; else b += pct;
         }
         return a >= b ? 0 : 1;
@@ -456,8 +491,9 @@ public final class DuelMatch {
         this.phaseEndTick = server.getTickCount() + ENDGAME_TICKS;
         clearProjectiles();
         captureSnapshots();
-        ServerPlayer winner = firstPlayerOnTeam(winnerTeam);
-        String winnerName = winner == null ? (winnerTeam == 0 ? "Team A" : "Team B") : winner.getName().getString();
+        Fighter winnerFighter = firstFighterOnTeam(winnerTeam);
+        String winnerName = winnerFighter == null
+                ? (winnerTeam == 0 ? "Team A" : "Team B") : fighterName(winnerFighter);
         broadcastToMatch(Component.literal(winnerName + " wins the duel!")
                 .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
         spawnVictoryFireworks();
@@ -469,8 +505,8 @@ public final class DuelMatch {
         if (phase == Phase.FINISHED) return;
         phase = Phase.FINISHED;
         captureSnapshots();
-        ServerPlayer winner = firstPlayerOnTeam(winnerTeam);
-        UUID winnerId = winner == null ? null : winner.getUUID();
+        Fighter winnerFighter = firstFighterOnTeam(winnerTeam);
+        UUID winnerId = winnerFighter == null ? null : winnerFighter.uuid;
 
         // 1) Vault restores first: wager payouts must never be overwritten by
         //    the pre-duel inventory restore.
@@ -513,29 +549,32 @@ public final class DuelMatch {
         if (winnerTeam < 0 || winnerId == null) return;
         Fighter winnerFighter = fighter(winnerId);
         if (winnerFighter == null) return;
-        ServerPlayer winner = winnerFighter.player;
-        ServerPlayer loser = null;
+        ServerPlayer winner = online(winnerFighter);
+        Fighter loserFighter = null;
         for (Fighter f : fighters) {
             if (f.team != winnerTeam) {
-                loser = f.player;
+                loserFighter = f;
                 break;
             }
         }
-        if (loser == null) return;
+        if (loserFighter == null) return;
+        ServerPlayer loser = online(loserFighter);
 
         long start = fightStartTick == 0 ? server.getTickCount() : fightStartTick;
         int duration = Math.max(1, (int) ((server.getTickCount() - start) / 20));
-        float winnerHp = winner.getHealth();
+        float winnerHp = winner != null ? winner.getHealth() : 0.0f;
         for (PostMatchSnapshot snapshot : snapshots) {
             if (snapshot.playerId.equals(winnerId)) {
                 winnerHp = snapshot.health;
                 break;
             }
         }
+        String winnerName = fighterName(winnerFighter);
+        String loserName = fighterName(loserFighter);
         try {
             manager.stats.recordMatch(server,
-                    winner.getUUID(), winner.getName().getString(),
-                    loser.getUUID(), loser.getName().getString(),
+                    winnerId, winnerName,
+                    loserFighter.uuid, loserName,
                     kitId, rated, duration, winnerHp);
         } catch (RuntimeException e) {
             RelicboundMod.LOGGER.warn("[Duel] Failed to record match stats: {}", e.getMessage());
@@ -548,7 +587,9 @@ public final class DuelMatch {
         snapshotsCaptured = true;
         for (Fighter fighter : fighters) {
             if (fighter.left) continue;
-            PostMatchSnapshot snapshot = PostMatchSnapshot.of(manager, fighter.player, fighter.team);
+            ServerPlayer p = online(fighter);
+            if (p == null) continue;
+            PostMatchSnapshot snapshot = PostMatchSnapshot.of(manager, p, fighter.team);
             snapshots.add(snapshot);
             manager.cacheSnapshot(snapshot);
         }
@@ -558,10 +599,16 @@ public final class DuelMatch {
         if (restored) return;
         restored = true;
         for (Fighter fighter : fighters) {
-            restoreOnline(fighter.player);
+            ServerPlayer live = online(fighter);
+            if (live != null) {
+                restoreOnline(live);
+            } else {
+                restoreOnline(fighter.player);
+            }
         }
         for (ServerPlayer spectator : new ArrayList<>(spectators)) {
-            restoreOnline(spectator);
+            ServerPlayer live = server.getPlayerList().getPlayer(spectator.getUUID());
+            if (live != null) restoreOnline(live);
         }
         spectators.clear();
         clearProjectiles();
@@ -611,32 +658,41 @@ public final class DuelMatch {
     }
 
     public void removeSpectator(ServerPlayer player) {
-        if (spectators.remove(player)) {
-            if (manager.vault.isVaulted(player.getUUID())) {
-                manager.vault.restorePlayer(server, player);
+        if (player == null) return;
+        UUID id = player.getUUID();
+        boolean removed = spectators.removeIf(s -> s.getUUID().equals(id));
+        if (removed) {
+            ServerPlayer live = server.getPlayerList().getPlayer(id);
+            if (live != null && manager.vault.isVaulted(id)) {
+                manager.vault.restorePlayer(server, live);
             }
         }
     }
 
     /** Called on disconnect or /duel leave for a fighter. */
     public void forfeit(ServerPlayer player) {
-        Fighter fighter = fighter(player.getUUID());
+        if (player == null) return;
+        UUID id = player.getUUID();
+        ServerPlayer live = server.getPlayerList().getPlayer(id);
+        ServerPlayer actor = live != null ? live : player;
+        Fighter fighter = fighter(id);
         if (fighter == null) {
-            removeSpectator(player);
+            removeSpectator(actor);
             return;
         }
         if (phase == Phase.FINISHED) return;
+        String name = live != null ? live.getName().getString() : fighterName(fighter);
         if (fighter.eliminated) {
             // Already out of this round; restore their survival gear and let
             // the rest of the team finish without a second forfeit.
             fighter.left = true;
-            restoreOnline(player);
-            broadcastToMatch(Component.literal(player.getName().getString()
+            restoreOnline(actor);
+            broadcastToMatch(Component.literal(name
                     + " left the duel.").withStyle(ChatFormatting.GRAY));
             return;
         }
         int winningTeam = fighter.team == 0 ? 1 : 0;
-        broadcastToMatch(Component.literal(player.getName().getString()
+        broadcastToMatch(Component.literal(name
                 + " forfeited the duel.").withStyle(ChatFormatting.RED));
         // A forfeit ends the whole match immediately, even in Bo3. Do not
         // leave a combat logger in the arena for a 5 second celebration.
@@ -679,8 +735,22 @@ public final class DuelMatch {
     }
 
     public Fighter fighter(UUID id) {
-        for (Fighter f : fighters) if (f.player.getUUID().equals(id)) return f;
+        if (id == null) return null;
+        for (Fighter f : fighters) if (f.uuid.equals(id)) return f;
         return null;
+    }
+
+    /** Always resolve the live ServerPlayer instance by UUID before acting. */
+    private ServerPlayer online(Fighter fighter) {
+        if (fighter == null || fighter.uuid == null) return null;
+        return server.getPlayerList().getPlayer(fighter.uuid);
+    }
+
+    private String fighterName(Fighter fighter) {
+        ServerPlayer live = online(fighter);
+        if (live != null) return live.getName().getString();
+        return fighter != null && fighter.player != null
+                ? fighter.player.getName().getString() : "?";
     }
 
     public boolean areAllies(UUID a, UUID b) {
@@ -807,11 +877,11 @@ public final class DuelMatch {
         return count;
     }
 
-    private ServerPlayer firstPlayerOnTeam(int team) {
+    private Fighter firstFighterOnTeam(int team) {
         for (Fighter f : fighters) {
-            if (f.team == team && !f.eliminated && !f.left) return f.player;
+            if (f.team == team && !f.eliminated && !f.left) return f;
         }
-        for (Fighter f : fighters) if (f.team == team) return f.player;
+        for (Fighter f : fighters) if (f.team == team) return f;
         return null;
     }
 
@@ -862,7 +932,8 @@ public final class DuelMatch {
     }
 
     private void freeze(Fighter fighter) {
-        ServerPlayer p = fighter.player;
+        ServerPlayer p = online(fighter);
+        if (p == null) return;
         p.setDeltaMovement(Vec3.ZERO);
         p.resetFallDistance();
         if (p.position().distanceToSqr(fighter.spawn) > 0.25) {
@@ -872,7 +943,8 @@ public final class DuelMatch {
     }
 
     private void freezeInPlace(Fighter fighter) {
-        ServerPlayer p = fighter.player;
+        ServerPlayer p = online(fighter);
+        if (p == null) return;
         p.setDeltaMovement(Vec3.ZERO);
         p.resetFallDistance();
     }
@@ -887,7 +959,8 @@ public final class DuelMatch {
     }
 
     private void denyNaturalRegeneration(Fighter fighter) {
-        ServerPlayer p = fighter.player;
+        ServerPlayer p = online(fighter);
+        if (p == null) return;
         float health = p.getHealth();
         float gained = health - fighter.lastHealth;
         // Natural regeneration is a +1 HP pulse every few seconds. Instant
@@ -964,6 +1037,7 @@ public final class DuelMatch {
             FireworkRocketEntity firework = new FireworkRocketEntity(level,
                     center.x + dx, center.y + 2.0, center.z + (i % 2 == 0 ? 2.0 : -2.0), rocket.copy());
             level.addFreshEntity(firework);
+            slot.recordSpawned(firework.getUUID());
         }
         level.sendParticles(ParticleTypes.FIREWORK, center.x, center.y + 3, center.z,
                 60, 3.0, 3.0, 3.0, 0.1);
@@ -975,10 +1049,13 @@ public final class DuelMatch {
 
     private void broadcastToMatch(Component message) {
         for (Fighter fighter : fighters) {
-            if (!fighter.left) fighter.player.sendSystemMessage(message);
+            if (fighter.left) continue;
+            ServerPlayer p = online(fighter);
+            if (p != null) p.sendSystemMessage(message);
         }
-        for (ServerPlayer spectator : spectators) {
-            spectator.sendSystemMessage(message);
+        for (ServerPlayer spectator : new ArrayList<>(spectators)) {
+            ServerPlayer live = server.getPlayerList().getPlayer(spectator.getUUID());
+            if (live != null) live.sendSystemMessage(message);
         }
     }
 
@@ -1066,6 +1143,7 @@ public final class DuelMatch {
     }
 
     public static final class Fighter {
+        public final UUID uuid;
         public final ServerPlayer player;
         public final int team;
         public final int spawnIndex;
@@ -1080,6 +1158,7 @@ public final class DuelMatch {
         public boolean left;
 
         Fighter(ServerPlayer player, int team, int spawnIndex, Vec3 spawn) {
+            this.uuid = player.getUUID();
             this.player = player;
             this.team = team;
             this.spawnIndex = spawnIndex;

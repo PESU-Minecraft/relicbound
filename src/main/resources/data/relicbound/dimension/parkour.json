@@ -5,6 +5,7 @@
     "settings": {
       "biome": "minecraft:the_void",
       "features": false,
+      "structure_overrides": [],
       "lakes": false,
       "layers": [
         {

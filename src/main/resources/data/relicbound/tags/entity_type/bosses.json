@@ -4,6 +4,42 @@
     "minecraft:ender_dragon",
     "minecraft:wither",
     "minecraft:elder_guardian",
-    "minecraft:warden"
+    "minecraft:warden",
+    {
+      "id": "graveyard:nightmare",
+      "required": false
+    },
+    {
+      "id": "graveyard:corrupted_vindicator",
+      "required": false
+    },
+    {
+      "id": "graveyard:revenant",
+      "required": false
+    },
+    {
+      "id": "graveyard:reaper",
+      "required": false
+    },
+    {
+      "id": "graveyard:lich",
+      "required": false
+    },
+    {
+      "id": "mutantmonsters:mutant_zombie",
+      "required": false
+    },
+    {
+      "id": "mutantmonsters:mutant_skeleton",
+      "required": false
+    },
+    {
+      "id": "mutantmonsters:mutant_creeper",
+      "required": false
+    },
+    {
+      "id": "mutantmonsters:mutant_enderman",
+      "required": false
+    }
   ]
 }

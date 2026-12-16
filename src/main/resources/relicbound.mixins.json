@@ -18,7 +18,9 @@
     "PlayerDropLockdownMixin",
     "ActionUseLockdownMixin",
     "ContainerThrowLockdownMixin",
-    "ParkourMobBlockMixin"
+    "ParkourMobBlockMixin",
+    "InventorySorterGuardMixin",
+    "TravelersBackpackGuardMixin"
   ],
   "injectors": {
     "defaultRequire": 1

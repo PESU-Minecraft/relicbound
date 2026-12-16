@@ -1,7 +1,9 @@
 package com.relicbound.util;
+
 import com.relicbound.RelicboundMod;
 
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.lang.reflect.Field;
@@ -12,15 +14,37 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Soft, reflection-only GrimAC bridge.
  *
  * <p>GrimAC 2.3.75 ships a Fabric 26.2 build but exposes no public exemption
- * API. Its internal {@code PlayerDataManager} does know how to exempt a
- * packet-events user, so relic bursts are wrapped in a short, self-clearing
- * exemption. If GrimAC is absent, renamed, or not started, every call is a
- * silent no-op and the server continues to run without it.</p>
+ * API. Its internal per-user exemption API must NOT be used here: on the next
+ * {@code GrimPlayer.pollData()} tick GrimAC calls
+ * {@code PlayerDataManager.shouldCheck(user)}, sees the exempt user, and calls
+ * {@code PlayerDataManager.remove(user)}, permanently dropping the
+ * {@code GrimPlayer} until the player reconnects.</p>
+ *
+ * <p>Instead this class temporarily flips {@code GrimPlayer.disableGrim} to
+ * {@code true}. Verified in GrimAC 2.3.75 bytecode: {@code disableGrim}
+ * suppresses check flag recording ({@code Check.recordFlag}), packet
+ * modification ({@code Check.shouldModifyPackets}), setbacks
+ * ({@code SetbackTeleportUtil.isExempt} / {@code blockMovementsUntilResync}),
+ * movement prediction flags ({@code MovementCheckRunner}) and reach/blocker
+ * checks, while leaving the player in {@code PlayerDataManager.playerDataMap}
+ * so {@code shouldCheck(user)} stays true and {@code GrimPlayer} is not
+ * removed. Clearing simply restores the player's previous value (including
+ * preserving a permission-granted {@code grim.disabled}).</p>
+ *
+ * <p>All timer work and disconnect restoration is dispatched back onto the
+ * owning {@link MinecraftServer} thread; the {@code relicbound-grimac}
+ * scheduler never mutates GrimAC state directly. Deadlines use monotonic
+ * {@link System#nanoTime()} values so a shorter later grant can never shorten
+ * a longer active exemption window.</p>
+ *
+ * <p>If GrimAC is absent, renamed, or not started, every call is a silent
+ * no-op and the server continues to run without it.</p>
  */
 public final class GrimExemption {
     private static final String GRIM_API_CLASS = "ac.grim.grimac.GrimAPI";
@@ -33,7 +57,8 @@ public final class GrimExemption {
                 t.setDaemon(true);
                 return t;
             });
-    private static final Map<UUID, Integer> GENERATION = new ConcurrentHashMap<>();
+    private static final Map<UUID, ExemptionState> ACTIVE = new ConcurrentHashMap<>();
+    private static final AtomicLong GENERATION = new AtomicLong();
 
     private static volatile boolean bound = false;
     private static volatile boolean bindAttempted = false;
@@ -45,9 +70,14 @@ public final class GrimExemption {
     private static Class<?> playerDataManagerClass;
     private static Class<?> userClass;
     private static Method isExemptUser;
-    private static Method exemptUser;
-    private static Method clearExemptions;
     private static Field grimPlayerUser;
+    private static Field disableGrimField;
+
+    private record ExemptionState(long generation,
+                                  long deadlineNanos,
+                                  Object grimPlayer,
+                                  boolean previousDisableGrim) {
+    }
 
     private GrimExemption() {
     }
@@ -66,7 +96,8 @@ public final class GrimExemption {
     /**
      * Grants a short exemption before a velocity/teleport burst. Safe to call
      * unconditionally; repeated calls extend the window via a generation token
-     * so an earlier clear cannot cut a newer exemption short.
+     * and monotonic deadline so an earlier clear cannot cut a newer exemption
+     * short.
      */
     public static void grant(ServerPlayer player) {
         if (player == null || RelicboundMod.CONFIG == null
@@ -84,42 +115,12 @@ public final class GrimExemption {
                 || !RelicboundMod.CONFIG.enableGrimExemptions) return;
         if (!isAvailable()) return;
         int millis = (int) Math.min(Integer.MAX_VALUE, Math.max(100L, durationMs));
-        try {
-            Object api = apiInstance.get(null);
-            if (api == null) return;
-            Object manager = getPlayerDataManager.invoke(api);
-            if (manager == null) return;
-            Object grimPlayer = getPlayer.invoke(manager, player.getUUID());
-            if (grimPlayer == null) return;
-            Object user = grimPlayerUser.get(grimPlayer);
-            if (user == null) return;
-            UUID uuid = player.getUUID();
-            // An active generation means *we* granted the exemption. In that
-            // case keep extending it (and reschedule the clear) even though
-            // Grim already reports the user as exempt.
-            boolean ours = GENERATION.containsKey(uuid);
-            // Never clear an exemption that GrimAC applied for its own reasons
-            // before we ever touched this player.
-            if (!ours && (boolean) isExemptUser.invoke(manager, user)) return;
-            exemptUser.invoke(manager, user);
-            int generation = GENERATION.merge(uuid, 1, Integer::sum);
-            EXECUTOR.schedule(() -> clear(uuid, generation), millis, TimeUnit.MILLISECONDS);
-        } catch (Throwable t) {
-            // A GrimAC internal rename must never break a relic ability.
-            bindError = t.getClass().getSimpleName() + (t.getMessage() == null ? "" : ": " + t.getMessage());
-        }
-    }
-
-    /** Alias used by duel/tournament teleport & countdown hooks. */
-    public static void exemptBriefly(ServerPlayer player) {
-        grant(player);
-    }
-
-    private static void clear(UUID uuid, int generation) {
-        // Atomic: only the timer that still owns the newest generation may
-        // clear Grim's exemption. An older timer racing a grant must not wipe
-        // the freshly-extended window.
-        if (!GENERATION.remove(uuid, generation)) return;
+        UUID uuid = player.getUUID();
+        MinecraftServer server = player.level() == null ? null : player.level().getServer();
+        if (server == null) return;
+        long durationNanos = TimeUnit.MILLISECONDS.toNanos(millis);
+        long now = System.nanoTime();
+        long requestedDeadline = now + durationNanos;
         try {
             Object api = apiInstance.get(null);
             if (api == null) return;
@@ -128,9 +129,136 @@ public final class GrimExemption {
             Object grimPlayer = getPlayer.invoke(manager, uuid);
             if (grimPlayer == null) return;
             Object user = grimPlayerUser.get(grimPlayer);
-            if (user != null) clearExemptions.invoke(manager, user);
+            if (user == null) return;
+
+            ExemptionState existing = ACTIVE.get(uuid);
+            boolean sameGrimPlayer = existing != null && existing.grimPlayer() == grimPlayer;
+            if (!sameGrimPlayer && existing == null
+                    && (boolean) isExemptUser.invoke(manager, user)) {
+                // Never touch an exemption GrimAC applied for its own reasons
+                // before we ever touched this player.
+                return;
+            }
+
+            long remainingRequested = requestedDeadline - now;
+            if (sameGrimPlayer && existing.deadlineNanos() - now >= remainingRequested) {
+                // A longer (or equal) active window already exists; keep it
+                // and its original clear timer. Just make sure the flag is set.
+                if (!disableGrimField.getBoolean(grimPlayer)) {
+                    disableGrimField.setBoolean(grimPlayer, true);
+                }
+                return;
+            }
+
+            boolean previousDisableGrim = sameGrimPlayer
+                    ? existing.previousDisableGrim()
+                    : disableGrimField.getBoolean(grimPlayer);
+            if (!disableGrimField.getBoolean(grimPlayer)) {
+                disableGrimField.setBoolean(grimPlayer, true);
+            }
+
+            long generation = GENERATION.incrementAndGet();
+            ExemptionState state = new ExemptionState(
+                    generation, requestedDeadline, grimPlayer, previousDisableGrim);
+            ACTIVE.put(uuid, state);
+            scheduleExpiry(uuid, generation, millis, server);
+        } catch (Throwable t) {
+            // A GrimAC internal rename must never break a relic ability.
+            bindError = t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : ": " + t.getMessage());
+        }
+    }
+
+    /** Alias used by duel/tournament teleport & countdown hooks. */
+    public static void exemptBriefly(ServerPlayer player) {
+        grant(player);
+    }
+
+    /**
+     * Clear exemption bookkeeping and restore {@code disableGrim} when a
+     * player disconnects. Safe to call from any thread; restoration is always
+     * dispatched back onto the server thread.
+     */
+    public static void onPlayerDisconnect(ServerPlayer player) {
+        if (player == null) return;
+        MinecraftServer server = player.level() == null ? null : player.level().getServer();
+        onPlayerDisconnect(server, player.getUUID());
+    }
+
+    public static void onPlayerDisconnect(MinecraftServer server, ServerPlayer player) {
+        if (player != null) onPlayerDisconnect(server, player.getUUID());
+    }
+
+    public static void onPlayerDisconnect(UUID playerId) {
+        onPlayerDisconnect(null, playerId);
+    }
+
+    public static void onPlayerDisconnect(MinecraftServer server, UUID playerId) {
+        if (playerId == null) return;
+        ExemptionState state = ACTIVE.remove(playerId);
+        if (state == null) return;
+        if (server != null) {
+            try {
+                server.execute(() -> restore(playerId, state));
+            } catch (RuntimeException ignored) {
+                // Server is shutting down; bookkeeping is already cleared.
+            }
+        }
+    }
+
+    private static void scheduleExpiry(UUID uuid, long generation, long delayMillis,
+                                       MinecraftServer server) {
+        EXECUTOR.schedule(() -> {
+            if (server == null) {
+                // No MinecraftServer reference means the owning server is gone.
+                // Never mutate GrimAC from this scheduler thread; just drop the
+                // matching bookkeeping entry.
+                ExemptionState state = ACTIVE.get(uuid);
+                if (state != null && state.generation() == generation) {
+                    ACTIVE.remove(uuid, state);
+                }
+                return;
+            }
+            try {
+                server.execute(() -> expire(uuid, generation, server));
+            } catch (RuntimeException ignored) {
+                ExemptionState state = ACTIVE.get(uuid);
+                if (state != null && state.generation() == generation) {
+                    ACTIVE.remove(uuid, state);
+                }
+            }
+        }, Math.max(1L, delayMillis), TimeUnit.MILLISECONDS);
+    }
+
+    /** Runs on the MinecraftServer thread only. */
+    private static void expire(UUID uuid, long generation, MinecraftServer server) {
+        ExemptionState state = ACTIVE.get(uuid);
+        if (state == null || state.generation() != generation) return;
+        long remainingNanos = state.deadlineNanos() - System.nanoTime();
+        if (remainingNanos > 0L) {
+            long remainingMillis = Math.max(1L,
+                    TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+            scheduleExpiry(uuid, generation, remainingMillis, server);
+            return;
+        }
+        ACTIVE.remove(uuid, state);
+        restore(uuid, state);
+    }
+
+    /** Runs on the MinecraftServer thread only. */
+    private static void restore(UUID uuid, ExemptionState state) {
+        if (ACTIVE.containsKey(uuid)) return;
+        try {
+            Object api = apiInstance.get(null);
+            if (api == null) return;
+            Object manager = getPlayerDataManager.invoke(api);
+            if (manager == null) return;
+            Object current = getPlayer.invoke(manager, uuid);
+            // Never touch a different/reconnected GrimPlayer that reused the UUID.
+            if (current != state.grimPlayer()) return;
+            disableGrimField.setBoolean(current, state.previousDisableGrim());
         } catch (Throwable ignored) {
-            // Player may have disconnected; nothing to clear.
+            // Player may have disconnected or GrimAC reloaded; nothing to clear.
         }
     }
 
@@ -149,12 +277,11 @@ public final class GrimExemption {
                 userClass = Class.forName(PACKET_USER, false, GrimExemption.class.getClassLoader());
                 getPlayer = playerDataManagerClass.getMethod("getPlayer", UUID.class);
                 isExemptUser = playerDataManagerClass.getMethod("isExemptUser", userClass);
-                exemptUser = playerDataManagerClass.getMethod("exemptUser", userClass);
-                clearExemptions = playerDataManagerClass.getMethod("clearExemptions", userClass);
 
                 Class<?> grimPlayerClass = Class.forName("ac.grim.grimac.player.GrimPlayer", false,
                         GrimExemption.class.getClassLoader());
                 grimPlayerUser = grimPlayerClass.getField("user");
+                disableGrimField = grimPlayerClass.getField("disableGrim");
                 bound = true;
             } catch (Throwable t) {
                 bound = false;

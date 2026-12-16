@@ -18,6 +18,12 @@ public final class ArchitectClientState {
         return false;
     }
 
+    /** Clears all cached builder state (fill corners, material, shape, size, mode) on disconnect. */
+    public static void reset() {
+        current = ArchitectSyncPayload.empty();
+        version++;
+    }
+
     public static ArchitectSyncPayload get() {
         return current;
     }

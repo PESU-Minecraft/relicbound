@@ -20,7 +20,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * would still let that player hoover nearby drops into the editor inventory,
  * which both mutates the kit layout and lets a player steal another player's
  * dropped items. The same lock covers the item-betting screen (where the
- * cursor/inventory must stay stable) and duel/tournament spectating.</p>
+ * cursor/inventory must stay stable), duel/tournament spectating, and active
+ * Build Challenge participants (who play in Creative and must not hoover up
+ * non-participants' death loot or plot drops).</p>
  *
  * <p>{@code DuelManager.isPickupLocked} is deliberately pure state inspection
  * (no world access), so cancelling at {@code HEAD} is safe for every entity
@@ -35,6 +37,9 @@ public class KitEditItemPickupMixin {
         if (player instanceof ServerPlayer serverPlayer
                 && ((RelicboundMod.DUELS != null
                         && RelicboundMod.DUELS.isPickupLocked(serverPlayer))
+                    || (RelicboundMod.TOURNAMENTS != null
+                        && RelicboundMod.TOURNAMENTS.isBuildBlockProtectionActive()
+                        && RelicboundMod.TOURNAMENTS.isParticipant(serverPlayer.getUUID()))
                     || ProgressionGuard.isInTestRange(serverPlayer.getUUID()))) {
             callbackInfo.cancel();
         }

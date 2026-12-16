@@ -31,6 +31,8 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
     private static final String WAYSTONES_MOD_ID = "waystones";
     private static final String GRIMAC_MOD_ID = "grimac";
     private static final String PACKETEVENTS_MOD_ID = "packetevents";
+    private static final String INVENTORYSORTER_MOD_ID = "inventorysorter";
+    private static final String TRAVELERSBACKPACK_MOD_ID = "travelersbackpack";
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -53,6 +55,12 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
             return shouldApplyGrimMixin(loader.isModLoaded(GRIMAC_MOD_ID),
                     loader.isModLoaded(PACKETEVENTS_MOD_ID));
         }
+        if (isInventorySorterMixin(mixinClassName)) {
+            return FabricLoader.getInstance().isModLoaded(INVENTORYSORTER_MOD_ID);
+        }
+        if (isTravelersBackpackMixin(mixinClassName)) {
+            return FabricLoader.getInstance().isModLoaded(TRAVELERSBACKPACK_MOD_ID);
+        }
         return true;
     }
 
@@ -62,6 +70,32 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         return simpleName.equals("WaystonesWarpPlateMixin")
                 || simpleName.equals("WaystonesWarpPortalMixin")
                 || mixinClassName.contains("Waystones");
+    }
+
+    /** True for the optional Inventory Sorter server-side sort guard. */
+    static boolean isInventorySorterMixin(String mixinClassName) {
+        if (mixinClassName == null) return false;
+        String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+        return simpleName.equals("InventorySorterGuardMixin")
+                || mixinClassName.contains("InventorySorter");
+    }
+
+    /** Alias with the explicit guard suffix used by config/test tooling. */
+    static boolean isInventorySorterGuardMixin(String mixinClassName) {
+        return isInventorySorterMixin(mixinClassName);
+    }
+
+    /** True for the optional Traveler's Backpack action-tag guard. */
+    static boolean isTravelersBackpackMixin(String mixinClassName) {
+        if (mixinClassName == null) return false;
+        String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+        return simpleName.equals("TravelersBackpackGuardMixin")
+                || mixinClassName.contains("TravelersBackpack");
+    }
+
+    /** Alias with the explicit guard suffix used by config/test tooling. */
+    static boolean isTravelersBackpackGuardMixin(String mixinClassName) {
+        return isTravelersBackpackMixin(mixinClassName);
     }
 
     /** True for the optional GrimAC/PacketEvents compatibility guards. */

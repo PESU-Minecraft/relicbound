@@ -73,7 +73,7 @@ public class DuelStatsStore {
             double winnerHp) {
     }
 
-    /** Lifetime statistics plus per-kit ratings for one player. */
+    /** Lifetime statistics plus global and per-kit ratings for one player. */
     public static class PlayerStats {
         public UUID uuid;
         public String name;
@@ -82,7 +82,11 @@ public class DuelStatsStore {
         public int currentStreak;
         public int bestStreak;
         public boolean requestsEnabled = true;
+        /** Global Elo across every kit; kept alongside per-kit ratings. */
+        public int rating = configuredDefaultRating();
         public Map<String, Integer> ratings = new LinkedHashMap<>();
+        /** Completed matches per kit, used for placement badges. */
+        public Map<String, Integer> kitMatches = new LinkedHashMap<>();
         public List<MatchRecord> recentMatches = new ArrayList<>();
 
         public PlayerStats() {
@@ -98,7 +102,9 @@ public class DuelStatsStore {
             this.currentStreak = currentStreak;
             this.bestStreak = bestStreak;
             this.requestsEnabled = requestsEnabled;
+            this.rating = configuredDefaultRating();
             this.ratings = ratings == null ? new LinkedHashMap<>() : ratings;
+            this.kitMatches = new LinkedHashMap<>();
             this.recentMatches = recentMatches == null ? new ArrayList<>() : recentMatches;
         }
 
@@ -172,7 +178,13 @@ public class DuelStatsStore {
         if (stats.losses < 0) stats.losses = 0;
         if (stats.currentStreak < 0) stats.currentStreak = 0;
         if (stats.bestStreak < stats.currentStreak) stats.bestStreak = stats.currentStreak;
+        // Old JSON files predate the global rating field (Gson leaves it 0).
+        if (stats.rating <= 0) stats.rating = configuredDefaultRating();
+        else if (stats.rating < 100) stats.rating = 100;
         if (stats.ratings == null) stats.ratings = new LinkedHashMap<>();
+        if (stats.kitMatches == null) stats.kitMatches = new LinkedHashMap<>();
+        stats.kitMatches.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null
+                || e.getValue() < 0);
         if (stats.recentMatches == null) stats.recentMatches = new ArrayList<>();
         while (stats.recentMatches.size() > MAX_RECENT_MATCHES) {
             stats.recentMatches.remove(stats.recentMatches.size() - 1);
@@ -209,6 +221,24 @@ public class DuelStatsStore {
         return stats.ratings.getOrDefault(normalizeKey(kitId), configuredDefaultRating());
     }
 
+    public synchronized int getGlobalRating(UUID uuid) {
+        PlayerStats stats = uuid == null ? null : players.get(uuid);
+        if (stats == null) return configuredDefaultRating();
+        return stats.rating > 0 ? stats.rating : configuredDefaultRating();
+    }
+
+    public synchronized int getKitMatches(UUID uuid, String kitId) {
+        PlayerStats stats = uuid == null ? null : players.get(uuid);
+        if (stats == null || stats.kitMatches == null) return 0;
+        return stats.kitMatches.getOrDefault(normalizeKey(kitId), 0);
+    }
+
+    /** Returns the placement badge while under three matches in this kit. */
+    public synchronized String placementBadge(UUID uuid, String kitId) {
+        int played = getKitMatches(uuid, kitId);
+        return played < 3 ? "Placement: " + played + "/3" : null;
+    }
+
     public synchronized void setRating(UUID uuid, String kitId, int rating) {
         PlayerStats stats = getOrCreate(uuid, "");
         if (stats == null) return;
@@ -230,8 +260,12 @@ public class DuelStatsStore {
         if (stats == null) return;
         if ("all".equalsIgnoreCase(kitId)) {
             stats.ratings.clear();
+            stats.kitMatches.clear();
+            stats.rating = configuredDefaultRating();
         } else {
-            stats.ratings.remove(normalizeKey(kitId));
+            String key = normalizeKey(kitId);
+            stats.ratings.remove(key);
+            stats.kitMatches.remove(key);
         }
     }
 
@@ -276,7 +310,18 @@ public class DuelStatsStore {
             loserDelta = newLoserRating - loserRating;
             winner.ratings.put(key, winnerRating + winnerDelta);
             loser.ratings.put(key, newLoserRating);
+
+            // Keep the global rating in lockstep using the same result.
+            int winnerGlobal = winner.rating > 0 ? winner.rating : fallback;
+            int loserGlobal = loser.rating > 0 ? loser.rating : fallback;
+            int globalWinnerDelta = computeEloDelta(winnerGlobal, loserGlobal,
+                    configuredKFactor());
+            int newLoserGlobal = Math.max(100, loserGlobal - globalWinnerDelta);
+            winner.rating = winnerGlobal + globalWinnerDelta;
+            loser.rating = newLoserGlobal;
         }
+        winner.kitMatches.merge(key, 1, Integer::sum);
+        loser.kitMatches.merge(key, 1, Integer::sum);
 
         winner.wins++;
         winner.currentStreak++;

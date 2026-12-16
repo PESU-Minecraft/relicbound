@@ -131,7 +131,7 @@ Generated at build/run time and not committed: `.gradle/`, `build/`, `run/`,
   Building tournaments.
 - **Structure Hunt** targets a real installed modded structure or biome
   (Moog's End Structures, Dungeons &amp; Taverns, Repurposed Structures, Better
-  End, Better Nether, Biomes O' Plenty). Reach it and run `/relic submit` while
+  End, Better Nether, Biomes O' Plenty). Reach it and run `/relics submit` while
   standing inside to win 1 Relic Token + 2 Shards + 8 Diamonds. Missing mods
   are skipped at selection time; no hard dependency.
 - Mythic variants with warnings, enrage phases, and better rewards.
@@ -139,8 +139,8 @@ Generated at build/run time and not committed: `.gradle/`, `build/`, `run/`,
   Blackout screen vignettes.
 
 ### Boss raids & assists
-- **Boss Summon Totem:** craft with `/relics craft totem` (Shard cost in
-  config) and right-click in the Overworld to start a Boss Raid on demand.
+- **Boss Summon Totem:** craft with `/relics craft totem` (**8 Relic Shards**)
+  and right-click in the Overworld to start a Boss Raid on demand.
 - **Telegraphed raid phases:** at **50% HP** the boss warns chat, plays a
   wither/beacon cue and paints a 40-tick expanding 6.0b warning ring (pulsing
   every 4t); impact unleashes a jumpable 6.0b shockwave (±2.0y, 5.0 damage +
@@ -151,7 +151,7 @@ Generated at build/run time and not committed: `.gradle/`, `build/`, `run/`,
   damage contributor is announced as **MVP** and recorded with the kill
   (`recordBossKill` / `recordBossMvp`). The killer and assisting players (≥10%
   max HP) receive bonus Shards, Diamonds, and event rewards. View career stats
-  with `/relic leaderboard`.
+  with `/relics leaderboard`.
 - Boss raids can drop uncollected **End Remastered** eyes: 5% per Normal Boss
   Raid and 50% per Mythic Boss Raid. **Eye hints are locked by default**;
   unlock one for **1 Relic Shard** with the **Hint** button in the Quest Book
@@ -170,15 +170,15 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
 | Relic | Role | Signature |
 | --- | --- | --- |
 | Arcanite Reaper | Weapon | Two-Handed: Storm Charge (0–3, Mythic 0–4), 120° Arcing Cleave (4.0b/4.5b, +3.0/+3.5), 2t 10b Chain Tempest (3 targets / 4 Mythic, no Slowness), Mythic 3s Afterstorm |
-| Phantom Blade | Weapon | Two-Handed: 4t Shadow Blink behind target (9b/6.5b; Mythic 10.5b/8b), Shadow Strike +3.5/+4.5, 4s Snapback, kill 2.5s Speed I + 40% refund (Mythic 3.5s/60%), Mythic Judgement Slash + Cut Scar |
-| Blackhand | Weapon | Two-Handed: 3-hit Cinder (Mythic 2) 0.3s fuse 4.0/4.5 in 2.8b/3.2b, Molten Vault 13s/11s + Seismic Slam 4.0/5.0 in 4.5b/5.0b, 3b headroom, fireless Fissure |
+| Phantom Blade | Weapon | Two-Handed: 4t Shadow Blink behind target (9b/6.5b; Mythic 10.0b/7.5b), Shadow Strike +3.5/+4.0, 4s Snapback, kill 2.5s Speed I + 40% refund (Mythic 3.5s/60%), Mythic Judgement Slash + Cut Scar |
+| Blackhand | Weapon | Two-Handed: 3-hit Cinder (3 Mythic) 0.3s fuse 4.0/4.5 in 2.8b/3.2b, Molten Vault 13s/11s + Seismic Slam 4.0/5.0 in 4.5b/5.0b, 3b headroom, fireless Fissure |
 | Soulreaper Bow | Weapon | Two-Handed bow: full-draw marks 6s/8s, 2nd mark detonates 2.5 AP (3.5 Mythic) + bounces 1.25/1.75, 6t Soul Piercer 14s/12s (28b/34b, 5.0/6.0 + 2.0/2.5 per mark, wall 0.55×, obsidian stop, 60% shield block), Repulse, Mythic Licht Regen |
 | Dawnbreaker | Weapon | Two-Handed: 3rd-hit Radiant Strike (+2.5 + 2.5 burst, ally heal 4.0/self 1.5, Smite +4.0), 8s Sunspire 4.5b ramping Sunburn 1→3, recall 35%, 3-hit shatter +4s |
 | Whisperwind | Weapon | Two-Handed: Tailwind 0–3 (+0.6/+3% per stack), 3t Skyward Javelin (18b, pin 2s/2.5s) + zip, 3.5 armor-piercing impale + 35% refund, 10s cooldown |
 | Blight Scythe | Weapon | Two-Handed: ≥2.0b tip +1.5 Blight, Execute 25%→37% (2.5/3.5/4.5/5.5, 7.0 boss cap), 10s Reaping Boomerang (2.5 out / 1.0 apex / 3.5 AP return), return heal cap 4.0, 25% catch refund |
-| Forgeheart | Utility | Fells up to 32 logs, auto-smelts iron/copper/gold (Silk/Fortune aware) |
-| Architect's Scepter | Tool | Free in Competitor quest; rebuyable; no loadout slot |
-| Zephyr Boots | Utility | Speed, no fall damage, double-jump, Updraft (Shift+R) |
+| Forgeheart | Utility | Fells up to 32 logs, auto-smelts iron/copper/gold (Silk/Fortune aware; mines 10% slower) |
+| Architect's Scepter | Tool | Free Chapter 1 completion reward; rebuyable; no loadout slot |
+| Zephyr Boots | Utility | Speed, no fall damage, double-jump, Updraft (Shift+R); Mace smash bonus ×0.75 while worn |
 
 - **Two-handed combat ecosystem:** all seven reworked combat weapons are
   **Two-Handed (no offhand)**. Melee passives keep the full-charge gate (≥85%)
@@ -203,8 +203,10 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
 - **Full vanilla enchantability:** every weapon (including Mythic variants,
   Blackhand, and Forgeheart) is `enchantable(15)` and joins the standard
   `minecraft:enchantable/*` item tags, so Sharpness, Smite, Fire Aspect,
-  Looting, Sweeping Edge, Power, Punch, Infinity, Fortune, Silk Touch, Mending,
-  Unbreaking and Vanishing all work normally.
+  Looting, Knockback, Sweeping Edge, Power, Punch, Infinity, Fortune, Silk Touch,
+  Mending and Unbreaking all work normally. Relic items are intentionally
+  **excluded from Curse of Vanishing** so a server-unique relic cannot be
+  permanently destroyed.
 - **No curse tradeoffs:** the old negative max-health / armor / movement-speed
   curses were removed from the entire roster. Defensive stats are now clean and
   PvP balance comes from tuned attack speed and ability numbers instead.
@@ -212,11 +214,14 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   Phantom Blade 8s/7s, Blackhand 13s/11s, Soulreaper Bow 14s/12s, Dawnbreaker
   18s/18s, Whisperwind 10s/10s and Blight Scythe 10s/10s (base/Mythic ability
   cooldowns), with all damage, timing and range values data-driven and
-  reloadable via `/relic reload`.
+  reloadable via `/relics reload`. Mythic Phantom Blade blink is 10.0b/7.5b
+  with +4.0 Shadow Strike; Blackhand Cinder needs 3 hits on both variants;
+  Zephyr Mace smash multiplier is 0.75; Forgeheart mines 10% slower.
 - **1 Combat + 1 Utility** relic loadout; the Scepter is exempt.
-- **Relic Codex & Weapon Test Range:** `/relic guide` (or `/relics guide`)
-  opens the visual Relic Codex with icons, Base / Mythic toggle, exact stats,
-  rules and leaderboard; `/relic info <id>` opens it focused on one relic.
+- **Relic Codex & Weapon Test Range:** `/relics guide` (canonical; `/relic
+  guide` is an alias) opens the visual Relic Codex with icons, Base / Mythic
+  toggle, exact stats, rules and leaderboard; `/relics info <relic_id>` (e.g.
+  `/relics info phantom_blade`) opens it focused on one relic.
   `/relics test` snapshots your survival state and teleports you to a private
   isolated island in `relicbound:parkour` (1,024 blocks apart) with 3 training
   dummies, a protected-floor build pad, and test copies of every relic
@@ -235,7 +240,7 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   log), or mine an iron/copper/gold ore to get the smelted drop. **Silk Touch**
   is always respected (the ore block drops intact instead of being smelted),
   and **Fortune** scales the smelted ingot count with vanilla ore bonus rolls.
-  Hold sneak to mine normally. It counts as your Utility slot and mines 22%
+  Hold sneak to mine normally. It counts as your Utility slot and mines **10%**
   slower than dedicated netherite tools.
 - **Whisperwind** is a two-handed spear: Tailwind Momentum (0–3 stacks, +0.6
   damage and +3% speed per stack) powers melee without a dead zone. Press `R`
@@ -245,16 +250,20 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   an entity impale (20% on combat terrain). Whiffs floor at 3s, and
   cobwebs/Slowness II or ≥4.0 damage interrupt the zip.
 - **Zephyr Boots** trigger **Updraft on `Shift + R`** as well as `R`, even while
-  a Combat Relic is in your main hand.
+  a Combat Relic is in your main hand. While worn, vanilla Mace smash bonus
+  damage is multiplied by **0.75**.
 - Base relics are **personal** (`personalRelics = true`), so every player can
-  earn their own. Set it to `false` to restore server-unique relics.
+  earn their own. Set it to `false` to restore server-unique relics. The
+  season-start relic grace period is **72 hours**; Mythic relics return to the
+  Mythic pool after **10 days** of owner inactivity.
 - Boss/event drops give **Relic Tokens**; players choose a relic with
   `/relics choose <relic>`.
-- Relic Shards can be spent with `/relics craft <relic>`; tokens with
-  `/relics choose <relic>`. Both cost/choose any forgeable relic.
-- The **Architect's Scepter** is the **Competitor** quest reward (free). If it is
-  lost or traded it can be rebought with Shards or a Token like any other relic;
-  `/relics` and the craft menu label it "free in Competitor quest". Existing
+- Relic Shards can be spent with `/relics craft <relic>` (**10 Shards** per
+  forgeable relic); tokens with `/relics choose <relic>`. A Boss Summon Totem
+  costs **8 Shards**. Both cost/choose any forgeable relic.
+- The **Architect's Scepter** is the **Chapter 1 completion** reward (free). If it is
+  lost or traded it can be rebought with **10 Shards** or a Token like any other relic;
+  `/relics` and the craft menu label it "free in Chapter 1". Existing
   claims are migrated once on login.
 - The Scepter is **soulbound** whether quest-granted or bought: death removes it
   before the inventory drops and returns it after respawn, so lava/void deaths
@@ -328,8 +337,7 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
 - The client retries the handshake every 2s until the server acknowledges it,
   then stops; this survives EasyAuth dropping custom payloads before `/login`.
   Unacknowledged clients are kicked after 90 seconds on dedicated servers
-  (leaves headroom for EasyAuth's 60s manual registration window and slow JAR
-  hashing).
+  (leaves headroom for EasyAuth's 120s kick timeout and slow JAR hashing).
 - Optional `strictWhitelistMode=true` restores the exact-pack mode: every
   non-optional mod ID must be in `allowedModIds` and every JAR hash in
   `allowedJarHashes`; a client that omits its JAR hashes is rejected. Keep both
@@ -349,19 +357,25 @@ The S4 client pack ships **Xaero's Minimap 26.6.3** and **Xaero's World Map
 - **Fair-Play mode** hides the global player radar and cave maps while still
   showing party and mutual-ally markers shared through OPAC. Enable it with
   `enforceXaeroFairPlay=true` (default in `server/config/relicbound.json`).
-- Press **`G`** for the OPAC party screen (the main OPAC menu binds apostrophe
-  **`'`**). Drag on the Xaero World Map to claim chunks; the server syncs all
-  claims (`claimsSynchronization = "ALL"`) so the map can draw the claim overlay.
+- Press **`Home`** for the OPAC party screen (remapped from `G`; the main OPAC
+  menu binds apostrophe **`'`**). Drag on the Xaero World Map (`M`) to claim
+  chunks; the server syncs all claims (`claimsSynchronization = "ALL"`) so the
+  map can draw the claim overlay.
 - Party members and mutual allies stay visible on the minimap/world map through
   OPAC's location sharing. Defaults for a fresh world live in
-  `server/config/openpartiesandclaims-default-player-config.toml`.
+  `server/defaultconfigs/openpartiesandclaims-default-player-config.toml`.
 
-The pack also adds **Mouse Tweaks**, **Inventory Sorting**, **Zoomify**,
-**Better Advancements**, **Chat Heads**, **Ping Wheel**, **Tom's Simple
-Storage**, **Farmer's Delight**, **Universal Shops** (server-side shop blocks),
-**Trade Cycling**, **Macaw's Furniture**, and **Friends & Foes**. These are
-modded content/QoL only; none grants an information advantage beyond the
-server-approved map/claims setup.
+The pack also adds **Mouse Tweaks**, **Inventory Sorting** (`=` sort, `;`
+config), **Zoomify** (`C`; trade cycling moved to `,`), **Better Advancements**,
+**Chat Heads**, **Ping Wheel**, **Tom's Simple Storage** (`F8` terminal),
+**Traveler's Backpack** (`F7` inventory / `F9` cycle tool), **Farmer's Delight**,
+**Universal Shops** (server-side shop blocks), **Trade Cycling**, **Macaw's
+Furniture**, and **Friends & Foes**. Client defaults are laptop-friendly
+(8-chunk render, 6-chunk simulation, 60 FPS cap, Fresh Animations and FA+All
+Extensions pack shipped but disabled by default, no shader selected) with
+non-colliding keybinds (Iris reload `F12`, voice mute `F10`, and OPAC party
+`Home`). These are modded content/QoL only; none grants an information
+advantage beyond the server-approved map/claims setup.
 
 ## Installation
 
@@ -387,15 +401,22 @@ sh server/sync-mods.sh
 # 2. Copy the bundle to the runtime folder, outside the repo
 rsync -av --delete server/ minecraft@play.example.org:/srv/minecraft/pesu-mc-s4/
 
-# 3. On the host: accept the EULA, install the preloaded parkour dimension
-#    (adds world/dimensions/relicbound/parkour/region; world/region is never
-#    touched), confirm Java 25, then start
+# 3. On the host: accept the EULA, verify the world preset, install the preloaded
+#    parkour dimension (adds world/dimensions/relicbound/parkour/region;
+#    world/dimensions/minecraft/overworld/region is never touched), confirm Java 25,
+#    then start
 cd /srv/minecraft/pesu-mc-s4
 echo "eula=true" > eula.txt          # read the EULA first
+grep '^level-type=' server.properties # must be level-type=wover\:normal
 sh install-parkour-dimension.sh world
 java -version                        # must report 25.x
 java -Xms6G -Xmx10G -jar fabric-server-launch.jar nogui
 ```
+
+**World preset:** keep `level-type=wover\:normal` in `server/server.properties` so
+BetterEnd and BetterNether biomes generate. A world created with `minecraft\:normal`
+will not generate those modded biomes; create a fresh world with the correct preset
+before launch.
 
 For a long-running server, install the bundled unit instead of launching by
 hand:
@@ -412,18 +433,21 @@ journalctl -u pesu-mc-s4 -f          # logs
 | Area | File | What to set |
 | --- | --- | --- |
 | Admission | `server/server.properties` | Mode B offline (`online-mode=false`, `enforce-secure-profile=false`) **and** `white-list=true` + `enforce-whitelist=true`; `max-players=50`, `difficulty=hard`, `allow-flight=true` (Hang Glider), `max-world-size=5000` (radius) and `spawn-protection=16`; keep `enable-rcon=false` / `enable-query=false`. |
-| Maps / claims | `server/config/openpartiesandclaims-server.toml` + `openpartiesandclaims-default-player-config.toml` | Keep parties and claims enabled with `claimsSynchronization = "ALL"`; the default player config seeds party/mutual-ally location sharing so Xaero markers work under Fair-Play. |
-| Auth | `server/config/EasyAuth/{main,extended}.conf` | Keep `relicbound:mod_check` in `allowed-custom-packets`, `min-password-length=6`, username-spoof protection, and only enable `hide-player-coords` after the world spawn is verified safe. |
-| Permissions | `server/config/luckperms/setup-groups.txt` | Paste the `default` / `mod` / `admin` groups into the console; minecraft command levels still come from `ops.json` (OP 2 for event staff). |
-| Anticheat | `server/config/GrimAC/punishments.yml` | Keep the Day-1 campus Wi-Fi rules alert-heavy (`[alert]`/`[log]`) with **no auto-ban**; review flags manually. |
-| Mod config | `server/config/relicbound.json` | Option A defaults (`strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds`), expanded `blockedModIds`, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), `parkourDurationMinutes=10`, and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). Set `strictWhitelistMode=true` only for an exact-pack event. |
+| World generation | `server/server.properties` | `level-type=wover\:normal` is required for BetterEnd/BetterNether biomes (plain `minecraft\:normal` disables them). |
+| Maps / claims | `server/config/openpartiesandclaims-server.toml` + `server/defaultconfigs/openpartiesandclaims-default-player-config.toml` | Keep parties and claims enabled with `claimsSynchronization = "ALL"`, `claimableDimensionsListType = "ALL_BUT"` excluding `relicbound:parkour`, and `maxPlayerClaims = 100`; the default player config seeds party/mutual-ally location sharing so Xaero markers work under Fair-Play. |
+| Auth | `server/config/EasyAuth/{main,extended}.conf` | Keep `relicbound:mod_check` in `allowed-custom-packets`, `min-password-length=6`, `session-timeout=0`, `kick-timeout=120`, `max-concurrent-sessions-per-ip=60`, username-spoof protection, and only enable `hide-player-coords` after the world spawn is verified safe. |
+| Permissions | `server/config/luckperms/setup-groups.txt` | Paste the `default` / `mod` / `admin` groups into the console; minecraft command levels still come from `ops.json` (OP 2 for event staff). Runtime LuckPerms storage lives in `mods/luckperms/`. |
+| Anticheat | `server/config/GrimAC/punishments.yml` | Keep the Day-1 campus Wi-Fi rules alert-heavy (`[alert]`/`[log]`) with **no auto-ban**; Reach/Simulation stay alert/log-only, review flags manually. |
+| Mod config | `server/config/relicbound.json` | Option A defaults (`strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds`), expanded `blockedModIds`, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), `parkourDurationMinutes=10`, `relicShardCraftCost=10`, `bossTotemShardCost=8`, `relicInactivityReclaimDays=10`, `relicGracePeriodHours=72`, `minPlayersForAutoEvent=5`, and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). Set `strictWhitelistMode=true` only for an exact-pack event. |
 | Discord | `server/config/simple-discord-link/simple-discord-link.toml` + `server/config/relicbound.json` | **MUST stay disabled/blank in git**: Simple Discord Link ships `enabled=false` with empty token/webhooks/IDs; add credentials only on the live host. Relicbound's built-in event webhook defaults to `discordEventWebhookEnabled: false` + `discordEventWebhookUrl: ""` (strictly no network traffic) — flip it on per-host to post Boss Raid warnings/spawns/defeats, tournaments, Blood Moons and Mythic holder changes without extra plugins. |
 | Pre-generation | console | `chunky world minecraft:overworld`, then `chunky center <x> <z>`, `chunky radius <blocks>`, `chunky start`. Chunky is server-only and must not enter the client allowlist or pack. |
 | Public address | `pack/extracted/overrides/servers.dat` + `.mrpack` | Stamp the real host/domain with `python3 tools/set-pack-server.py "<Name>" "<host[:port]>"`, then ship the regenerated pack. Commit only the `play.example.invalid` placeholder. |
 
 Also populate `server/whitelist.json` and `server/ops.json` (both ship empty)
 before opening the server, and take a world backup once the first boot
-succeeds.
+succeeds. Runtime accounts live at `EasyAuth/easyauth.db` (server root, not
+`config/EasyAuth/`) and `mods/luckperms/`; `server/backup.sh` archives both
+alongside the world, `config/`, and whitelist/ops files when present.
 
 ### Go-live references
 
@@ -489,9 +513,9 @@ files ship in `server/parkour-world/parkour-regions.tar.gz`; install them during
 server setup with `sh server/install-parkour-dimension.sh <world_dir>` so
 `<world>/dimensions/relicbound/parkour/region/*.mca` exist alongside a normal
 `sh server/sync-mods.sh` run. The script never writes to the Overworld
-`<world>/region/`. A random course is picked each event by default; list ids in
-`parkourCourses` to limit the rotation, or preview one explicitly with
-`/relic parkour line` / `/relic parkour spiral`. `data/relicbound/parkour/courses.json`
+`<world>/dimensions/minecraft/overworld/region/`. A random course is picked each event by
+default; list ids in `parkourCourses` to limit the rotation, or preview one explicitly with
+`/relics parkour line` / `/relics parkour spiral`. `data/relicbound/parkour/courses.json`
 retains an emergency `.nbt` fallback if the dimension regions are missing; set
 `useStructureParkour = false` for the procedural **Sky Gauntlet** fallback
 (four themed stages, three checkpoint pads, finish gate, finish timer). The
@@ -521,24 +545,27 @@ Perfection Legacy** (CC-BY-4.0) and recolored to the relic palette. See
 
 ## Commands
 
+`/relics` is the canonical command; the legacy `/relic` command remains as an alias for
+backwards compatibility.
+
 ### Players
 ```
-/relic guide                 Visual Relic Codex (also /relics guide)
-/relic info <name>           Open the Codex focused on one relic
-/relic leaderboard           Boss MVPs, parkour records, tournament wins
+/relics guide                Visual Relic Codex (canonical; /relic guide is an alias)
+/relics info <relic_id>      Open the Codex focused on one relic (e.g. phantom_blade)
+/relics leaderboard          Boss MVPs, parkour records, tournament wins
 /relics test                 Enter your isolated weapon test island
 /relics test give <relic> [mythic]  Equip a test copy (no ownership claimed)
 /relics test leave           Restore your survival inventory and position
 /quests                      Open the quest book
 /quests eyes                 Eye checklist: collected vs missing + hints
 /quests unlockhint <eye_id>  Unlock one Eye hint for 1 Relic Shard
-/relic status                Show the active event and timer
-/relic submit                Turn in items during Scavenger Rush, or claim a
+/relics status               Show the active event and timer
+/relics submit               Turn in items during Scavenger Rush, or claim a
                              Structure Hunt while inside the target
 /relics                      View relic codex plus your Shards + Tokens
 /relics choose <relic>       Spend a Relic Token on a relic
-/relics craft <relic>        Spend Relic Shards to forge a relic
-/relics craft totem          Forge a Boss Summon Totem
+/relics craft <relic>        Spend 10 Relic Shards to forge a relic
+/relics craft totem          Forge a Boss Summon Totem (8 Relic Shards)
 /tourney join                Join an active opt-in tournament
 /tourney leave               Leave the tournament you are in
 /tourney vote <player> <1-5> Vote for a Building Challenge competitor
@@ -556,22 +583,22 @@ or `/kit reset`.
 
 ### Admins (OP level 2)
 ```
-/relic start <event>         Start an event (blood_moon, blackout, supply_drop,
+/relics start <event>         Start an event (blood_moon, blackout, supply_drop,
                              scavenger, structure_hunt, boss_raid, mythic_boss,
                              mythic_blood_moon, mythic_supply_drop, koth,
                              bounty, meteor, tourney_pvp, tourney_bracket,
                              tourney_ffa, tourney_parkour, tourney_build,
                              grand_pvp)
-/relic skip                  Skip a Mythic warning / tournament countdown
-/relic tp                    Teleport to the active event / arena
-/relic arena <id>            Preview a structure arena (fire, ice, plains, water)
-/relic parkour [course]      Preview a parkour course (line, spiral;
+/relics skip                  Skip a Mythic warning / tournament countdown
+/relics tp                    Teleport to the active event / arena
+/relics arena <id>            Preview a structure arena (fire, ice, plains, water)
+/relics parkour [course]      Preview a parkour course (line, spiral;
                              omit for a random course)
-/relic reload                Reload config/relicbound/relics.json (no restart)
-/relic selftest              Run the live vault/structure/relic self-test
-/relic stop                  End the active event and clear arena previews
-/relic unlockrelics          Skip the relic grace period
-/relic testkit               Spawn a test chest and dummies
+/relics reload                Reload config/relicbound/relics.json (no restart)
+/relics selftest              Run the live vault/structure/relics self-test
+/relics stop                  End the active event and clear arena previews
+/relics unlockrelics          Skip the relic grace period
+/relics testkit               Spawn a test chest and dummies
 /relics give <player> <id>   Give a relic (id: arcanite_reaper, phantom_blade,
                              blackhand, soulreaper_bow, dawnbreaker,
                              whisperwind, blight_scythe, forgeheart,
@@ -590,7 +617,7 @@ an admin):
 {
   "minEventIntervalMinutes": 60,
   "maxEventIntervalMinutes": 90,
-  "minPlayersForAutoEvent": 3,
+  "minPlayersForAutoEvent": 5,
   "enableStructureHunt": true,
   "structureHuntDurationMinutes": 20,
   "structureHuntStructureIds": [
@@ -603,11 +630,14 @@ an admin):
     "betternether:nether_jungle",
     "biomesoplenty:mystic_grove"
   ],
+  "relicGracePeriodHours": 72,
+  "relicInactivityReclaimDays": 10,
   "personalRelics": true,
   "discordEventWebhookEnabled": false,
   "discordEventWebhookUrl": "",
-  "relicShardCraftCost": 16,
-  "bossTotemShardCost": 12,
+  "relicShardCraftCost": 10,
+  "zephyrMaceBonusMultiplier": 0.75,
+  "bossTotemShardCost": 8,
   "bossTotemCooldownMinutes": 10,
   "normalBossEyeDropChance": 0.05,
   "mythicBossEyeDropChance": 0.50,
@@ -732,7 +762,7 @@ as a resource default, so deleting the server copy restores the shipped values.
   to change.
 - The runtime file is overlaid on top of the shipped default; any omitted key
   keeps the shipped value.
-- Apply edits live with `/relic reload`. No restart, world reload or rejoin is
+- Apply edits live with `/relics reload`. No restart, world reload or rejoin is
   needed.
 - Malformed JSON or a non-numeric value is rejected, logged, and the previously
   active values stay in memory. The file is never partially applied.
@@ -810,7 +840,7 @@ The GameTest source set lives in `src/gametest/java`; JUnit tests live in
 
 ## Reference notes
 
-Design references and the features adopted from public builder/relic mods are
+Design references and the features adopted from public builder/relics mods are
 documented in [`docs/REFERENCES.md`](docs/REFERENCES.md).
 
 ## License

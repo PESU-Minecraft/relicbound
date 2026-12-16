@@ -302,9 +302,16 @@ class DuelCoreModelsTest {
         manager.acceptInvite(member, 1L);
 
         assertTrue(manager.areTeammates(leader, member));
+        assertFalse(manager.isFriendlyFireEnabled(leader));
         assertTrue(manager.toggleFriendlyFire(leader, 2L));
-        assertFalse(manager.areTeammates(leader, member));
+        // Friendly fire changes damage permission only; membership stays intact.
+        assertTrue(manager.areTeammates(leader, member),
+                "enabling friendly fire must not dissolve the party relationship");
+        assertTrue(manager.isFriendlyFireEnabled(leader));
+        assertTrue(manager.isFriendlyFireEnabled(member));
         assertFalse(manager.toggleFriendlyFire(leader, 3L));
+        assertTrue(manager.areTeammates(leader, member));
+        assertFalse(manager.isFriendlyFireEnabled(leader));
 
         assertTrue(manager.transfer(leader, member, 4L));
         assertTrue(manager.isLeader(member));

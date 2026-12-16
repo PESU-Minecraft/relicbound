@@ -14,6 +14,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -54,14 +55,21 @@ public class QuestScreen extends Screen {
     private static final int GOLD_LIGHT = 0xFFFFD786;
     private static final int INNER_BEVEL = 0xFF232C42;
 
-    private static List<QuestSyncPayload.QuestEntry> cachedEntries = List.of();
+    private static volatile List<QuestSyncPayload.QuestEntry> cachedEntries = List.of();
+    private static volatile String cachedDailyResetIn = "";
+    private static volatile long cacheGeneration = 0L;
 
+    private long seenCacheGeneration = cacheGeneration;
     private int activeTab = 0;
     private double scroll = 0.0;
     private final long openedAtMs = System.currentTimeMillis();
 
     private int panelX, panelY, panelW, panelH;
     private int bodyTop, footerY;
+    private int headerH = HEADER_H;
+    private int footerH = FOOTER_H;
+    private int sidebarLabelH = SIDEBAR_LABEL_H;
+    private int pad = PAD;
     private int sideX, sideY, sideW, sideH, chapterRowH;
     private int feedX, feedY, feedW, feedH;
     private int closeX, closeY, closeW, closeH;
@@ -92,7 +100,32 @@ public class QuestScreen extends Screen {
     }
 
     public static void updateEntries(List<QuestSyncPayload.QuestEntry> entries) {
+        updateEntries(entries, "");
+    }
+
+    public static void updateEntries(List<QuestSyncPayload.QuestEntry> entries, String dailyResetIn) {
         cachedEntries = entries != null ? entries : List.of();
+        cachedDailyResetIn = dailyResetIn == null ? "" : dailyResetIn;
+    }
+
+    /** Wipes all cached quest data and per-screen UI state on disconnect. */
+    public static void clearCache() {
+        cachedEntries = List.of();
+        cachedDailyResetIn = "";
+        cacheGeneration++;
+    }
+
+    private void syncCacheGeneration() {
+        if (seenCacheGeneration == cacheGeneration) return;
+        seenCacheGeneration = cacheGeneration;
+        activeTab = 0;
+        scroll = 0.0;
+        draggingScroll = false;
+        dragGrabOffset = 0.0;
+        hoveredEntry = null;
+        scrollThumbY = 0;
+        scrollThumbH = 0;
+        actionHits.clear();
     }
 
     @Override
@@ -118,6 +151,11 @@ public class QuestScreen extends Screen {
     @Override
     public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
         g.fill(0, 0, width, height, 0x74070910);
+        // Screen.extractBackground normally drains deferred accessibility
+        // subtitles after painting the background; preserve that contract.
+        if (minecraft != null && minecraft.gui != null && minecraft.gui.hud != null) {
+            minecraft.gui.hud.extractDeferredSubtitles();
+        }
     }
 
     public void onSync() {
@@ -126,30 +164,41 @@ public class QuestScreen extends Screen {
 
     @Override
     protected void init() {
+        syncCacheGeneration();
         layout();
         draggingScroll = false;
         clampScroll();
     }
 
     private void layout() {
-        panelW = Math.min(width - 28, 468);
-        panelH = Math.min(height - 28, 282);
+        int marginX = width < 320 ? 8 : 28;
+        int marginY = height < 200 ? 8 : 28;
+        panelW = Math.max(1, Math.min(Math.max(1, width - marginX), 468));
+        panelH = Math.max(1, Math.min(Math.max(1, height - marginY), 282));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        bodyTop = panelY + HEADER_H;
-        footerY = panelY + panelH - FOOTER_H;
+        boolean compact = panelH < 190;
+        headerH = compact ? 24 : HEADER_H;
+        footerH = compact ? 12 : FOOTER_H;
+        pad = compact ? 6 : PAD;
+        bodyTop = panelY + headerH;
+        footerY = panelY + panelH - footerH;
 
-        sideX = panelX + PAD;
-        sideY = bodyTop + 6;
-        sideW = Math.min(SIDEBAR_W, Math.max(72, panelW / 3));
-        sideH = Math.max(0, footerY - sideY - 6);
-        chapterRowH = Math.max(17, Math.min(27, (sideH - SIDEBAR_LABEL_H - 4) / CHAPTERS.length));
+        sideX = panelX + pad;
+        sideY = bodyTop + (compact ? 4 : 6);
+        int interiorW = Math.max(0, panelW - pad * 2);
+        int desiredSide = Math.min(SIDEBAR_W, Math.max(Math.min(60, interiorW), panelW / 3));
+        sideW = Math.max(0, Math.min(desiredSide, Math.max(0, interiorW - 30)));
+        sideH = Math.max(0, footerY - sideY - (compact ? 4 : 6));
+        sidebarLabelH = sideH < 90 ? 9 : SIDEBAR_LABEL_H;
+        int rowsAvail = Math.max(1, sideH - sidebarLabelH - 2);
+        chapterRowH = Math.max(9, Math.min(27, rowsAvail / CHAPTERS.length));
 
-        feedX = sideX + sideW + 10;
-        feedY = bodyTop + 6;
-        feedW = Math.max(40, panelX + panelW - PAD - feedX);
-        feedH = Math.max(0, footerY - feedY - 6);
+        feedX = sideX + sideW + (compact ? 8 : 10);
+        feedY = bodyTop + (compact ? 4 : 6);
+        feedW = Math.max(0, panelX + panelW - pad - feedX);
+        feedH = Math.max(0, footerY - feedY - (compact ? 4 : 6));
 
         trackX = feedX + feedW - 3;
         trackY = feedY;
@@ -157,8 +206,8 @@ public class QuestScreen extends Screen {
 
         closeW = 14;
         closeH = 14;
-        closeX = panelX + panelW - PAD - closeW;
-        closeY = panelY + 9;
+        closeX = panelX + panelW - pad - closeW;
+        closeY = panelY + (headerH >= 30 ? 9 : 5);
     }
 
     // ------------------------------------------------------------------
@@ -182,9 +231,15 @@ public class QuestScreen extends Screen {
     }
 
     private double maxScroll() {
-        int count = currentTabEntries().size();
+        List<QuestSyncPayload.QuestEntry> entries = currentTabEntries();
+        int count = entries.size();
         if (count == 0 || feedH <= 0) return 0.0;
-        int content = 4 + count * CARD_H + Math.max(0, count - 1) * CARD_GAP;
+        int cardW = Math.max(20, feedW - 6);
+        int content = 4;
+        for (int i = 0; i < count; i++) {
+            content += cardHeight(entries.get(i), cardW);
+            if (i < count - 1) content += CARD_GAP;
+        }
         return Math.max(0.0, content - feedH);
     }
 
@@ -192,8 +247,49 @@ public class QuestScreen extends Screen {
         scroll = Math.max(0.0, Math.min(maxScroll(), scroll));
     }
 
+    private static boolean isUnlockHint(QuestSyncPayload.QuestEntry entry) {
+        return entry != null && entry.id() != null && entry.id().startsWith("unlock_hint:");
+    }
+
+    private boolean shouldShowReward(QuestSyncPayload.QuestEntry entry) {
+        boolean info = entry.infoOnly() || entry.target() <= 0;
+        String reward = entry.rewardText() == null ? "" : entry.rewardText();
+        return !reward.isEmpty() && (isUnlockHint(entry) || !info);
+    }
+
+    private String rewardPillText(QuestSyncPayload.QuestEntry entry) {
+        String reward = entry.rewardText() == null ? "" : entry.rewardText();
+        return reward.startsWith("Cost:") ? reward : "Reward: " + reward;
+    }
+
+    private List<FormattedCharSequence> rewardLines(QuestSyncPayload.QuestEntry entry, int textW) {
+        if (!shouldShowReward(entry)) return List.of();
+        int wrapW = Math.max(12, textW - 8);
+        return font.split(Component.literal(rewardPillText(entry)), wrapW);
+    }
+
+    private static int cardActionWidth(int cardW) {
+        return Math.min(62, Math.max(42, cardW / 3));
+    }
+
+    private static int cardTextWidth(int cardW) {
+        return Math.max(20, cardW - 36 - cardActionWidth(cardW) - 12);
+    }
+
+    private int cardHeight(QuestSyncPayload.QuestEntry entry, int cardW) {
+        int h = CARD_H;
+        if (shouldShowReward(entry)) {
+            int lines = rewardLines(entry, cardTextWidth(cardW)).size();
+            if (lines > 0) {
+                int pillH = lines * 9 + 3;
+                h = Math.max(h, 38 + pillH + 4);
+            }
+        }
+        return h;
+    }
+
     private int chapterRowY(int chapter) {
-        return sideY + SIDEBAR_LABEL_H + chapter * chapterRowH;
+        return sideY + sidebarLabelH + chapter * chapterRowH;
     }
 
     private int chapterClaimed(int chapter) {
@@ -247,6 +343,7 @@ public class QuestScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
+        syncCacheGeneration();
         float fade = Math.min(1.0f, Math.max(0.0f, (System.currentTimeMillis() - openedAtMs) / 140.0f));
         actionHits.clear();
         hoveredEntry = null;
@@ -284,7 +381,7 @@ public class QuestScreen extends Screen {
         corner(g, panelX + panelW, panelY + panelH, -1, -1, fade);
 
         // Header/footer separators.
-        g.fill(panelX + 8, panelY + HEADER_H - 1, panelX + panelW - 8, panelY + HEADER_H, alpha(0x66232C42, fade));
+        g.fill(panelX + 8, panelY + headerH - 1, panelX + panelW - 8, panelY + headerH, alpha(0x66232C42, fade));
         g.fill(panelX + 8, footerY, panelX + panelW - 8, footerY + 1, alpha(0x66232C42, fade));
     }
 
@@ -299,16 +396,20 @@ public class QuestScreen extends Screen {
     }
 
     private void drawHeader(GuiGraphicsExtractor g, int mouseX, int mouseY, float fade) {
+        boolean compact = headerH < 30;
+        int titleY = panelY + (compact ? 4 : 11);
+        int iconY = panelY + (compact ? 0 : 9);
+        int counterY = panelY + (compact ? 4 : 8);
+        int barY = panelY + (compact ? 14 : 20);
+
         // Flanking 3D icons.
-        g.item(resolveIcon("relicbound:relic_shard"), panelX + PAD, panelY + 9);
+        g.item(resolveIcon("relicbound:relic_shard"), panelX + pad, iconY);
 
         String title = "RELICBOUND CODEX";
-        int titleX = panelX + 30;
-        g.text(font, title, titleX, panelY + 11, alpha(GOLD_LIGHT, fade), true);
-        g.item(resolveIcon("minecraft:enchanted_book"),
-                titleX + font.width(title) + 6, panelY + 9);
+        int titleX = panelX + pad + 20;
 
-        // Overall completion counter + slim gold-amber bar.
+        // Overall completion counter + slim gold-amber bar. Exclude infoOnly
+        // entries (including locked unlock_hint rows) from completion totals.
         int total = 0;
         int claimed = 0;
         for (QuestSyncPayload.QuestEntry e : cachedEntries) {
@@ -318,17 +419,34 @@ public class QuestScreen extends Screen {
         }
         int pct = total == 0 ? 0 : Math.round(100.0f * claimed / total);
         String counter = claimed + "/" + total + " \u2022 " + pct + "%";
-        int counterX = closeX - 10 - font.width(counter);
-        g.text(font, counter, counterX, panelY + 8, alpha(0xFFE8C98A, fade), true);
+        int counterX = closeX - 6 - font.width(counter);
+        int barW = Math.min(74, Math.max(20, counterX - titleX - 8));
+        int barX = closeX - 6 - barW;
+        int titleMaxW = Math.max(0, counterX - 4 - titleX);
+        String drawTitle = trim(title, titleMaxW);
+        g.text(font, drawTitle, titleX, titleY, alpha(GOLD_LIGHT, fade), true);
+        int bookX = titleX + font.width(drawTitle) + 6;
+        if (bookX + 16 <= counterX - 2) {
+            g.item(resolveIcon("minecraft:enchanted_book"), bookX, iconY);
+        }
+        g.text(font, counter, counterX, counterY, alpha(0xFFE8C98A, fade), true);
 
-        int barW = 74;
-        int barX = closeX - 10 - barW;
-        int barY = panelY + 20;
         g.fill(barX, barY, barX + barW, barY + 3, alpha(0xFF1A2233, fade));
         int fillW = total == 0 ? 0 : (int) (barW * (claimed / (float) total));
         if (fillW > 0) {
             g.fillGradient(barX, barY, barX + fillW, barY + 3,
                     alpha(0xFFFFC24A, fade), alpha(0xFFB07A22, fade));
+        }
+
+        // Daily reset countdown in the Daily tab header when provided.
+        String dailyReset = cachedDailyResetIn == null ? "" : cachedDailyResetIn;
+        if (activeTab == 6 && !dailyReset.isEmpty()) {
+            int resetY = panelY + (compact ? 13 : 22);
+            int resetMaxW = Math.max(0, barX - 4 - titleX);
+            if (resetMaxW > 10) {
+                g.text(font, trim(dailyReset, resetMaxW), titleX, resetY,
+                        alpha(0xFFE8C98A, fade), false);
+            }
         }
 
         // Custom close button with hover crimson highlight.
@@ -341,47 +459,60 @@ public class QuestScreen extends Screen {
     }
 
     private void drawSidebar(GuiGraphicsExtractor g, int mouseX, int mouseY, float fade) {
-        g.text(font, "CHAPTERS", sideX + 6, sideY + 1, alpha(0xFF7E8AA3, fade), false);
+        if (sideW <= 0 || sideH <= 0) return;
+        g.enableScissor(sideX, sideY, sideX + sideW, sideY + sideH);
+        try {
+            g.text(font, trim("CHAPTERS", Math.max(0, sideW - 8)), sideX + Math.min(6, sideW),
+                    sideY + 1, alpha(0xFF7E8AA3, fade), false);
 
-        for (int i = 0; i < CHAPTERS.length; i++) {
-            int y = chapterRowY(i);
-            int rowH = chapterRowH - 2;
-            boolean active = i == activeTab;
-            boolean hover = in(mouseX, mouseY, sideX, y, sideW, rowH);
+            for (int i = 0; i < CHAPTERS.length; i++) {
+                int y = chapterRowY(i);
+                int rowH = Math.max(1, chapterRowH - 2);
+                boolean active = i == activeTab;
+                boolean hover = in(mouseX, mouseY, sideX, y, sideW, rowH);
 
-            if (active || hover) {
-                g.fill(sideX, y, sideX + sideW, y + rowH,
-                        alpha(active ? 0xFF1B2438 : 0x661A2232, fade));
+                if (active || hover) {
+                    g.fill(sideX, y, sideX + sideW, y + rowH,
+                            alpha(active ? 0xFF1B2438 : 0x661A2232, fade));
+                }
+                if (active) {
+                    // Glowing gold active chapter accent.
+                    g.fill(sideX, y, sideX + 3, y + rowH, alpha(0xFFFFC24A, fade));
+                    g.fill(sideX + 3, y, sideX + 4, y + rowH, alpha(0x66FFD786, fade));
+                }
+
+                boolean showIcon = rowH >= 14;
+                if (showIcon) {
+                    ItemStack icon = chapterIcon(i);
+                    int iconY = y + Math.max(0, (rowH - 16) / 2);
+                    g.item(icon, sideX + 6, iconY);
+                }
+
+                boolean ready = chapterHasReady(i) || chapterHasUnclaimedHint(i);
+                int total = chapterTotal(i);
+                String fraction = total > 0
+                        ? chapterClaimed(i) + "/" + total
+                        : String.valueOf(entriesFor(i).size());
+                int fracW = font.width(fraction);
+                int fracRight = sideX + sideW - 6 - (ready ? 7 : 0);
+                int textY = y + Math.max(0, (rowH - 8) / 2);
+                int labelX = sideX + (showIcon ? 25 : Math.min(6, sideW));
+                int nameMaxW = Math.max(0, sideW - (labelX - sideX) - fracW - (ready ? 10 : 3) - 4);
+                int nameColor = active ? 0xFFF3E3BD : (hover ? 0xFFE6ECF8 : 0xFF9AA6BE);
+                g.text(font, trim(CHAPTERS[i], nameMaxW),
+                        labelX, textY, alpha(nameColor, fade), active);
+                g.text(font, fraction, fracRight - fracW, textY,
+                        alpha(active ? 0xFFE8C98A : 0xFF6F7C94, fade), false);
+
+                if (ready) {
+                    int dotX = sideX + sideW - 7;
+                    int dotY = y + rowH / 2 - 2;
+                    g.fill(dotX, dotY, dotX + 4, dotY + 4, alpha(0xFFFFC24A, fade));
+                    g.outline(dotX - 1, dotY - 1, 6, 6, alpha(0x99FFE08A, fade));
+                }
             }
-            if (active) {
-                // Glowing gold active chapter accent.
-                g.fill(sideX, y, sideX + 3, y + rowH, alpha(0xFFFFC24A, fade));
-                g.fill(sideX + 3, y, sideX + 4, y + rowH, alpha(0x66FFD786, fade));
-            }
-
-            ItemStack icon = chapterIcon(i);
-            int iconY = y + (rowH - 16) / 2;
-            g.item(icon, sideX + 6, iconY);
-
-            int nameColor = active ? 0xFFF3E3BD : (hover ? 0xFFE6ECF8 : 0xFF9AA6BE);
-            g.text(font, trim(CHAPTERS[i], Math.max(12, sideW - 25 - 26)),
-                    sideX + 25, y + (rowH - 8) / 2, alpha(nameColor, fade), active);
-
-            boolean ready = chapterHasReady(i) || chapterHasUnclaimedHint(i);
-            int total = chapterTotal(i);
-            String fraction = total > 0
-                    ? chapterClaimed(i) + "/" + total
-                    : String.valueOf(entriesFor(i).size());
-            int fracRight = sideX + sideW - 6 - (ready ? 7 : 0);
-            g.text(font, fraction, fracRight - font.width(fraction), y + (rowH - 8) / 2,
-                    alpha(active ? 0xFFE8C98A : 0xFF6F7C94, fade), false);
-
-            if (ready) {
-                int dotX = sideX + sideW - 7;
-                int dotY = y + rowH / 2 - 2;
-                g.fill(dotX, dotY, dotX + 4, dotY + 4, alpha(0xFFFFC24A, fade));
-                g.outline(dotX - 1, dotY - 1, 6, 6, alpha(0x99FFE08A, fade));
-            }
+        } finally {
+            g.disableScissor();
         }
     }
 
@@ -393,6 +524,7 @@ public class QuestScreen extends Screen {
     }
 
     private void drawFeed(GuiGraphicsExtractor g, int mouseX, int mouseY, float fade) {
+        if (feedW <= 0 || feedH <= 0) return;
         List<QuestSyncPayload.QuestEntry> entries = currentTabEntries();
 
         if (entries.isEmpty()) {
@@ -403,16 +535,18 @@ public class QuestScreen extends Screen {
         }
 
         boolean overFeed = in(mouseX, mouseY, feedX, feedY, feedW, feedH);
+        int cardW = Math.max(20, feedW - 6);
 
         // Scissored list: try/finally guarantees the GL scissor can never leak.
         g.enableScissor(feedX, feedY, feedX + feedW, feedY + feedH);
         try {
             int y = feedY + 2 - (int) Math.round(scroll);
             for (QuestSyncPayload.QuestEntry e : entries) {
-                if (y + CARD_H >= feedY - 1 && y <= feedY + feedH + 1) {
-                    drawCard(g, e, feedX, y, feedW - 6, mouseX, mouseY, overFeed, fade);
+                int cardH = cardHeight(e, cardW);
+                if (y + cardH >= feedY - 1 && y <= feedY + feedH + 1) {
+                    drawCard(g, e, feedX, y, cardW, cardH, mouseX, mouseY, overFeed, fade);
                 }
-                y += CARD_H + CARD_GAP;
+                y += cardH + CARD_GAP;
             }
         } finally {
             g.disableScissor();
@@ -421,10 +555,10 @@ public class QuestScreen extends Screen {
         drawScrollbar(g, mouseX, mouseY, fade);
     }
 
-    private void drawCard(GuiGraphicsExtractor g, QuestSyncPayload.QuestEntry e, int x, int y, int w,
+    private void drawCard(GuiGraphicsExtractor g, QuestSyncPayload.QuestEntry e, int x, int y, int w, int h,
                           int mouseX, int mouseY, boolean overFeed, float fade) {
         boolean info = e.infoOnly() || e.target() <= 0;
-        boolean unlock = e.id() != null && e.id().startsWith("unlock_hint:");
+        boolean unlock = isUnlockHint(e);
         boolean done = e.target() > 0 && e.progress() >= e.target();
         boolean claimed = e.claimed();
 
@@ -449,21 +583,22 @@ public class QuestScreen extends Screen {
             bottom = 0xE60E131D;
         }
 
-        g.fillGradient(x, y, x + w, y + CARD_H, alpha(top, fade), alpha(bottom, fade));
-        g.outline(x, y, w, CARD_H, alpha(border, fade));
+        g.fillGradient(x, y, x + w, y + h, alpha(top, fade), alpha(bottom, fade));
+        g.outline(x, y, w, h, alpha(border, fade));
 
         // Framed 24x24 medallion with the resolved 3D item icon.
         int mx = x + 6;
-        int my = y + (CARD_H - 24) / 2;
+        int my = y + Math.max(0, (h - 24) / 2);
         g.fill(mx, my, mx + 24, my + 24, alpha(0xCC0A0F18, fade));
         g.outline(mx, my, 24, 24, alpha(border, fade));
         g.item(resolveIcon(e.iconId()), mx + 4, my + 4);
 
-        int buttonW = Math.min(62, Math.max(42, w / 3));
+        int buttonW = cardActionWidth(w);
         int textX = x + 36;
-        int textW = Math.max(20, w - 36 - buttonW - 12);
+        int textW = cardTextWidth(w);
 
-        int titleColor = claimed ? 0xFF9FE0B5 : (done && !info ? 0xFFFFE0A0 : 0xFFEDE6D6);
+        int titleColor = claimed ? 0xFF9FE0B5
+                : (unlock ? 0xFFFFE0A0 : (done && !info ? 0xFFFFE0A0 : 0xFFEDE6D6));
         g.text(font, trim(safe(e.title()), textW), textX, y + 5, alpha(titleColor, fade), true);
         g.text(font, trim(safe(e.desc()), textW), textX, y + 16, alpha(0xFF9AA6BE, fade), false);
 
@@ -483,20 +618,33 @@ public class QuestScreen extends Screen {
                     alpha(done ? 0xFFFFE0A0 : 0xFF98A6C0, fade), false);
         }
 
-        String reward = e.rewardText() == null ? "" : e.rewardText();
-        if (!info && !reward.isEmpty()) {
-            String pill = "Reward: " + reward;
-            int pillW = Math.min(textW, font.width(pill) + 10);
-            int pillY = y + 38;
-            g.fill(textX, pillY, textX + pillW, pillY + 12, alpha(0x552A2113, fade));
-            g.outline(textX, pillY, pillW, 12, alpha(0x66C89B3C, fade));
-            g.text(font, trim(pill, pillW - 8), textX + 4, pillY + 2,
-                    alpha(0xFFE8C565, fade), false);
+        // Reward / cost pill wraps cleanly via Font#split; card height was
+        // measured from the same wrapped line list in cardHeight().
+        if (shouldShowReward(e)) {
+            List<FormattedCharSequence> rLines = rewardLines(e, textW);
+            if (!rLines.isEmpty()) {
+                int pillW = 0;
+                for (FormattedCharSequence line : rLines) {
+                    pillW = Math.max(pillW, font.width(line));
+                }
+                pillW = Math.min(textW, pillW + 8);
+                int pillH = rLines.size() * 9 + 3;
+                int pillY = y + 38;
+                g.fill(textX, pillY, textX + pillW, pillY + pillH, alpha(0x552A2113, fade));
+                g.outline(textX, pillY, pillW, pillH, alpha(0x66C89B3C, fade));
+                int ly = pillY + 2;
+                for (FormattedCharSequence line : rLines) {
+                    g.text(font, line, textX + 4, ly, alpha(0xFFE8C565, fade));
+                    ly += 9;
+                }
+            }
         }
 
-        // Right-side custom action pill.
+        // Right-side custom action pill. Locked unlock_hint rows are infoOnly
+        // server-side, so check the id FIRST: they always render UNLOCK and
+        // remain clickable (their ActionHit is registered below).
         int bx = x + w - buttonW - 8;
-        int by = y + (CARD_H - 18) / 2;
+        int by = y + Math.max(0, (h - 18) / 2);
         boolean hoverBtn = in(mouseX, mouseY, bx, by, buttonW, 18);
 
         if (unlock) {
@@ -519,7 +667,7 @@ public class QuestScreen extends Screen {
                     0xFF4A5A7E, 0xFF161D2B, 0xFF101521, 0xFFB8C4DC, false, fade);
         }
 
-        if (overFeed && in(mouseX, mouseY, x, y, w, CARD_H)) {
+        if (overFeed && in(mouseX, mouseY, x, y, w, h)) {
             hoveredEntry = e;
         }
     }
@@ -559,12 +707,24 @@ public class QuestScreen extends Screen {
         String summary = total > 0
                 ? CHAPTERS[activeTab] + " \u2022 " + chapterClaimed(activeTab) + "/" + total + " complete"
                 : CHAPTERS[activeTab] + " \u2022 " + entriesFor(activeTab).size() + " entries";
-        g.text(font, summary, panelX + PAD, footerY + 4, alpha(0xFFE8C98A, fade), false);
-
+        String reset = cachedDailyResetIn == null ? "" : cachedDailyResetIn;
+        if (activeTab == 6 && !reset.isEmpty()) {
+            summary = summary + " \u2022 " + reset;
+        }
+        int textY = footerY + (footerH >= 16 ? 4 : 2);
+        int availW = Math.max(0, panelW - pad * 2);
         String hint = "Scroll to browse \u2022 Hover for full details \u2022 J / ESC to close";
-        int hintX = panelX + panelW - PAD - font.width(hint);
-        if (hintX > panelX + PAD + font.width(summary) + 12) {
-            g.text(font, hint, hintX, footerY + 4, alpha(0xFF6F7C94, fade), false);
+        int hintW = font.width(hint);
+        boolean showHint = hintW + 80 < availW;
+        int maxSummaryW = Math.max(0, availW - (showHint ? hintW + 10 : 0));
+        String drawSummary = trim(summary, maxSummaryW);
+        g.text(font, drawSummary, panelX + pad, textY, alpha(0xFFE8C98A, fade), false);
+
+        if (showHint) {
+            int hintX = panelX + panelW - pad - hintW;
+            if (hintX > panelX + pad + font.width(drawSummary) + 10) {
+                g.text(font, hint, hintX, textY, alpha(0xFF6F7C94, fade), false);
+            }
         }
     }
 
@@ -572,28 +732,50 @@ public class QuestScreen extends Screen {
                              int mouseX, int mouseY, float fade) {
         int pad = 4;
         int lineH = 9;
-        int maxW = Math.min(168, width - 16);
-        int textW = maxW - pad * 2;
+        int screenMaxW = Math.max(24, width - 12);
+        int maxW = Math.min(168, screenMaxW);
+        int textW = Math.max(8, maxW - pad * 2);
 
         List<String> lines = new ArrayList<>();
-        lines.addAll(wrap(safe(e.desc()), textW));
+        List<Boolean> rewardFlags = new ArrayList<>();
+        for (FormattedCharSequence seq : font.split(Component.literal(safe(e.desc())), textW)) {
+            lines.add(formattedText(seq));
+            rewardFlags.add(false);
+        }
         String reward = safe(e.rewardText());
-        if (!reward.isEmpty()) lines.add("Reward: " + reward);
+        if (!reward.isEmpty()) {
+            String prefix = reward.startsWith("Cost:") ? "" : "Reward: ";
+            for (FormattedCharSequence seq : font.split(Component.literal(prefix + reward), textW)) {
+                lines.add(formattedText(seq));
+                rewardFlags.add(true);
+            }
+        }
         if (lines.isEmpty()) return;
+
+        // Clamp tooltip height so it can never run off the top/bottom of small
+        // (e.g. 854x480 GUI scale 3) screens.
+        int maxTooltipH = Math.max(24, height - 12);
+        int maxLines = Math.max(1, (maxTooltipH - pad * 2) / lineH);
+        if (lines.size() > maxLines) {
+            lines = new ArrayList<>(lines.subList(0, maxLines));
+            rewardFlags = new ArrayList<>(rewardFlags.subList(0, maxLines));
+            String last = lines.get(maxLines - 1);
+            lines.set(maxLines - 1, trim(last + "...", textW));
+        }
 
         int widest = 0;
         for (String line : lines) {
             widest = Math.max(widest, font.width(line));
         }
-        int w = Math.min(maxW, Math.max(48, widest + pad * 2));
+        int w = Math.min(maxW, Math.max(pad * 2 + font.width("..."), widest + pad * 2));
         int h = pad * 2 + lines.size() * lineH;
 
         int x = mouseX + 12;
         int y = mouseY + 12;
         if (x + w > width - 6) x = width - w - 6;
         if (y + h > height - 6) y = mouseY - h - 10;
-        x = Math.max(6, Math.min(x, Math.max(6, width - w - 6)));
-        y = Math.max(6, Math.min(y, Math.max(6, height - h - 6)));
+        x = clampCoord(x, 6, width - w - 6);
+        y = clampCoord(y, 6, height - h - 6);
 
         g.fill(x + 3, y + 3, x + w + 3, y + h + 3, alpha(0x66000000, fade));
         g.fill(x, y, x + w, y + h, alpha(0xF0080C14, fade));
@@ -601,11 +783,26 @@ public class QuestScreen extends Screen {
         g.fill(x, y, x + w, y + 2, alpha(GOLD, fade));
 
         int ty = y + pad;
-        for (String line : lines) {
-            int color = line.startsWith("Reward: ") ? 0xFFE8C565 : 0xFFD9DEEA;
-            g.text(font, trim(line, w - pad * 2), x + pad, ty, alpha(color, fade), false);
+        for (int i = 0; i < lines.size(); i++) {
+            int color = rewardFlags.get(i) ? 0xFFE8C565 : 0xFFD9DEEA;
+            g.text(font, trim(lines.get(i), w - pad * 2), x + pad, ty, alpha(color, fade), false);
             ty += lineH;
         }
+    }
+
+    private static String formattedText(FormattedCharSequence seq) {
+        if (seq == null) return "";
+        StringBuilder sb = new StringBuilder();
+        seq.accept((index, style, codepoint) -> {
+            sb.appendCodePoint(codepoint);
+            return true;
+        });
+        return sb.toString();
+    }
+
+    private static int clampCoord(int value, int min, int max) {
+        if (max <= min) return min;
+        return Math.max(min, Math.min(max, value));
     }
 
     private static int alpha(int color, float fade) {
@@ -634,14 +831,19 @@ public class QuestScreen extends Screen {
                 return true;
             }
 
-            for (int i = 0; i < CHAPTERS.length; i++) {
-                if (in(mx, my, sideX, chapterRowY(i), sideW, chapterRowH - 2)) {
-                    if (activeTab != i) {
-                        activeTab = i;
-                        scroll = 0.0;
-                        playClick();
+            if (in(mx, my, sideX, sideY, sideW, sideH)) {
+                for (int i = 0; i < CHAPTERS.length; i++) {
+                    int rowH = Math.max(1, chapterRowH - 2);
+                    int rowY = chapterRowY(i);
+                    if (rowY + rowH <= sideY + sideH
+                            && in(mx, my, sideX, rowY, sideW, rowH)) {
+                        if (activeTab != i) {
+                            activeTab = i;
+                            scroll = 0.0;
+                            playClick();
+                        }
+                        return true;
                     }
-                    return true;
                 }
             }
 

@@ -6,8 +6,10 @@ import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicType;
 import com.relicbound.tournament.ParkourCourse;
 import com.relicbound.tournament.TournamentManager;
+import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.RelicLootConfig;
 import com.relicbound.util.RelicUidIdentity;
+import com.relicbound.util.SessionLock;
 import com.relicbound.util.WaystoneGuard;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -157,6 +159,52 @@ public class RelicboundSystemsPlaytestGameTest {
             helper.assertTrue(fortuneTotal > 24,
                     "Fortune III must pay out a bonus across 24 ores, got " + fortuneTotal);
 
+            // Copper ore auto-smelts into 2..5 Copper Ingots per ore.
+            // Clear Fortune III so this sample measures the base copper yield.
+            EnchantmentHelper.setEnchantments(tool, ItemEnchantments.EMPTY);
+            BlockPos copperAnchor = base.offset(-3, 0, -4);
+            AABB copperBox = new AABB(copperAnchor).inflate(6.0);
+            for (ItemEntity drop : new ArrayList<>(level.getEntitiesOfClass(
+                    ItemEntity.class, copperBox))) {
+                drop.discard();
+            }
+            for (int i = 0; i < 8; i++) {
+                BlockPos pos = copperAnchor.offset(i, 0, 0);
+                BlockState copper = Blocks.COPPER_ORE.defaultBlockState();
+                level.setBlockAndUpdate(pos, copper);
+                helper.assertFalse(RelicboundMod.RELICS.onBlockBreakBefore(
+                                level, bot.player, pos, copper, null),
+                        "Forgeheart must auto-smelt copper ore");
+                helper.assertTrue(level.getBlockState(pos).isAir(),
+                        "copper ore must be consumed by auto-smelting");
+            }
+            int copperTotal = countDropped(level, copperBox, Items.COPPER_INGOT);
+            helper.assertTrue(copperTotal >= 16 && copperTotal <= 40,
+                    "8 copper ores must drop 2..5 ingots each (16..40), got " + copperTotal);
+
+            // Nether gold ore auto-smelts into 2..6 Gold Nuggets (never ingots).
+            BlockPos netherAnchor = base.offset(-3, 0, -2);
+            AABB netherBox = new AABB(netherAnchor).inflate(6.0);
+            for (ItemEntity drop : new ArrayList<>(level.getEntitiesOfClass(
+                    ItemEntity.class, netherBox))) {
+                drop.discard();
+            }
+            for (int i = 0; i < 8; i++) {
+                BlockPos pos = netherAnchor.offset(i, 0, 0);
+                BlockState netherGold = Blocks.NETHER_GOLD_ORE.defaultBlockState();
+                level.setBlockAndUpdate(pos, netherGold);
+                helper.assertFalse(RelicboundMod.RELICS.onBlockBreakBefore(
+                                level, bot.player, pos, netherGold, null),
+                        "Forgeheart must auto-smelt nether gold ore");
+                helper.assertTrue(level.getBlockState(pos).isAir(),
+                        "nether gold ore must be consumed by auto-smelting");
+            }
+            int nuggetTotal = countDropped(level, netherBox, Items.GOLD_NUGGET);
+            helper.assertTrue(nuggetTotal >= 16 && nuggetTotal <= 48,
+                    "8 nether gold ores must drop 2..6 nuggets each (16..48), got " + nuggetTotal);
+            helper.assertTrue(countDropped(level, netherBox, Items.GOLD_INGOT) == 0,
+                    "nether gold ore must never smelt into full gold ingots");
+
             // Silk Touch wins: Forgeheart must leave the ore block untouched so
             // the caller can perform the normal silk-touch break.
             EnchantmentHelper.setEnchantments(tool, ItemEnchantments.EMPTY);
@@ -236,9 +284,7 @@ public class RelicboundSystemsPlaytestGameTest {
             bot.player.getInventory().setItem(1, new ItemStack(Items.STONE, 64));
             bot.player.getInventory().setSelectedSlot(0);
 
-            RelicboundMod.RELICS.handleArchitectAction(bot.player, "shape:LINE");
-            RelicboundMod.RELICS.handleArchitectAction(bot.player, "size:3");
-            RelicboundMod.RELICS.handleArchitectAction(bot.player, "mode:PLACE");
+            architectAction(bot, "shape:LINE", "size:3", "mode:PLACE");
             String status = RelicboundMod.RELICS.getStatusLine(bot.player);
             helper.assertTrue(status.startsWith("Line 3"),
                     "the Scepter mode line must report Line 3, got " + status);
@@ -284,9 +330,7 @@ public class RelicboundSystemsPlaytestGameTest {
             guardBot.player.getInventory().setItem(0,
                     RelicboundMod.RELICS.createRelicStack(RelicType.ARCHITECT_SCEPTER));
             guardBot.player.getInventory().setSelectedSlot(0);
-            RelicboundMod.RELICS.handleArchitectAction(guardBot.player, "shape:LINE");
-            RelicboundMod.RELICS.handleArchitectAction(guardBot.player, "size:1");
-            RelicboundMod.RELICS.handleArchitectAction(guardBot.player, "mode:ERASE");
+            architectAction(guardBot, "shape:LINE", "size:1", "mode:ERASE");
 
             RelicboundMod.EVENTS.startEvent(f.server, EventManager.EventKind.KOTH);
             try {
@@ -333,8 +377,19 @@ public class RelicboundSystemsPlaytestGameTest {
                     "builder B must join the Build tournament");
             helper.assertTrue(RelicboundMod.TOURNAMENTS.skipSignup(f.server),
                     "skipping signup must start the Build match");
+            helper.assertTrue(SessionLock.hasExclusiveSession(builderA.player),
+                    "a running Build tournament must be an exclusive session");
+            helper.assertTrue(SessionLock.isProtectedTemporaryInventory(builderA.player),
+                    "a Build tournament snapshot is a protected temporary inventory");
+            helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                            builderA.player, false, "a duel") != null,
+                    "a tournament participant must not enter a duel");
+            helper.assertTrue(ProgressionGuard.shouldSuppressProgression(builderA.player),
+                    "tournament progression must be suppressed");
+            helper.assertTrue(ProgressionGuard.isDropLocked(builderA.player),
+                    "Build Challenge participants must not drop plot items");
 
-            int buildY = RelicboundMod.CONFIG.arenaY;
+            int buildY = RelicboundMod.CONFIG.arenaY + 1;
             int spacing = Math.max(16, RelicboundMod.CONFIG.buildPlotSpacing);
             BlockPos aPlot = new BlockPos(RelicboundMod.CONFIG.arenaX, buildY,
                     RelicboundMod.CONFIG.arenaZ);
@@ -368,10 +423,168 @@ public class RelicboundSystemsPlaytestGameTest {
             overworld.setBlockAndUpdate(foreignBlock, foreignOriginal);
             helper.assertFalse(RelicboundMod.TOURNAMENTS.isActive(),
                     "cancelling the Build tournament must return the manager to idle");
+            helper.assertFalse(SessionLock.hasExclusiveSession(builderA.player),
+                    "cancelling must clear the tournament exclusive session");
+            helper.assertFalse(SessionLock.isProtectedTemporaryInventory(builderA.player),
+                    "cancelling must restore the builder's real inventory");
             helper.assertTrue(countItem(builderA.player, Items.DIAMOND) == 3,
                     "cancelling must restore builder A's inventory");
             helper.assertTrue(countItem(builderB.player, Items.EMERALD) == 3,
                     "cancelling must restore builder B's inventory");
+        });
+    }
+
+    // ==================================================================
+    // 2b. Architect's Scepter: actualConsumed, stack splitting, stale undo
+    // ==================================================================
+
+    @GameTest(maxTicks = 12000)
+    public void architectActualConsumedStackSplitAndBlockEntityUndoGuard(GameTestHelper helper) {
+        runWhen(helper, "Architect edge cases", RelicboundSystemsPlaytestGameTest::tournamentSlotFree, f -> {
+            var config = RelicboundMod.CONFIG;
+            int oldMaxBlocks = config.builderMaxBlocks;
+            int oldMaxFill = config.builderMaxFillBlocks;
+            double oldReach = config.builderReach;
+            f.onCleanup(() -> {
+                config.builderMaxBlocks = oldMaxBlocks;
+                config.builderMaxFillBlocks = oldMaxFill;
+                config.builderReach = oldReach;
+            });
+            config.builderMaxBlocks = 256;
+            config.builderMaxFillBlocks = 256;
+            config.builderReach = 32.0;
+
+            ServerLevel level = f.level;
+            Bot bot = f.bot("arch2");
+            BlockPos base = f.base(3);
+            f.platform(base, 7);
+            f.place(bot, base);
+            bot.player.getInventory().clearContent();
+            bot.player.getInventory().setItem(0,
+                    RelicboundMod.RELICS.createRelicStack(RelicType.ARCHITECT_SCEPTER));
+            bot.player.getInventory().setSelectedSlot(0);
+            bot.player.getInventory().setItem(1, new ItemStack(Items.STONE, 64));
+            bot.player.getInventory().setItem(2, new ItemStack(Items.STONE, 17));
+
+            // 9x9 fill (81 blocks) refunds across legal 64-max stacks on undo.
+            architectAction(bot, "shape:FILL", "mode:PLACE");
+            BlockPos cornerA = base.offset(-4, 2, -4);
+            BlockPos cornerB = base.offset(4, 2, 4);
+            for (BlockPos pos : BlockPos.betweenClosed(cornerA, cornerB)) {
+                level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+            }
+            builderUse(bot, level, cornerA, Direction.UP);
+            builderUse(bot, level, cornerB, Direction.UP);
+            builderUse(bot, level, cornerA, Direction.UP);
+
+            int placedCount = 0;
+            for (BlockPos pos : BlockPos.betweenClosed(cornerA, cornerB)) {
+                if (level.getBlockState(pos).is(Blocks.STONE)) placedCount++;
+            }
+            helper.assertTrue(placedCount == 81,
+                    "9x9 Scepter fill must place exactly 81 stone, got " + placedCount);
+            helper.assertTrue(countItem(bot.player, Items.STONE) == 0,
+                    "placing 81 stone must consume both source stacks");
+            helper.assertTrue(RelicboundMod.RELICS.undo(bot.player),
+                    "undo must accept the 81-block fill step");
+            helper.assertTrue(countItem(bot.player, Items.STONE) == 81,
+                    "undo must refund all 81 actually consumed blocks, got "
+                            + countItem(bot.player, Items.STONE));
+            int stoneStacks = 0;
+            for (int i = 0; i < bot.player.getInventory().getContainerSize(); i++) {
+                ItemStack stack = bot.player.getInventory().getItem(i);
+                if (stack.is(Items.STONE)) {
+                    helper.assertTrue(stack.getCount() <= stack.getMaxStackSize(),
+                            "refunded stacks must respect max stack size, got " + stack.getCount());
+                    stoneStacks++;
+                }
+            }
+            helper.assertTrue(stoneStacks >= 2,
+                    "81-block refund must split across legal stacks, got " + stoneStacks);
+
+            // Partial placement records actualConsumed == 2, not the 3 attempted.
+            bot.player.getInventory().clearContent();
+            bot.player.getInventory().setItem(0,
+                    RelicboundMod.RELICS.createRelicStack(RelicType.ARCHITECT_SCEPTER));
+            bot.player.getInventory().setSelectedSlot(0);
+            bot.player.getInventory().setItem(1, new ItemStack(Items.STONE, 64));
+            architectAction(bot, "shape:LINE", "size:3", "mode:PLACE");
+            BlockPos clicked = base.offset(-2, 1, 0);
+            level.setBlockAndUpdate(clicked, Blocks.STONE.defaultBlockState());
+            Direction dir = bot.player.getDirection();
+            BlockPos center = clicked.above();
+            BlockPos first = center;
+            BlockPos blocked = center.relative(dir, 1);
+            BlockPos third = center.relative(dir, 2);
+            level.setBlockAndUpdate(first, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(blocked, Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(third, Blocks.AIR.defaultBlockState());
+            builderUse(bot, level, clicked, Direction.UP);
+            helper.assertTrue(level.getBlockState(first).is(Blocks.STONE)
+                            && level.getBlockState(third).is(Blocks.STONE),
+                    "two open line positions must receive stone");
+            helper.assertTrue(countItem(bot.player, Items.STONE) == 62,
+                    "only the two actually placed blocks may be consumed, got "
+                            + countItem(bot.player, Items.STONE));
+            helper.assertTrue(RelicboundMod.RELICS.undo(bot.player),
+                    "undo must accept the partial 2-block placement step");
+            helper.assertTrue(countItem(bot.player, Items.STONE) == 64,
+                    "undo must refund actualConsumed (2), restoring 64 stone");
+            helper.assertTrue(level.getBlockState(first).isAir()
+                            && level.getBlockState(third).isAir(),
+                    "undo must remove only the two blocks it placed");
+            helper.assertTrue(level.getBlockState(blocked).is(Blocks.STONE),
+                    "pre-existing blocker must not be erased");
+
+            // Block-entity stale step is discarded instead of wedging earlier history.
+            bot.player.getInventory().clearContent();
+            bot.player.getInventory().setItem(0,
+                    RelicboundMod.RELICS.createRelicStack(RelicType.ARCHITECT_SCEPTER));
+            bot.player.getInventory().setSelectedSlot(0);
+            bot.player.getInventory().setItem(1, new ItemStack(Items.STONE, 64));
+            architectAction(bot, "shape:LINE", "size:1", "mode:PLACE");
+            BlockPos click1 = base.offset(-3, 1, 3);
+            BlockPos click2 = click1.offset(2, 0, 0);
+            level.setBlockAndUpdate(click1, Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(click2, Blocks.STONE.defaultBlockState());
+            BlockPos target1 = click1.above();
+            BlockPos target2 = click2.above();
+            level.setBlockAndUpdate(target1, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(target2, Blocks.AIR.defaultBlockState());
+            builderUse(bot, level, click1, Direction.UP);
+            builderUse(bot, level, click2, Direction.UP);
+            helper.assertTrue(level.getBlockState(target1).is(Blocks.STONE)
+                            && level.getBlockState(target2).is(Blocks.STONE),
+                    "single-block placements must land");
+            helper.assertTrue(countItem(bot.player, Items.STONE) == 62,
+                    "two single-block placements consume two stone");
+            level.setBlockAndUpdate(target2, Blocks.CHEST.defaultBlockState());
+            helper.assertFalse(RelicboundMod.RELICS.undo(bot.player),
+                    "a placed block replaced by a block entity is a stale step");
+            helper.assertTrue(level.getBlockState(target2).is(Blocks.CHEST),
+                    "undo must never wipe a block entity");
+            helper.assertTrue(level.getBlockState(target1).is(Blocks.STONE),
+                    "older valid placement must remain untouched by stale-step discard");
+            helper.assertTrue(RelicboundMod.RELICS.undo(bot.player),
+                    "earlier undo step must not be wedged behind the discarded stale step");
+            helper.assertTrue(level.getBlockState(target1).isAir(),
+                    "earlier placement must restore to air");
+            helper.assertTrue(countItem(bot.player, Items.STONE) == 63,
+                    "only the restored earlier block is refunded");
+            helper.assertTrue(level.getBlockState(target2).is(Blocks.CHEST),
+                    "the block entity must survive the earlier undo");
+
+            // Erase mode must refuse block entities instead of deleting contents.
+            architectAction(bot, "shape:LINE", "size:1", "mode:ERASE");
+            BlockPos chestPos = base.offset(-2, 1, 3);
+            level.setBlockAndUpdate(chestPos, Blocks.CHEST.defaultBlockState());
+            InteractionResult erased = builderUse(bot, level, chestPos, Direction.UP);
+            helper.assertFalse(erased == InteractionResult.SUCCESS,
+                    "erase mode must not erase a block entity");
+            helper.assertTrue(level.getBlockState(chestPos).is(Blocks.CHEST),
+                    "the chest must survive the erase attempt");
+            level.setBlockAndUpdate(chestPos, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(target2, Blocks.AIR.defaultBlockState());
         });
     }
 
@@ -767,7 +980,21 @@ public class RelicboundSystemsPlaytestGameTest {
 
             // Bounty Hunt + combat lock inputs. Waystones is a soft dependency;
             // when present the guard must hard-lock, when absent the event and
-            // combat-tag primitives still have to be correct.
+            // combat-tag primitives still have to be correct. Simulate both
+            // carts having been online beyond the 2-minute fresh-login grace.
+            try {
+                java.lang.reflect.Field loginSeen = EventManager.class
+                        .getDeclaredField("playerLoginSeenMillis");
+                loginSeen.setAccessible(true);
+                @SuppressWarnings("unchecked")
+                java.util.Map<UUID, Long> seen =
+                        (java.util.Map<UUID, Long>) loginSeen.get(RelicboundMod.EVENTS);
+                long established = System.currentTimeMillis() - 180_000L;
+                seen.put(hunter.id, established);
+                seen.put(other.id, established);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("could not simulate established logins", e);
+            }
             RelicboundMod.EVENTS.startEvent(f.server, EventManager.EventKind.BOUNTY_HUNT);
             helper.assertTrue(RelicboundMod.EVENTS.isBountyActive(),
                     "Bounty Hunt must become active with two eligible players online");
@@ -880,6 +1107,18 @@ public class RelicboundSystemsPlaytestGameTest {
                     "the racer must join the Parkour tournament");
             helper.assertTrue(RelicboundMod.TOURNAMENTS.skipSignup(f.server),
                     "skipping signup must start the Parkour match");
+            helper.assertFalse(RelicboundMod.TOURNAMENTS.startParkourPractice(
+                            f.server, racer.player, null),
+                    "solo practice must be refused while a Parkour tournament is active");
+            helper.assertTrue(SessionLock.hasExclusiveSession(racer.player),
+                    "an active Parkour race is an exclusive session");
+            helper.assertTrue(SessionLock.isProtectedTemporaryInventory(racer.player),
+                    "an active Parkour racer carries a temporary vaulted inventory");
+            helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                            racer.player, false, "a duel") != null,
+                    "a racer must not enter another exclusive session");
+            helper.assertTrue(ProgressionGuard.shouldSuppressProgression(racer.player),
+                    "tournament race progression must be suppressed");
 
             helper.assertTrue(racer.player.gameMode() == GameType.ADVENTURE,
                     "parkour racers must be put into Adventure mode");
@@ -920,6 +1159,10 @@ public class RelicboundSystemsPlaytestGameTest {
             RelicboundMod.TOURNAMENTS.cancelImmediate(f.server);
             helper.assertFalse(RelicboundMod.TOURNAMENTS.isActive(),
                     "cancelling the Parkour tournament must return the manager to idle");
+            helper.assertFalse(SessionLock.hasExclusiveSession(racer.player),
+                    "cancelling the race must release the exclusive session");
+            helper.assertFalse(SessionLock.isProtectedTemporaryInventory(racer.player),
+                    "cancelling the race must restore the real inventory");
             helper.assertFalse(RelicboundMod.TOURNAMENTS.hasPlacedArena(),
                     "cancelling must remove the pasted/procedural course");
             helper.assertTrue(racer.player.gameMode() == GameType.SURVIVAL,
@@ -966,10 +1209,27 @@ public class RelicboundSystemsPlaytestGameTest {
             // /relic parkour: activate the fallback course, then join practice.
             String placed = RelicboundMod.TOURNAMENTS.previewParkourCourse(f.server, null);
             helper.assertTrue(placed != null, "the spiral course must activate for preview");
-            helper.assertTrue(RelicboundMod.TOURNAMENTS.enterParkourPreview(racer.player),
-                    "solo preview must start for the requesting player");
+            helper.assertFalse(SessionLock.hasExclusiveSession(racer.player),
+                    "a non-participant previewer starts outside an exclusive session");
+            helper.assertFalse(SessionLock.isProtectedTemporaryInventory(racer.player),
+                    "a non-participant previewer starts with real inventory");
+            helper.assertTrue(RelicboundMod.TOURNAMENTS.startParkourPractice(
+                            f.server, racer.player, null),
+                    "startParkourPractice must enter the active preview course");
             helper.assertTrue(RelicboundMod.TOURNAMENTS.hasPreviewSession(racer.id),
                     "the player must own a live preview session");
+            helper.assertTrue(SessionLock.hasExclusiveSession(racer.player),
+                    "a live parkour preview must be an exclusive session");
+            helper.assertTrue(SessionLock.isProtectedTemporaryInventory(racer.player),
+                    "a parkour previewer must be flagged as temporary inventory");
+            helper.assertTrue("Tournament Preview".equals(
+                            SessionLock.activeSessionName(racer.player)),
+                    "parkour preview must be labelled Tournament Preview");
+            helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                            racer.player, false, "a duel") != null,
+                    "a previewer must not enter another exclusive session");
+            helper.assertTrue(ProgressionGuard.shouldSuppressProgression(racer.player),
+                    "parkour preview progression must be suppressed");
 
             // Checkpoint detection: teleport onto CP1 and tick.
             BlockPos cp1 = RelicboundMod.TOURNAMENTS.getParkourCheckpoint(0);
@@ -990,13 +1250,28 @@ public class RelicboundSystemsPlaytestGameTest {
                     "a practice void fall must return to the current checkpoint, got "
                             + racer.player.blockPosition());
 
-            // Finish: land on the pad and tick; the runner is returned home.
             BlockPos finish = RelicboundMod.TOURNAMENTS.getParkourFinish();
             helper.assertTrue(finish != null, "the activated course must expose a finish pad");
+            // The practice runner must touch every sequential checkpoint before
+            // the finish pad can complete the session.
+            for (int i = 1; i < 8; i++) {
+                BlockPos next = RelicboundMod.TOURNAMENTS.getParkourCheckpoint(i);
+                if (next == null || next.equals(finish)) break;
+                teleport(f.level, racer.player, next, 0.0f, 0.0f);
+                RelicboundMod.TOURNAMENTS.tick(f.server);
+                helper.assertTrue(RelicboundMod.TOURNAMENTS.hasPreviewSession(racer.id),
+                        "checkpoint " + (i + 1) + " must not end the practice session");
+            }
+
+            // Finish: land on the pad and tick; the runner is returned home.
             teleport(f.level, racer.player, finish, 0.0f, 0.0f);
             RelicboundMod.TOURNAMENTS.tick(f.server);
             helper.assertFalse(RelicboundMod.TOURNAMENTS.hasPreviewSession(racer.id),
                     "reaching the finish must end the practice session");
+            helper.assertFalse(SessionLock.hasExclusiveSession(racer.player),
+                    "finishing practice must release the exclusive session");
+            helper.assertFalse(SessionLock.isProtectedTemporaryInventory(racer.player),
+                    "finishing practice must restore the real inventory");
             helper.assertTrue(racer.chatContains("Course complete! Finished"),
                     "practice mode must announce a clean finish");
             helper.assertTrue(near(racer.player.getX(), returnPos.getX() + 0.5)
@@ -1021,8 +1296,8 @@ public class RelicboundSystemsPlaytestGameTest {
             f.place(bot, f.base(2));
             bot.player.getInventory().clearContent();
 
-            helper.assertTrue(RelicboundMod.QUESTS.questCount() == 47,
-                    "the bundled catalogue must contain exactly 47 quests, got "
+            helper.assertTrue(RelicboundMod.QUESTS.questCount() == 48,
+                    "the bundled catalogue must contain exactly 48 quests, got "
                             + RelicboundMod.QUESTS.questCount());
 
             Zombie target = new Zombie(EntityTypes.ZOMBIE, level);
@@ -1161,6 +1436,7 @@ public class RelicboundSystemsPlaytestGameTest {
                             + (spear.z - (base.getZ() + 0.5)));
 
             // Activate Slipstream and simulate client movement each tick.
+            sleepMillis(170); // clear the 150ms relic-key anti-spam rate limit
             RelicboundMod.RELICS.handleArchitectAction(bot.player, "relic_key");
             for (int i = 0; i < 20; i++) {
                 RelicboundMod.RELICS.tick(f.server);
@@ -1376,6 +1652,28 @@ public class RelicboundSystemsPlaytestGameTest {
     @FunctionalInterface
     private interface ScenarioBody {
         void run(Fixture fixture) throws Exception;
+    }
+
+    private static void architectAction(Bot bot, String... actions) {
+        for (String action : actions) {
+            sleepMillis(170);
+            RelicboundMod.RELICS.handleArchitectAction(bot.player, action);
+        }
+    }
+
+    private static InteractionResult builderUse(Bot bot, ServerLevel level,
+                                                BlockPos clicked, Direction face) {
+        sleepMillis(140);
+        return RelicboundMod.RELICS.onUseBlock(bot.player, level, InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atCenterOf(clicked), face, clicked, false));
+    }
+
+    private static void sleepMillis(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void runNow(GameTestHelper helper, String label, ScenarioBody body) {

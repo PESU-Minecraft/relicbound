@@ -21,14 +21,19 @@ import java.util.concurrent.TimeUnit;
  * <p>Calls to {@link #schedule(Path, String)} snapshot the JSON on the calling
  * (server) thread and hand the expensive disk write to one daemon worker.
  * Repeated schedules for the same file are collapsed into a single write five
- * seconds after the last change. Every write still uses a temp file plus an
- * atomic move, so a crash can never leave a half-written save behind.</p>
+ * seconds after the last change, with a hard 15-second ceiling so continuous
+ * activity cannot starve disk persistence forever. Every write still uses a
+ * temp file plus an atomic move, so a crash can never leave a half-written
+ * save behind.</p>
  *
  * <p>{@link #flushAll()} is called from SERVER_STOPPING and writes every
  * pending snapshot synchronously before the server process exits.</p>
  */
 public final class JsonSaveQueue {
     public static final long DEBOUNCE_MILLIS = 5_000L;
+    /** Maximum time a dirty snapshot may stay unflushed while being re-scheduled. */
+    public static final long MAX_DEBOUNCE_MILLIS = 15_000L;
+    private static final long RETRY_MILLIS = 1_000L;
 
     private static final ScheduledExecutorService EXECUTOR =
             Executors.newSingleThreadScheduledExecutor(r -> {
@@ -39,10 +44,11 @@ public final class JsonSaveQueue {
 
     private static final Map<Path, Pending> PENDING = new ConcurrentHashMap<>();
     /**
-     * Serialises removal + write of one path. Holding this for the whole
-     * "take snapshot, then write" sequence is what prevents a scheduled worker
-     * that started before {@link #writeNow} from overwriting the newer save
-     * after it.
+     * Serialises access to {@link #PENDING}, {@link #shuttingDown} and every
+     * disk write. Holding this for the whole "take snapshot, then write"
+     * sequence is what prevents a scheduled worker that started before
+     * {@link #writeNow} from overwriting the newer save after it, and keeps
+     * shutdown from racing a late scheduler.
      */
     private static final Object WRITE_LOCK = new Object();
     /** Set by {@link #shutdown()} so late schedules are written synchronously. */
@@ -53,10 +59,12 @@ public final class JsonSaveQueue {
 
     private static final class Pending {
         final String json;
+        final long firstScheduledNanos;
         volatile ScheduledFuture<?> future;
 
-        Pending(String json) {
+        Pending(String json, long firstScheduledNanos) {
             this.json = json;
+            this.firstScheduledNanos = firstScheduledNanos;
         }
     }
 
@@ -64,22 +72,38 @@ public final class JsonSaveQueue {
     public static void schedule(Path path, String json) {
         if (path == null || json == null) return;
         Path key = path.toAbsolutePath().normalize();
-        if (shuttingDown) {
-            // No worker can be relied on during stop; write synchronously.
-            writeNowChecked(key, json);
-            return;
-        }
-        Pending next = new Pending(json);
-        Pending previous = PENDING.put(key, next);
-        if (previous != null && previous.future != null) {
-            previous.future.cancel(false);
-        }
-        try {
-            next.future = EXECUTOR.schedule(() -> flush(key), DEBOUNCE_MILLIS, TimeUnit.MILLISECONDS);
-        } catch (RuntimeException e) {
-            // A rejected task (shutdown) must not lose the data.
-            PENDING.remove(key, next);
-            writeChecked(key, json);
+        synchronized (WRITE_LOCK) {
+            long now = System.nanoTime();
+            Pending previous = PENDING.get(key);
+            if (shuttingDown) {
+                // No worker can be relied on during stop; write synchronously.
+                if (previous != null && previous.future != null) {
+                    previous.future.cancel(false);
+                }
+                if (writeLocked(key, json)) {
+                    PENDING.remove(key);
+                } else {
+                    long first = previous != null ? previous.firstScheduledNanos : now;
+                    PENDING.put(key, new Pending(json, first));
+                }
+                return;
+            }
+            long first = previous != null ? previous.firstScheduledNanos : now;
+            Pending next = new Pending(json, first);
+            PENDING.put(key, next);
+            if (previous != null && previous.future != null) {
+                previous.future.cancel(false);
+            }
+            long elapsedMs = Math.max(0L, (now - first) / 1_000_000L);
+            long remainingCeilingMs = Math.max(0L, MAX_DEBOUNCE_MILLIS - elapsedMs);
+            long delayMs = Math.min(DEBOUNCE_MILLIS, remainingCeilingMs);
+            try {
+                next.future = EXECUTOR.schedule(
+                        () -> flush(key), delayMs, TimeUnit.MILLISECONDS);
+            } catch (RuntimeException e) {
+                // A rejected task (shutdown) must not lose the data: the
+                // pending entry stays queued for flushAll()/resume().
+            }
         }
     }
 
@@ -97,29 +121,43 @@ public final class JsonSaveQueue {
         if (path == null) return;
         Path key = path.toAbsolutePath().normalize();
         synchronized (WRITE_LOCK) {
-            Pending pending = PENDING.remove(key);
+            Pending pending = PENDING.get(key);
             if (pending == null) return;
-            if (pending.future != null) pending.future.cancel(false);
-            writeLocked(key, pending.json);
+            pending.future = null;
+            if (writeLocked(key, pending.json)) {
+                PENDING.remove(key, pending);
+            } else if (!shuttingDown) {
+                scheduleRetryLocked(key, pending);
+            }
         }
     }
 
     /** Writes every pending snapshot synchronously. Safe to call from SERVER_STOPPING. */
     public static void flushAll() {
+        synchronized (WRITE_LOCK) {
+            flushAllLocked();
+        }
+    }
+
+    /** Caller must hold {@link #WRITE_LOCK}. */
+    private static void flushAllLocked() {
         List<Path> keys = new ArrayList<>(PENDING.keySet());
         for (Path key : keys) {
-            synchronized (WRITE_LOCK) {
-                Pending pending = PENDING.remove(key);
-                if (pending == null) continue;
-                if (pending.future != null) pending.future.cancel(false);
-                writeLocked(key, pending.json);
+            Pending pending = PENDING.get(key);
+            if (pending == null) continue;
+            if (pending.future != null) {
+                pending.future.cancel(false);
+                pending.future = null;
+            }
+            if (writeLocked(key, pending.json)) {
+                PENDING.remove(key, pending);
+            } else if (!shuttingDown) {
+                // Keep failed entries queued for retry instead of dropping them.
+                scheduleRetryLocked(key, pending);
             }
         }
-        // Wait for any write that was already in flight on the worker thread
-        // before the caller lets the JVM exit.
-        synchronized (WRITE_LOCK) {
-            // Barrier only; writeLocked() holds this lock for the whole file move.
-        }
+        // Because every write holds WRITE_LOCK for the whole temp+move, reaching
+        // here also acts as a barrier for any worker write that was in flight.
     }
 
     /**
@@ -127,13 +165,17 @@ public final class JsonSaveQueue {
      * server stop is written synchronously instead of being left in memory.
      */
     public static void shutdown() {
-        shuttingDown = true;
-        flushAll();
+        synchronized (WRITE_LOCK) {
+            shuttingDown = true;
+            flushAllLocked();
+        }
     }
 
     /** Re-enables the asynchronous worker for an integrated-server reload in the same JVM. */
     public static void resume() {
-        shuttingDown = false;
+        synchronized (WRITE_LOCK) {
+            shuttingDown = false;
+        }
     }
 
     /**
@@ -172,7 +214,9 @@ public final class JsonSaveQueue {
             Files.deleteIfExists(testPath.resolveSibling(testPath.getFileName() + ".tmp"));
             boolean ok = payload.equals(read) && isWorkerAlive();
             return (ok ? "PASS" : "FAIL") + " save queue (debounce="
-                    + (DEBOUNCE_MILLIS / 1000) + "s, worker=" + (isWorkerAlive() ? "up" : "down") + ")";
+                    + (DEBOUNCE_MILLIS / 1000) + "s, max="
+                    + (MAX_DEBOUNCE_MILLIS / 1000) + "s, worker="
+                    + (isWorkerAlive() ? "up" : "down") + ")";
         } catch (Exception e) {
             return "FAIL save queue (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")";
         }
@@ -186,9 +230,14 @@ public final class JsonSaveQueue {
         return !EXECUTOR.isShutdown();
     }
 
-    private static boolean writeChecked(Path path, String json) {
-        synchronized (WRITE_LOCK) {
-            return writeLocked(path, json);
+    /** Caller must hold {@link #WRITE_LOCK}. */
+    private static void scheduleRetryLocked(Path key, Pending pending) {
+        if (shuttingDown) return;
+        try {
+            pending.future = EXECUTOR.schedule(
+                    () -> flush(key), RETRY_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (RuntimeException ignored) {
+            // Executor rejected; pending entry stays queued for a later flush.
         }
     }
 

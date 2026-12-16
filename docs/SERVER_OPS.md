@@ -15,13 +15,13 @@ production copy is `server/config/relicbound.json`.
 | Launch mode | **Mode B** — `online-mode=false`, `enforce-secure-profile=false`, `white-list=true`, `enforce-whitelist=true`; EasyAuth is the password gate, the whitelist is the admission gate |
 | Client mod allowlist | **Option A**: core integrity (`requireCoreJarIntegrity=true`, `requiredCoreModIds`) + always-on `blockedModIds` + `[ModCheck] AUDIT` logging. 158 mod IDs + 78 JAR SHA-256 hashes ship for the optional `strictWhitelistMode=true` exact-pack mode, matching the 77 mods in `pack/extracted/modrinth.index.json` plus the Relicbound override; **Chunky is not in the client allowlist or pack** |
 | Performance / crash safety | Krypton, C2ME, VMP, ScalableLux, ServerCore, Neruina (+ Configurable), Get It Together Drops, Let Me Despawn (+ Almanac), Fabric Per-Player Spawns, Debugify, Ksyxis |
-| GrimAC | **Fabric 26.2 build exists and is included** (`2.3.75-078259b`), optional defence-in-depth; datastore history disabled via `config/GrimAC/database.yml`; Day-1 `config/GrimAC/punishments.yml` is alert-heavy and never auto-bans; PacketEvents modded-item guard lives in the mod so `/relic testkit` items do not trip checks |
-| EasyAuth | Included, server-side only, **required for Mode B**; hardened 24h sessions, 5 login tries, 6-char password floor, username-spoof checks, NAT-safe `ip-limit`, single custom-packet allowlist |
+| GrimAC | **Fabric 26.2 build exists and is included** (`2.3.75-078259b`), optional defence-in-depth; datastore history disabled via `config/GrimAC/database.yml`; Day-1 `config/GrimAC/punishments.yml` is alert-heavy and never auto-bans; PacketEvents modded-item guard lives in the mod so `/relics testkit` items do not trip checks |
+| EasyAuth | Included, server-side only, **required for Mode B**; hardened `session-timeout=0`, 5 login tries, 120s kick timeout, 6-char password floor, username-spoof checks, NAT-safe `ip-limit` (100 accounts/IP, 60 concurrent sessions/IP), single custom-packet allowlist; SQLite DB at `EasyAuth/easyauth.db` |
 | Discord | **Simple Discord Link 3.4.5 + CraterLib 26.2-3.1.3**, shipped **disabled** (`enabled = false`, blank token/webhooks/channel IDs); plus Relicbound's **built-in event webhook** (`discordEventWebhookEnabled: false`, `discordEventWebhookUrl: ""` in `config/relicbound.json`) — strictly off by default, no Discord API traffic until an admin opts in |
 | Permissions / skins / QoL | LuckPerms (paste-ready groups in `config/luckperms/setup-groups.txt`), Skin Restorer, InvRestore, No Portals, Locator Bar Removed, Sparse Structures, Styled Player List, Voice Chat Interaction, AudioPlayer, Players Drop Heads, RightClickHarvest, Trade Cycling, Universal Shops, Image2Map, Sit! |
 | Chunky | Server-only `Chunky-Fabric-1.5.116.jar`; pre-gen commands in §8; border expands 5,000 → 7,500 → 10,000 blocks across over three weeks |
 | systemd | `server/pesu-mc-s4.service` — Java 25 Aikar G1GC, `-Xms6G -Xmx10G` template, `User=minecraft`, journald, graceful SIGINT stop |
-| Backups | `server/backup.sh`: world + configs, configurable `KEEP` (default 7), lock + log, cron-friendly; hourly cron example in `docs/LAUNCH_CHECKLIST.md` |
+| Backups | `server/backup.sh`: world + configs + `EasyAuth/easyauth.db` + `mods/luckperms/luckperms-h2-v2.mv.db`, configurable `KEEP` (default 7), lock + log, cron-friendly; hourly cron example in `docs/LAUNCH_CHECKLIST.md` |
 
 ## Directory layout
 
@@ -32,11 +32,11 @@ server/
 ├── config/
 │   ├── relicbound.json         # production config (strict client allowlist)
 │   ├── relicbound/
-│   │   ├── relics.json            # editable weapon tuning (/relic reload)
+│   │   ├── relics.json            # editable weapon tuning (/relics reload)
 │   │   └── loot.json              # editable relic-shard loot injection
 │   ├── EasyAuth/
 │   │   ├── README.md              # Mode B production checklist + schema notes
-│   │   ├── main.conf              # 24h sessions, 5 tries, spawn safety
+│   │   ├── main.conf              # session-timeout=0, 120s kick, 5 tries, spawn safety
 │   │   └── extended.conf          # lockdown, 6-char passwords, ip-limit, mod-check allowlist
 │   ├── GrimAC/
 │   │   ├── README.md              # status, tolerance + fallback
@@ -55,6 +55,8 @@ server/
 │   ├── invrestore/config.json     # snapshot retention
 │   └── skinrestorer/config.json   # Mojang auto-fetch, empty Mineskin key
 ├── mods/                          # 88 server jars (populated by sync-mods.sh)
+├── mods/luckperms/                # runtime LuckPerms H2 database (mods/luckperms/luckperms-h2-v2.mv.db)
+├── EasyAuth/easyauth.db           # runtime EasyAuth SQLite database (server root, not config/)
 ├── mods-manifest.tsv              # file, size, SHA-512, source, URL — source of truth
 ├── sync-mods.sh                   # idempotent download + SHA-512 verification
 ├── install-parkour-dimension.sh   # installs relicbound:parkour regions into a world
@@ -95,19 +97,24 @@ java -jar fabric-installer-1.1.2.jar server \
 Then copy the bundle:
 
 ```bash
-cp -a /path/to/relicbound-26.2/server/. /srv/relicbound/server/
-cd /srv/relicbound/server
+cp -a /path/to/relicbound-26.2/server/. /srv/minecraft/pesu-mc-s4/
+cd /srv/minecraft/pesu-mc-s4
 sh sync-mods.sh          # downloads/copies all 88 jars and verifies SHA-512
 sh install-parkour-dimension.sh world   # installs relicbound:parkour regions
 ```
+
+**World preset requirement:** the Overworld must be created with
+`level-type=wover\:normal` in `server.properties` (the shipped default) so BetterEnd and
+BetterNether biomes generate. A world created with plain `minecraft\:normal` will not
+generate those modded biomes (create a fresh world with the correct preset before launch).
 
 `install-parkour-dimension.sh <world_dir>` unpacks the preloaded **Parkour
 Line** (`line`) and **Tryzz's Parkour Spiral** (`spiral`) regions into
 `<world_dir>/dimensions/relicbound/parkour/region/` (`r.0.-1.mca`, `r.0.0.mca`,
 `r.1.1.mca`, `r.1.2.mca`). It creates only that custom-dimension folder and never
-writes the Overworld `<world_dir>/region/`. Run it once against the server world
-directory (after `world/` exists or is pre-created) before opening the server,
-alongside the normal `sync-mods.sh` run. The dimension is mob-free:
+writes the Overworld `<world_dir>/dimensions/minecraft/overworld/region/`. Run it once
+against the server world directory (after `world/` exists or is pre-created) before
+opening the server, alongside the normal `sync-mods.sh` run. The dimension is mob-free:
 `ParkourMobBlockMixin` blocks natural spawns and saved mobs are discarded on
 chunk load. Parkour races use the full courses with a **10:00** limit
 (`parkourDurationMinutes=10`).
@@ -155,6 +162,7 @@ Key values in the shipped file:
 | `enforce-whitelist` | `true` | Kicks players removed while online |
 | `online-mode` | `false` | Mode B: cracked/SKLauncher allowed; EasyAuth passwords are the account gate |
 | `enforce-secure-profile` | `false` | Required with offline mode |
+| `level-type` | `wover\:normal` | WorldWeaver preset required for BetterEnd/BetterNether biome generation; plain `minecraft\:normal` disables them |
 | `max-world-size` | `5000` | Caps the world border radius at 5,000 blocks (10,000 across), leaving room for the Week 2/3 expansions |
 | `max-players` | `50` | Public-launch sizing |
 | `view-distance` / `simulation-distance` | `10` / `10` | Default; lower if CPU-bound |
@@ -515,24 +523,32 @@ Two server-owned overlays ship in `server/config/relicbound/`:
 
 * `relics.json` — every combat-relic tuning value (cooldowns, damage, hitboxes, blink/zip
   ranges, etc.). It is read from `config/relicbound/relics.json` and overlaid on the
-  mod's defaults. Edit, then run `/relic reload`; no restart. Bad JSON is rejected and the
+  mod's defaults. Edit, then run `/relics reload`; no restart. Bad JSON is rejected and the
   previous in-memory values stay active. Every key is optional.
 * `loot.json` — relic-shard injection into 19 modded structure loot tables. Each entry has
   `loot_table`, `chance` (0..1 per chest open), `min`, and `max` (stack size). Unknown
-  tables are ignored, so the file is safe across packs. Reload with `/relic reload` (or
+  tables are ignored, so the file is safe across packs. Reload with `/relics reload` (or
   restart). Duplicate tables keep the first entry; values are clamped to 1..64.
 
 Both are copies of the mod defaults (`src/main/resources/relicbound/relics.json` and
 the generated `run/config/relicbound/loot.json`), so a fresh deploy behaves exactly like
 the previous build. Change only the production copies under `server/config/`.
 
+Current `config/relicbound.json` balance defaults: `relicShardCraftCost=10`,
+`bossTotemShardCost=8`, `relicInactivityReclaimDays=10`, `relicGracePeriodHours=72`,
+`minPlayersForAutoEvent=5`, and `zephyrMaceBonusMultiplier=0.75` (Zephyr Boots mace smash
+cap). `/relics` is the canonical command; legacy `/relic` subcommands remain as aliases.
+`config/relicbound/relics.json` defines `zephyr_boots.zephyr.mace_bonus_multiplier: 0.75`,
+and its cooldown keys agree across `ability2_cooldown_seconds` and the weapon-specific
+paths (`shadow_blink.*`, `vault.*`, `piercer.*`, `sunspire.*`, `r.*`, `cooldown_seconds`).
+
 ## 5. EasyAuth — the two supported deployment modes
 
 See `server/config/EasyAuth/README.md` for the pinned artifact and config details.
 
 EasyAuth is server-side only, requires Fabric API, and writes `config/EasyAuth/main.conf`,
-`extended.conf`, and its SQLite database on first boot. Pick one of the two modes below
-deliberately:
+`extended.conf`, and its SQLite database at **`EasyAuth/easyauth.db`** (server root) on first
+boot. Pick one of the two modes below deliberately:
 
 ### Shipped S3 hardening (applies to both modes)
 
@@ -544,9 +560,9 @@ keys from its own defaults on first boot.
 premium-auto-login = false
 offline-by-default = false
 floodgate-auto-login = false
-session-timeout = 86400          # 24 hours
+session-timeout = 0             # no persistent auto-login session (shared-PC safety)
 max-login-tries = 5
-kick-timeout = 60
+kick-timeout = 120              # covers the 90s client ModCheck window
 hide-player-coords = false       # enable only after world-spawn is verified
 world-spawn {
     dimension = "minecraft:overworld"
@@ -579,9 +595,9 @@ ip-limit {
     block-excess-registration = true
     notify-admins = true
     cache-expiry-seconds = 300
-    max-concurrent-sessions-per-ip = 20
+    max-concurrent-sessions-per-ip = 60
     exempt-ips = ["127.0.0.1", "localhost"]
-    exempt-online-players = true
+    exempt-online-players = true   # only applies when premium-auto-login = true
 }
 ```
 
@@ -627,13 +643,15 @@ enforce-whitelist=true
   must run `/register <password> <password>` once, then `/login <password>` on each join.
 * Keep `white-list=true` **and** `enforce-whitelist=true` — the whitelist is now the only
   admission control and must be curated by username (no Mojang UUID check).
-* The shipped overlays set `max-login-tries=5`, `kick-timeout=60`,
-  `reset-login-attempts-timeout=120`, `session-timeout=86400`,
+* The shipped overlays set `max-login-tries=5`, `kick-timeout=120`,
+  `reset-login-attempts-timeout=120`, `session-timeout=0`,
   `min-password-length=6`, `allow-case-insensitive-username=false`, and
   `prevent/check-offline-players-with-online-usernames=true`. The `ip-limit` block is
-  NAT-safe for campus/hostel Wi-Fi (100 registrations per IP per 5 minutes); tighten it
-  only when players have unique public IPs.
-* EasyAuth is the password gate; back up `config/EasyAuth/easyauth.db` with the world.
+  NAT-safe for campus/hostel Wi-Fi (100 registrations per IP per 5 minutes, 60
+  concurrent sessions per IP); tighten it only when players have unique public IPs.
+* EasyAuth is the password gate; back up `EasyAuth/easyauth.db` and
+  `mods/luckperms/` (LuckPerms storage) with the world. `server/backup.sh` includes both
+  when present.
 * Never run Mode B without EasyAuth (or another auth plugin): unauthenticated clients would
   otherwise be able to join under any username.
 * See `server/config/EasyAuth/README.md` for the full Mode B checklist and the exact
@@ -778,7 +796,7 @@ Enable on the live host only:
 3. Restrict file permissions (`chmod 600` on the live config) and keep it out of commits,
    screenshots and shared backups. Never commit the URL to git; the repo copy must keep the
    webhook disabled/blank.
-4. Restart, trigger one event (e.g. `/relic start boss_raid`) and confirm one message lands.
+4. Restart, trigger one event (e.g. `/relics start boss_raid`) and confirm one message lands.
    Disable by setting the flag back to `false` (or clearing the URL) and restarting.
 
 ## 7. GrimAC — status and fallback
@@ -795,7 +813,7 @@ GrimAnticheat repository. The older "GrimAC is Paper-only" assumption is outdate
 
 **GrimAC stays enabled with modded items.** The parallel source work adds a PacketEvents
 guard that recognises Relicbound's custom/modded item payloads before Grim's packet
-checks see them, so `/relic testkit` and relic items do not produce false kicks/flags. The
+checks see them, so `/relics testkit` and relic items do not produce false kicks/flags. The
 shipped `config/GrimAC/database.yml` still has `database.enabled: false` (see below); the
 guard is independent of the datastore. If the guard is ever reverted, keep GrimAC in
 alert-only mode until the custom payloads are exempted again.
@@ -943,7 +961,8 @@ pre-gen/border sequence.
 `server/backup.sh` is POSIX `sh`, cron-friendly, and idempotent:
 
 * Archives the world directory (following `level-name`), `config/`, `server.properties`,
-  whitelist/ops/ban files, `usercache.json`, `eula.txt`, and `mods-manifest.tsv`.
+  whitelist/ops/ban files, `usercache.json`, `eula.txt`, `mods-manifest.tsv`,
+  `EasyAuth/easyauth.db`, and `mods/luckperms/luckperms-h2-v2.mv.db` when present.
 * Writes `backups/relicbound-<UTC timestamp>.tar.gz` via a temp file + rename, so a failed tar
   never leaves a truncated archive.
 * Keeps the newest **7** archives; logs to `backups/backup.log`.
@@ -963,18 +982,18 @@ save-on
 Cron (04:15 UTC daily; use an absolute path):
 
 ```cron
-15 4 * * * cd /srv/relicbound/server && nice -n 19 ./backup.sh >> backups/cron.log 2>&1
+15 4 * * * cd /srv/minecraft/pesu-mc-s4 && nice -n 19 ./backup.sh >> backups/cron.log 2>&1
 ```
 
 Restore:
 
 ```bash
-cd /srv/relicbound/server
+cd /srv/minecraft/pesu-mc-s4
 tar -tzf backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz | head   # sanity check
 # stop the server first
 mv world world.broken.$(date -u +%Y%m%dT%H%M%SZ)
 tar -xzf backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz -C .
-chown -R minecraft:minecraft world config server.properties whitelist.json ops.json
+chown -R minecraft:minecraft world config EasyAuth mods/luckperms server.properties whitelist.json ops.json
 # start the server and verify with /seed, /worldborder get, and a login test
 ```
 
@@ -1050,14 +1069,17 @@ startup.
 - [ ] Chunky Week 1 pre-gen finished (or intentionally deferred); Nether/End pre-gen done
   or scheduled. Chunky `1.5.116` is server-only and absent from the client allowlist.
 - [ ] `server/config/relicbound.json` allowlists match `pack/extracted/modrinth.index.json` (and the rebuilt mrpack).
-- [ ] `config/relicbound/relics.json` / `loot.json` reviewed; `/relic reload` tested.
+- [ ] `config/relicbound/relics.json` / `loot.json` reviewed; `/relics reload` tested.
 - [ ] Simple Discord Link left disabled (blank token/webhooks/channel IDs) or freshly
   configured for S4; no S3 Discord credentials in the repo.
 - [ ] Relicbound Discord event webhook left disabled (`discordEventWebhookEnabled=false`,
   blank URL) or freshly enabled on the live host only; no webhook URL committed.
-- [ ] `config/EasyAuth/{main,extended}.conf` reviewed (24h session, 5 tries,
-  `min-password-length=6`, `teleportation-timeout-ms=500`, verified `world-spawn`,
-  `allowed-custom-packets=["relicbound:mod_check"]`, NAT-safe `ip-limit`).
+- [ ] `config/EasyAuth/{main,extended}.conf` reviewed (`session-timeout=0`,
+  5 tries, `kick-timeout=120`, `min-password-length=6`, `teleportation-timeout-ms=500`,
+  verified `world-spawn`, `allowed-custom-packets=["relicbound:mod_check"]`, NAT-safe
+  `ip-limit` with `max-concurrent-sessions-per-ip=60`).
+- [ ] World created with `level-type=wover\:normal` (BetterEnd/BetterNether biomes enabled).
+- [ ] `easyauth.db` (`EasyAuth/`) and `mods/luckperms/` included in backups and restore tests.
 - [ ] `config/luckperms/setup-groups.txt` imported; `default`/`mod`/`admin` groups verified.
 - [ ] `config/GrimAC/punishments.yml` reviewed (Day-1 alert-heavy, no auto-ban); staff have
   `grim.alerts`.
@@ -1085,7 +1107,7 @@ startup.
 | `Missing official PESU MC S4 client modpack` | Client handshake never arrived after 90s of 2s retries. Ensure `relicbound` is in the client `mods/` and `enableClientModCheck=true`. If EasyAuth is enabled, see the note below. |
 | Duplicate mod / crash on boot | Two copies of one jar in `mods/`. Keep exactly the manifest set. |
 | `Unsupported class file major version` | Wrong Java. Use Java 25. |
-| GrimAC false positives | Remove the GrimAC jar (fallback) or tune `max-transaction-time`; test before punishments. If `/relic testkit` flags appear, confirm the PacketEvents modded-item guard is present (see §7). |
+| GrimAC false positives | Remove the GrimAC jar (fallback) or tune `max-transaction-time`; test before punishments. If `/relics testkit` flags appear, confirm the PacketEvents modded-item guard is present (see §7). |
 | `SQLite JDBC driver missing` / `no v2 routes installed` | Expected with the shipped `config/GrimAC/database.yml` (`database.enabled: false`). The Fabric jar has no sqlite-jdbc; live checks still run, only `/grim history` is unavailable. |
 | Discord bot offline / no messages | This is expected while `general.enabled = false` in `config/simple-discord-link/simple-discord-link.toml`. To opt in, add fresh S4 credentials and set `enabled = true`; see §6. |
 | Relicbound event webhook silent | Expected unless `discordEventWebhookEnabled: true` AND `discordEventWebhookUrl` is a non-blank `https://` URL in `config/relicbound.json`. Check the live config and server log for `[DiscordWebhook]` debug lines; see §6. |
@@ -1104,7 +1126,7 @@ startup.
 | [`tools/set-pack-server.py`](../tools/set-pack-server.py) | Writes MC 26.2 raw-NBT `servers.dat` (`0a 00`, not gzip) and repacks `pack/PESU-MC-S4-26.2.mrpack` from `pack/extracted/`. |
 | [`server/pesu-mc-s4.service`](../server/pesu-mc-s4.service) | systemd unit: Java 25 Aikar G1GC, `-Xms6G -Xmx10G` template, `User=minecraft`, journald, graceful SIGINT stop. |
 | [`server/config/luckperms/setup-groups.txt`](../server/config/luckperms/setup-groups.txt) | Paste-ready `default`/`mod`/`admin` LuckPerms groups, including `grim.alerts`, `ledger.*`, `invrestore.*`, `chunky.command`, EasyAuth and voice-chat nodes. |
-| [`server/config/GrimAC/punishments.yml`](../server/config/GrimAC/punishments.yml) | Day-1 alert-heavy punishment template: no auto-ban, high-VL sustained kicks only. |
+| [`server/config/GrimAC/punishments.yml`](../server/config/GrimAC/punishments.yml) | Day-1 alert-heavy punishment template: no auto-ban; Reach/Simulation are alert/log-only, sustained kicks only for protocol/placement abuse. |
 
 Quick verification:
 
@@ -1155,7 +1177,7 @@ start/finish. Phase thresholds are pure helpers (`EventManager.bossPhaseForHealt
   name)` and MVP with `recordBossMvp(uuid, name)`, announced in chat, and posted to the
   opt-in Discord hook (`postBossDefeated`). Mythic drops also call `postMythicHolderChange`.
 
-### Leaderboard hooks (`/relic leaderboard`)
+### Leaderboard hooks (`/relics leaderboard`)
 
 `TournamentManager` persists parkour best times and tournament wins in
 `world/data/relicbound_tournament_stats.json` and exposes read-only helpers for the command
@@ -1180,10 +1202,10 @@ full-charge swing and share an 8-tick per-attacker gate. `R` is Ability 2.
 * **Arcanite Reaper:** Storm Charge 0→3 (Mythic 0→4); full charge → 120° Arcing Cleave
   (4.0b/4.5b, +3.0/+3.5); `R` (9s/8s) → 2t 10b Chain Tempest, 3 targets (Mythic 4),
   no Slowness; Mythic 3s Afterstorm.
-* **Phantom Blade:** rear / post-Blink Shadow Strike +3.5 (+4.5 Mythic); `R` (8s/7s) →
-  4t Shadow Blink behind target (9b/6.5b; Mythic 10.5b/8b), 4s Snapback; kill grants
+* **Phantom Blade:** rear / post-Blink Shadow Strike +3.5 (+4.0 Mythic); `R` (8s/7s) →
+  4t Shadow Blink behind target (9b/6.5b; Mythic 10.0b/7.5b), 4s Snapback; kill grants
   2.5s Speed I + 40% refund (Mythic 3.5s/60%, 2.5s floor); Mythic Judgement Slash + Cut Scar.
-* **Blackhand:** 3 hits (Mythic 2) light Cinder (0.3s fuse 4.0/4.5 in 2.8b/3.2b); `R`
+* **Blackhand:** 3 hits (3 Mythic) light Cinder (0.3s fuse 4.0/4.5 in 2.8b/3.2b); `R`
   (13s/11s) → Molten Vault into 4.5b/5.0b Seismic Slam for 4.0/5.0 (1.8b vertical,
   3b headroom), shield halves, ceilings refund; fireless Fissure.
 * **Soulreaper Bow:** full draw applies 1 Soul Mark (6s/8s); 2nd mark detonates 2.5 AP
@@ -1198,9 +1220,10 @@ full-charge swing and share an 8-tick per-attacker gate. `R` is Ability 2.
 * **Blight Scythe:** ≥2.0b tip Blight (max 3), Execute 25%→37%
   (2.5/3.5/4.5/5.5, 7.0 boss cap); `R` (10s) → boomerang (2.5 out / 1.0 apex / 3.5 AP
   return), return-only heal (cap 4.0), 25% catch refund.
-* **Utility/tool (3):** Forgeheart (tree felling up to 32 logs + auto-smelt, sneak normal),
-  Zephyr Boots (Speed I, no fall damage, Wind Dash double-jump, `Shift+R` Updraft), and
-  Architect's Scepter (free Competitor tool, exempt from the 1C+1U slot, build GUI/undo).
+* **Utility/tool (3):** Forgeheart (tree felling up to 32 logs + auto-smelt, sneak normal,
+  mines 10% slower than netherite), Zephyr Boots (Speed I, no fall damage, Wind Dash
+  double-jump, `Shift+R` Updraft; Mace smash bonus ×0.75 while worn), and Architect's
+  Scepter (free Chapter 1 completion reward, exempt from the 1C+1U slot, build GUI/undo).
 
 The player-facing quick sheet is [`docs/PLAYER_GUIDE.md`](PLAYER_GUIDE.md). Anvil-renaming
 relics hides cosmetic Easter eggs; do not document the secret reskin names in player docs.

@@ -98,12 +98,24 @@ public final class ProgressionGuard {
     }
 
     /**
-     * Drops are blocked during action-locked sessions AND inside the test range,
-     * so test relics/config items can never be thrown out of the isolated island.
+     * Drops are blocked during action-locked sessions, inside the test range,
+     * and for Build Challenge participants while building/voting, so test or
+     * plot items can never be thrown out of the session.
      */
     public static boolean isDropLocked(ServerPlayer player) {
-        return player != null
-                && (isActionLocked(player) || isInTestRange(player.getUUID()));
+        if (player == null) return false;
+        UUID id = player.getUUID();
+        return isActionLocked(player)
+                || isInTestRange(id)
+                || isInBuildChallenge(id);
+    }
+
+    /** True while the player is an active participant in a running/voting Build Challenge. */
+    public static boolean isInBuildChallenge(UUID id) {
+        return id != null
+                && RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isBuildBlockProtectionActive()
+                && RelicboundMod.TOURNAMENTS.isParticipant(id);
     }
 
     public static boolean isParkourDimension(Identifier dimensionId) {
@@ -134,10 +146,13 @@ public final class ProgressionGuard {
         boolean tournamentParticipant = RelicboundMod.TOURNAMENTS != null
                 && RelicboundMod.TOURNAMENTS.isParticipant(id);
         Identifier dimensionId = player.level().dimension().identifier();
+        boolean previewing = RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isPreviewing(id);
         return evaluateProgressionSuppression(isSwappingInventory(id), inKitEdit,
                 inBetting, spectating, inMatch, tournamentParticipant,
                 dimensionId == null ? null : dimensionId.toString())
-                || isInTestRange(id);
+                || isInTestRange(id)
+                || previewing;
     }
 
     /**

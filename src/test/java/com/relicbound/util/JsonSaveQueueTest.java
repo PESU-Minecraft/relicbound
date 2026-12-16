@@ -65,6 +65,97 @@ class JsonSaveQueueTest {
         assertEquals(0, JsonSaveQueue.pendingCount());
     }
 
+
+    @Test
+    void maxDebounceCeilingIsFifteenSeconds() {
+        assertEquals(5_000L, JsonSaveQueue.DEBOUNCE_MILLIS);
+        assertEquals(15_000L, JsonSaveQueue.MAX_DEBOUNCE_MILLIS,
+                "continuous edits must not starve disk persistence past the 15s ceiling");
+    }
+
+    @Test
+    void failedWriteKeepsDirtySnapshotQueuedAndSchedulesRetry() throws Exception {
+        // Contract check: a failed writeLocked return must leave PENDING in
+        // place and schedule a retry instead of dropping the dirty snapshot.
+        String source = Files.readString(
+                Path.of("src/main/java/com/relicbound/util/JsonSaveQueue.java"));
+        assertTrue(source.contains("if (writeLocked(key, pending.json))"),
+                "flush must inspect the write result before removing PENDING");
+        assertTrue(source.contains("scheduleRetryLocked(key, pending)"),
+                "failed writes must schedule a retry for the retained PENDING entry");
+
+        Path file = tempDir.resolve("retried.json");
+        Class<?> pendingClass = Class.forName("com.relicbound.util.JsonSaveQueue$Pending");
+        java.lang.reflect.Constructor<?> ctor = pendingClass.getDeclaredConstructor(
+                String.class, long.class);
+        ctor.setAccessible(true);
+        Object pending = ctor.newInstance("{\"v\":1}", System.nanoTime());
+        java.lang.reflect.Field mapField = JsonSaveQueue.class.getDeclaredField("PENDING");
+        mapField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.Map<Path, Object> map = (java.util.Map<Path, Object>) mapField.get(null);
+        Path key = file.toAbsolutePath().normalize();
+        map.put(key, pending);
+
+        java.lang.reflect.Method retry = JsonSaveQueue.class.getDeclaredMethod(
+                "scheduleRetryLocked", Path.class, pendingClass);
+        retry.setAccessible(true);
+        retry.invoke(null, key, pending);
+
+        java.lang.reflect.Field futureField = pendingClass.getDeclaredField("future");
+        futureField.setAccessible(true);
+        assertTrue(futureField.get(pending) != null,
+                "retry scheduling must attach a future to the pending snapshot");
+        assertEquals(1, JsonSaveQueue.pendingCount());
+
+        long deadline = System.currentTimeMillis() + 3_000L;
+        while (JsonSaveQueue.pendingCount() > 0 && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(10L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        assertEquals(0, JsonSaveQueue.pendingCount(),
+                "the scheduled retry must flush and clear the retained snapshot");
+        assertEquals("{\"v\":1}", Files.readString(file),
+                "the retry must persist the original dirty snapshot");
+    }
+
+    @Test
+    void agedPendingEntrySchedulesImmediatelyAtTheCeiling() throws Exception {
+        Path file = tempDir.resolve("aged.json");
+        JsonSaveQueue.schedule(file, "{\"v\":1}");
+
+        Class<?> pendingClass = Class.forName("com.relicbound.util.JsonSaveQueue$Pending");
+        java.lang.reflect.Constructor<?> ctor = pendingClass.getDeclaredConstructor(
+                String.class, long.class);
+        ctor.setAccessible(true);
+        java.lang.reflect.Field mapField = JsonSaveQueue.class.getDeclaredField("PENDING");
+        mapField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        java.util.Map<Path, Object> pending =
+                (java.util.Map<Path, Object>) mapField.get(null);
+        Path key = file.toAbsolutePath().normalize();
+        pending.put(key, ctor.newInstance("{\"v\":1}",
+                System.nanoTime() - 20_000_000_000L));
+
+        JsonSaveQueue.schedule(file, "{\"v\":2}");
+        long deadline = System.currentTimeMillis() + 2_000L;
+        while (JsonSaveQueue.pendingCount() > 0 && System.currentTimeMillis() < deadline) {
+            try {
+                Thread.sleep(10L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        assertEquals(0, JsonSaveQueue.pendingCount(),
+                "an entry older than MAX_DEBOUNCE_MILLIS must flush without waiting another 5s");
+        assertEquals("{\"v\":2}", Files.readString(file));
+    }
+
     @Test
     void resumeAfterShutdownQueuesAndFlushesAgain() throws IOException {
         Path file = tempDir.resolve("reloaded.json");

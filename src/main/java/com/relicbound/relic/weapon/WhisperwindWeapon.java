@@ -339,7 +339,6 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         float spin;
         boolean terrainPin;
         boolean shieldBlocked;
-        boolean blockedRefunded;
         UUID pinnedEntity;
         final Set<UUID> hit = new java.util.HashSet<>();
 
@@ -462,14 +461,26 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
                                             ServerLevel sl, float baseAmount, boolean mythic) {
         if (attacker == null || victim == null || sl == null) return baseAmount;
         if (!swingGateReady(attacker)) return baseAmount;
-        PlayerRuntime rt = runtime(attacker);
-        long now = ctx.serverTick(sl);
-        MomentumState mom = rt.momentum;
-        int stacksAtHit = mom.stacks;
+        PlayerRuntime rt = runtimes.get(attacker.getUUID());
+        int stacksAtHit = rt == null ? 0 : rt.momentum.stacks;
         float bonus = tailwindBonusDamage(stacksAtHit);
-        boolean counter = isCounterThrust(stacksAtHit);
-        if (counter) {
+        if (isCounterThrust(stacksAtHit)) {
             bonus += (float) cfg("momentum.counter_thrust_bonus", 2.0);
+        }
+        return baseAmount + bonus;
+    }
+
+    @Override
+    public void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                    ItemStack weapon, boolean mythic, float dealtAmount,
+                                    RelicWeaponContext ctx) {
+        if (attacker == null || level == null || victim == null) return;
+        if (!swingGateReady(attacker)) return;
+        PlayerRuntime rt = runtime(attacker);
+        long now = this.ctx.serverTick(level);
+        MomentumState mom = rt.momentum;
+        boolean counter = isCounterThrust(mom.stacks);
+        if (counter) {
             mom.stacks = 0;
             mom.lastGainTick = now;
         } else {
@@ -479,12 +490,11 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         if (counter) {
             victim.addEffect(new MobEffectInstance(MobEffects.SLOWNESS,
                     cfgI("momentum.counter_thrust_slowness_ticks", 10), 0, false, false, true));
-            sl.sendParticles(ParticleTypes.GUST, victim.getX(), victim.getY() + 1.0,
+            level.sendParticles(ParticleTypes.GUST, victim.getX(), victim.getY() + 1.0,
                     victim.getZ(), 10, 0.25, 0.35, 0.25, 0.06);
             attacker.sendSystemMessage(Component.literal("Counter-Thrust!")
                     .withStyle(ChatFormatting.AQUA), true);
         }
-        return baseAmount + bonus;
     }
 
     private static boolean swingGateReady(ServerPlayer attacker) {
@@ -578,23 +588,34 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
 
     @Override
     public void cleanupOnDeath(UUID uuid) {
-        if (uuid == null) return;
-        PlayerRuntime rt = runtimes.remove(uuid);
-        if (rt != null) {
-            if (rt.player != null) removeMomentumModifier(rt.player);
-            rt.appliedStacks = 0;
-        }
-        windups.remove(uuid);
-        ActiveZip zip = activeZips.remove(uuid);
-        if (zip != null) ctx.discardEntity(zip.javelin.display);
-        Javelin j = javelins.remove(uuid);
-        if (j != null) ctx.discardEntity(j.display);
-        zipFallImmunity.remove(uuid);
+        cleanupPlayer(uuid);
     }
 
     @Override
     public void cleanupOnDisconnect(UUID uuid) {
-        cleanupOnDeath(uuid);
+        cleanupPlayer(uuid);
+    }
+
+    @Override
+    public void cleanupPlayer(UUID playerId) {
+        if (playerId == null) return;
+        PlayerRuntime rt = runtimes.remove(playerId);
+        if (rt != null) {
+            if (rt.player != null) removeMomentumModifier(rt.player);
+            rt.appliedStacks = 0;
+        }
+        Windup windup = windups.remove(playerId);
+        if (windup != null && windup.level.getServer() != null) {
+            ServerPlayer owner = windup.level.getServer().getPlayerList().getPlayer(playerId);
+            if (owner != null) {
+                this.ctx.refundAbility(owner, RelicType.WHISPERWIND.ability2CooldownKey, 1.0);
+            }
+        }
+        ActiveZip zip = activeZips.remove(playerId);
+        if (zip != null) ctx.discardEntity(zip.javelin.display);
+        Javelin j = javelins.remove(playerId);
+        if (j != null) ctx.discardEntity(j.display);
+        zipFallImmunity.remove(playerId);
     }
 
     @Override
@@ -690,7 +711,9 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
             ServerPlayer sp = w.level.getServer() == null ? null
                     : w.level.getServer().getPlayerList().getPlayer(w.owner);
             if (sp == null || sp.level() != w.level || sp.isDeadOrDying() || sp.isSpectator()
-                    || ctx.heldRelic(sp) != RelicType.WHISPERWIND) {
+                    || ctx.heldRelic(sp) != RelicType.WHISPERWIND || !ctx.canUseRelic(sp)) {
+                // Dimension change, death, unequip or loss of relic access aborts
+                // the windup cleanly and refunds the full cooldown.
                 it.remove();
                 if (sp != null) {
                     ctx.refundAbility(sp, RelicType.WHISPERWIND.ability2CooldownKey, 1.0);
@@ -953,11 +976,6 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
     private void zipToJavelin(ServerPlayer sp, ServerLevel sl, Javelin javelin) {
         long now = ctx.serverTick(sl);
         if (isZipBlocked(ctx.isImmobilizedOrSnared(sp), javelin.level != sl)) {
-            if (!javelin.blockedRefunded) {
-                javelin.blockedRefunded = true;
-                ctx.refundAbility(sp, RelicType.WHISPERWIND.ability2CooldownKey,
-                        interruptRefundFraction());
-            }
             sp.sendSystemMessage(Component.literal(ROOTED_MESSAGE)
                     .withStyle(ChatFormatting.RED), true);
             return;
@@ -1000,6 +1018,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
             if (activeZips.get(zip.owner) != zip) continue;
             ServerPlayer sp = server.getPlayerList().getPlayer(zip.owner);
             if (sp == null || sp.level() != zip.level || sp.isDeadOrDying() || sp.isSpectator()
+                    || ctx.heldRelic(sp) != RelicType.WHISPERWIND || !ctx.canUseRelic(sp)
                     || zip.javelin.display.isRemoved()) {
                 activeZips.remove(zip.owner);
                 discardJavelin(zip.owner);

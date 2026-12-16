@@ -13,6 +13,8 @@ import com.relicbound.duel.DuelMatch;
 import com.relicbound.duel.DuelPartyManager;
 import com.relicbound.tournament.TournamentBracket;
 import com.relicbound.tournament.TournamentManager;
+import com.relicbound.util.ProgressionGuard;
+import com.relicbound.util.SessionLock;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -109,6 +111,15 @@ public class DuelAndPvpPlaytestGameTest {
                             "the sword kit must be applied to A");
                     helper.assertTrue(DUELS.isInActiveDuelOrEdit(a[0].id),
                             "A must be registered as an active duel participant");
+                    helper.assertTrue(SessionLock.hasExclusiveSession(a[0].player),
+                            "a live duel must be an exclusive session");
+                    helper.assertTrue(SessionLock.isProtectedTemporaryInventory(a[0].player),
+                            "a duel participant's live inventory is temporary/vaulted");
+                    helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                                    a[0].player, false, "parkour practice") != null,
+                            "a duel participant must not enter another exclusive session");
+                    helper.assertTrue(ProgressionGuard.shouldSuppressProgression(a[0].player),
+                            "duel progression must be suppressed");
                     state[0] = 1;
                 }
                 case 1 -> {
@@ -267,6 +278,9 @@ public class DuelAndPvpPlaytestGameTest {
                 a[0].player.getInventory().setItem(1, new ItemStack(Items.DIAMOND, 3));
                 a[0].player.getInventory().setItem(2, new ItemStack(Items.SHULKER_BOX));
                 b[0].player.getInventory().setItem(0, new ItemStack(Items.EMERALD, 5));
+                // Both players have cleared the 5-match wager eligibility gate.
+                DUELS.stats.getOrCreate(a[0].id, a[0].name).wins = DuelManager.WAGER_MIN_MATCHES;
+                DUELS.stats.getOrCreate(b[0].id, b[0].name).wins = DuelManager.WAGER_MIN_MATCHES;
 
                 DUELS.guis.openBettingGui(DUELS, a[0].player, b[0].player, "sword", null, false);
                 helper.assertTrue(DUELS.guis.isInBetting(a[0].id),
@@ -325,6 +339,12 @@ public class DuelAndPvpPlaytestGameTest {
                 click(a[0], 5, 0, ContainerInput.CLONE);
                 helper.assertTrue(bMenu.getSlot(5).getItem().getCount() == 5,
                         "CLONE must not duplicate the opponent's wager");
+                click(a[0], 0, 0, ContainerInput.QUICK_CRAFT);
+                helper.assertTrue(aMenu.getSlot(0).getItem().getCount() == 10,
+                        "QUICK_CRAFT must not move or split A's wager stack");
+                click(a[0], 5, 0, ContainerInput.QUICK_CRAFT);
+                helper.assertTrue(bMenu.getSlot(5).getItem().getCount() == 5,
+                        "QUICK_CRAFT must not touch the opponent's wager slots");
                 click(a[0], 5, 2, ContainerInput.THROW);
                 helper.assertTrue(bMenu.getSlot(5).getItem().getCount() == 5,
                         "THROW must not drop the opponent's wager");
@@ -398,6 +418,19 @@ public class DuelAndPvpPlaytestGameTest {
                     "the editor must vault A's real inventory");
             helper.assertTrue(hasItem(a[0].player, Items.DIAMOND_SWORD),
                     "the sword kit must be laid out in the editor");
+            helper.assertTrue(SessionLock.hasExclusiveSession(a[0].player),
+                    "kit editor must be an exclusive session");
+            helper.assertTrue(SessionLock.isProtectedTemporaryInventory(a[0].player),
+                    "kit editor carries a temporary inventory");
+            helper.assertTrue("Kit Editor".equals(SessionLock.activeSessionName(a[0].player)),
+                    "active session label must be Kit Editor");
+            helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                            a[0].player, false, "a duel") != null,
+                    "a kit editor must not enter a duel");
+            helper.assertTrue(ProgressionGuard.isActionLocked(a[0].player),
+                    "kit editor must lock item actions");
+            helper.assertTrue(ProgressionGuard.shouldSuppressProgression(a[0].player),
+                    "kit editor must suppress vanilla progression");
 
             int firstSlot = findNonEmpty(a[0].player, 0, 35);
             helper.assertTrue(firstSlot >= 0, "the kit must contain a main-inventory item");
@@ -440,6 +473,8 @@ public class DuelAndPvpPlaytestGameTest {
             helper.assertTrue(countItem(a[0].player, Items.DIAMOND) == 3,
                     "A's original diamonds must return, got "
                             + countItem(a[0].player, Items.DIAMOND));
+            helper.assertFalse(SessionLock.hasExclusiveSession(a[0].player),
+                    "finishing kit edit must release the exclusive session");
             RelicboundMod.LOGGER.info("[Playtest] kit editor anti-dupe PASS");
             gate.pass();
         });
@@ -506,13 +541,25 @@ public class DuelAndPvpPlaytestGameTest {
             helper.assertFalse(DUELS.areAllies(a[0].id, c[0].id),
                     "non-party players must not count as allies");
 
-            // /party ff toggles the ally relationship.
-            command(a[0], "party ff");
-            helper.assertFalse(DUELS.areAllies(a[0].id, b[0].id),
-                    "friendly-fire ON must stop treating teammates as allies");
+            // /party ff updates damage permission only; party membership stays intact.
+            helper.assertFalse(DUELS.parties.isFriendlyFireEnabled(a[0].id),
+                    "friendly fire must start disabled for a new party");
+            helper.assertFalse(DUELS.allowDamage(b[0].player, a[0].player),
+                    "friendly fire OFF must block teammate damage");
             command(a[0], "party ff");
             helper.assertTrue(DUELS.areAllies(a[0].id, b[0].id),
-                    "friendly-fire OFF must restore the ally relationship");
+                    "friendly-fire ON must not dissolve the teammate relationship");
+            helper.assertTrue(DUELS.parties.isFriendlyFireEnabled(a[0].id),
+                    "party toggle must mark friendly fire enabled");
+            helper.assertTrue(DUELS.allowDamage(b[0].player, a[0].player),
+                    "friendly fire ON must allow teammate damage");
+            command(a[0], "party ff");
+            helper.assertTrue(DUELS.areAllies(a[0].id, b[0].id),
+                    "friendly-fire OFF must keep the teammate relationship");
+            helper.assertFalse(DUELS.parties.isFriendlyFireEnabled(a[0].id),
+                    "second toggle must disable friendly fire again");
+            helper.assertFalse(DUELS.allowDamage(b[0].player, a[0].player),
+                    "friendly fire OFF must block teammate damage again");
 
             // A 2-player party can join a 2v2 queue; a 3-player party cannot.
             String queue = "pt2v2_" + Integer.toHexString(SCENARIO_IDS.incrementAndGet());
@@ -620,6 +667,13 @@ public class DuelAndPvpPlaytestGameTest {
                             "C must be put into spectator mode");
                     helper.assertTrue(DUELS.vault.isVaulted(c[0].id),
                             "a spectator's inventory must be vaulted");
+                    helper.assertTrue(SessionLock.hasExclusiveSession(c[0].player),
+                            "spectating must be an exclusive session");
+                    helper.assertTrue(SessionLock.isProtectedTemporaryInventory(c[0].player),
+                            "spectator mode uses a temporary vaulted inventory");
+                    helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                                    c[0].player, false, "a duel") != null,
+                            "a spectator must not enter another exclusive session");
                     helper.assertFalse(DUELS.allowDamage(c[0].player,
                                     s.level.damageSources().generic(), 4.0f),
                             "spectators must be immune to damage");
@@ -627,6 +681,8 @@ public class DuelAndPvpPlaytestGameTest {
                             "/duel leave must stop spectating");
                     helper.assertFalse(DUELS.isSpectating(c[0].id),
                             "C must no longer be a spectator");
+                    helper.assertFalse(SessionLock.hasExclusiveSession(c[0].player),
+                            "leaving spectator mode must release the exclusive session");
                     helper.assertFalse(DUELS.vault.isVaulted(c[0].id),
                             "C's inventory must be restored after spectating");
                     helper.assertTrue(countItem(c[0].player, Items.GOLD_INGOT) == 2,
@@ -696,6 +752,68 @@ public class DuelAndPvpPlaytestGameTest {
                     gate.pass();
                 }
             }
+        });
+    }
+
+    // ==================================================================
+    // 6b. Read-only preview menu bulk-move / clone / drag rejection
+    // ==================================================================
+
+    @GameTest(maxTicks = 8000)
+    public void readOnlyPreviewMenuRejectsBulkCloneAndDragClicks(GameTestHelper helper) {
+        Scenario s = new Scenario(helper, "read-only preview");
+        Gate gate = new Gate(helper, "read-only preview bulk clicks", s::cleanup);
+        Bot[] a = new Bot[1];
+
+        gate.start(() -> {
+            a[0] = s.bot("view");
+            a[0].player.getInventory().clearContent();
+            a[0].player.getInventory().setItem(0, new ItemStack(Items.GOLD_INGOT, 7));
+            int goldBefore = countItem(a[0].player, Items.GOLD_INGOT);
+
+            DUELS.guis.openKitPreviewGui(DUELS, a[0].player, "sword");
+            helper.assertTrue(a[0].player.containerMenu instanceof DuelGuis.DuelMenu,
+                    "kit preview must open the read-only DuelMenu");
+            DuelGuis.DuelMenu menu = menu(a[0]);
+            ItemStack icon = menu.getSlot(0).getItem().copy();
+            helper.assertFalse(icon.isEmpty(), "preview slot 0 must display a kit icon");
+            int iconCount = icon.getCount();
+
+            for (ContainerInput blocked : new ContainerInput[]{
+                    ContainerInput.PICKUP, ContainerInput.PICKUP_ALL,
+                    ContainerInput.CLONE, ContainerInput.QUICK_CRAFT}) {
+                click(a[0], 0, 0, blocked);
+                helper.assertTrue(menu.getSlot(0).getItem().getCount() == iconCount,
+                        blocked + " must not remove or split the read-only preview icon");
+                helper.assertTrue(menu.getCarried().isEmpty(),
+                        blocked + " must not place a read-only icon on the cursor");
+            }
+
+            // Icons cannot be shift-clicked out or dumped into the player inventory.
+            ItemStack slotOneBefore = menu.getSlot(1).getItem().copy();
+            click(a[0], 1, 0, ContainerInput.QUICK_MOVE);
+            helper.assertTrue(slotOneBefore.getCount() == menu.getSlot(1).getItem().getCount(),
+                    "QUICK_MOVE on a read-only preview must be cancelled without changing the displayed kit");
+            helper.assertTrue(countItem(a[0].player, Items.GOLD_INGOT) == goldBefore,
+                    "read-only bulk clicks must not alter the real inventory");
+
+            // Even bottom-inventory bulk clicks are rejected by the read-only screen.
+            int bottomSlot = 54;
+            click(a[0], bottomSlot, 0, ContainerInput.PICKUP_ALL);
+            click(a[0], bottomSlot, 0, ContainerInput.CLONE);
+            click(a[0], bottomSlot, 0, ContainerInput.QUICK_CRAFT);
+            helper.assertTrue(menu.getCarried().isEmpty(),
+                    "read-only menu bulk clicks must never leave a carried stack");
+            helper.assertTrue(countItem(a[0].player, Items.GOLD_INGOT) == goldBefore,
+                    "real inventory must be unchanged after rejected bulk clicks");
+            helper.assertTrue(menu.getSlot(0).getItem().getCount() == iconCount,
+                    "preview icons must remain intact after every rejected click");
+
+            a[0].player.closeContainer();
+            helper.assertFalse(a[0].player.containerMenu instanceof DuelGuis.DuelMenu,
+                    "closing the preview must restore the player menu");
+            RelicboundMod.LOGGER.info("[Playtest] read-only preview bulk clicks PASS");
+            gate.pass();
         });
     }
 

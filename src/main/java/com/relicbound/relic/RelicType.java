@@ -24,7 +24,7 @@ public enum RelicType {
             true,
             false,
             "Arcane Crescent", "",
-            "Chain Tempest", "arcanite_reap",
+            "Chain Tempest", "ability2_cooldown_seconds",
             "Combat Relic (1 Combat + 1 Utility max) | Enchantable"
     ),
     PHANTOM_BLADE(
@@ -37,7 +37,7 @@ public enum RelicType {
             true,
             false,
             "Shadowstep", "",
-            "Shadow Blink", "phantom_dash",
+            "Shadow Blink", "shadow_blink.cooldown_seconds",
             "Combat Relic (1 Combat + 1 Utility max) | Enchantable"
     ),
     BLOODFANG_MACE(
@@ -50,7 +50,7 @@ public enum RelicType {
             true,
             false,
             "Cinder Brand", "",
-            "Molten Vault", "blackhand_quake",
+            "Molten Vault", "vault.cooldown_seconds",
             "Combat Relic (1 Combat + 1 Utility max) | Enchantable"
     ),
     SOULREAPER_BOW(
@@ -63,7 +63,7 @@ public enum RelicType {
             true,
             false,
             "Soul Mark", "",
-            "Soul Piercer", "soul_volley",
+            "Soul Piercer", "piercer.cooldown_seconds",
             "Combat Relic (1 Combat + 1 Utility max) | Enchantable"
     ),
     DAWNBREAKER(
@@ -76,7 +76,7 @@ public enum RelicType {
             true,
             false,
             "Solar Smite", "",
-            "Sanctuary", "dawnbreaker_daybreak",
+            "Sanctuary", "sunspire.cooldown_seconds",
             "Combat Relic (1 Combat + 1 Utility max) | Enchantable"
     ),
     WHISPERWIND(
@@ -89,7 +89,7 @@ public enum RelicType {
             true,
             false,
             "Slipstream", "",
-            "Skyward Javelin", "whisperwind_gale",
+            "Skyward Javelin", "r.cooldown_seconds",
             "Combat Relic (1 Combat + 1 Utility max) | Enchantable"
     ),
     BLIGHT_SCYTHE(
@@ -102,7 +102,7 @@ public enum RelicType {
             true,
             false,
             "Harvest Execute", "",
-            "Reaping Boomerang", "blight_reap",
+            "Reaping Boomerang", "cooldown_seconds",
             "Combat Relic (1 Combat + 1 Utility max) | Enchantable"
     ),
     FORGEHEART(
@@ -140,8 +140,8 @@ public enum RelicType {
             ChatFormatting.GREEN,
             false,
             true,
-            "Wind Dash", "zephyr_dash",
-            "Updraft", "zephyr_updraft",
+            "Wind Dash", "ability1_cooldown_seconds",
+            "Updraft", "ability2_cooldown_seconds",
             "Utility Relic (1 Combat + 1 Utility max) | Enchantable"
     );
 
@@ -480,6 +480,7 @@ public enum RelicType {
         List<String> out = new ArrayList<>();
         out.add("1-of-1 Server-Unique Mythic Relic");
         out.add(flavor);
+        out.add(description);
         out.add("Passive: " + passiveSummary(true));
         out.add("Press R: " + activeSummary(true));
         if (hasRealMythic() && !mythicSummary().isEmpty()) {
@@ -540,6 +541,7 @@ public enum RelicType {
         lore.add(Component.literal("1-of-1 Server-Unique Mythic Relic")
                 .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
         lore.add(Component.literal(flavor).withStyle(ChatFormatting.ITALIC, ChatFormatting.GRAY));
+        lore.add(Component.literal(description).withStyle(ChatFormatting.YELLOW));
         lore.add(Component.literal("Passive: " + passiveSummary(true)).withStyle(ChatFormatting.GRAY));
         lore.add(Component.literal("Press R: " + activeSummary(true)).withStyle(ChatFormatting.AQUA));
         if (hasRealMythic() && !mythicSummary().isEmpty()) {
@@ -611,16 +613,32 @@ public enum RelicType {
      * {@code /relic reload} updates the HUD without restarting.
      */
     public int ability1CooldownSec() {
-        return RelicTuning.abilityCooldown(id, 1, false);
+        return abilityCooldownFor(ability1CooldownKey, 1, false);
     }
 
     /** Ability 2 cooldown in seconds, mythic variant when configured. */
     public int ability2CooldownSec() {
-        return RelicTuning.abilityCooldown(id, 2, false);
+        return ability2CooldownSec(false);
     }
 
     public int ability2CooldownSec(boolean mythic) {
-        return RelicTuning.abilityCooldown(id, 2, mythic);
+        return abilityCooldownFor(ability2CooldownKey, 2, mythic);
+    }
+
+    /**
+     * Reads the exact same tuning path the handlers use (for example
+     * {@code shadow_blink.cooldown_seconds} or {@code vault.cooldown_seconds})
+     * and resolves its {@code mythic_*} sibling automatically.
+     */
+    private int abilityCooldownFor(String key, int slot, boolean mythic) {
+        if (key == null || key.isEmpty()) return 0;
+        try {
+            RelicTuning.View view = RelicTuning.w(id);
+            if (view.has(key)) return view.i(key, mythic);
+        } catch (RuntimeException ignored) {
+            // Fall through to the legacy generic abilityN key below.
+        }
+        return RelicTuning.abilityCooldown(id, slot, mythic);
     }
 
     /** Player-facing command id (display-name based) while {@link #id} stays stable for saves. */

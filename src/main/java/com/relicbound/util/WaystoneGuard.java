@@ -18,7 +18,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Soft-dependency guard that locks Waystones travel while a player is in a
- * Relicbound event, a Bounty Hunt, or PvP combat.
+ * Relicbound event, a Bounty Hunt, a duel/tournament session, the test range,
+ * or PvP combat.
  *
  * <p>Waystones is not a build dependency: every check is by registry id and
  * the auto-warp block entities are handled by optional ({@code @Pseudo})
@@ -50,13 +51,14 @@ public final class WaystoneGuard {
                 || path.contains("warp");
     }
 
-    /** Warp Stones and every scroll that can initiate a teleport. */
+    /** Warp Stones and every scroll/feather that can initiate a teleport. */
     public static boolean isWarpItem(ItemStack stack) {
         if (stack == null || stack.isEmpty()) return false;
         Identifier id = BuiltInRegistries.ITEM.getKey(stack.getItem());
         if (id == null || !NAMESPACE.equals(id.getNamespace())) return false;
         String path = id.getPath();
         if (path.contains("warp_stone")) return true;
+        if (path.contains("twinbound_feather")) return true;
         return path.endsWith("_scroll") && !path.equals("blank_scroll");
     }
 
@@ -92,8 +94,12 @@ public final class WaystoneGuard {
                 try {
                     Object context = getContext.invoke(event);
                     Object entity = getEntity.invoke(context);
-                    if (entity instanceof ServerPlayer player && shouldLock(player)) {
-                        setCanceled.invoke(event, true);
+                    if (entity instanceof ServerPlayer player) {
+                        String reason = lockReason(player);
+                        if (reason != null) {
+                            setCanceled.invoke(event, true);
+                            sendLockFeedback(player, reason);
+                        }
                     }
                 } catch (Throwable ignored) {
                     // A future Waystones event change must not break the server.
@@ -110,30 +116,50 @@ public final class WaystoneGuard {
     /** Returns true when the action must be blocked; also sends the action-bar hint. */
     public static boolean shouldLock(ServerPlayer player) {
         if (player == null) return false;
-
-        // Dueling is independent of the Waystones mod: duels/betting/editors
-        // must lock travel even if the check is invoked directly.
-        boolean dueling = RelicboundMod.DUELS != null
-                && RelicboundMod.DUELS.isInActiveDuelOrEdit(player.getUUID());
-        if (!dueling && !isAvailable()) return false;
-        EventManager events = RelicboundMod.EVENTS;
-        if (events == null) return false;
-
-        String reason = null;
-        if (dueling) {
-            reason = "an active duel";
-        } else if (events.isBountyActive()) {
-            reason = "Bounty Hunt";
-        } else if (RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID())) {
-            reason = "Tournament";
-        } else if (events.getActiveEvent() != EventManager.EventKind.NONE) {
-            reason = events.getActiveEvent().name().replace('_', ' ');
-        } else if (events.isCombatTagged(player.getUUID())) {
-            long seconds = Math.max(1L, (events.combatTagRemainingMillis(player.getUUID()) + 999L) / 1000L);
-            reason = "PvP combat (" + seconds + "s)";
-        }
+        String reason = lockReason(player);
         if (reason == null) return false;
+        sendLockFeedback(player, reason);
+        return true;
+    }
 
+    private static String lockReason(ServerPlayer player) {
+        if (player == null) return null;
+        UUID uuid = player.getUUID();
+
+        boolean testRange = RelicboundMod.TEST_RANGE != null
+                && RelicboundMod.TEST_RANGE.isInTestRange(player);
+        boolean previewing = RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isPreviewing(uuid);
+        // Dueling/isolation locks are independent of the Waystones mod:
+        // duels/test ranges/previews must lock travel even if the check is
+        // invoked directly.
+        boolean dueling = RelicboundMod.DUELS != null
+                && RelicboundMod.DUELS.isInActiveDuelOrEdit(uuid);
+        if (!dueling && !testRange && !previewing && !isAvailable()) return null;
+
+        if (testRange) return "the Test Range";
+        if (previewing) return "a tournament preview";
+        if (dueling) return "an active duel";
+
+        EventManager events = RelicboundMod.EVENTS;
+        if (events == null) return null;
+        if (events.isBountyActive()) return "Bounty Hunt";
+        if (RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isParticipant(uuid)) {
+            return "Tournament";
+        }
+        if (events.getActiveEvent() != EventManager.EventKind.NONE) {
+            return events.getActiveEvent().name().replace('_', ' ');
+        }
+        if (events.isCombatTagged(uuid)) {
+            long seconds = Math.max(1L, (events.combatTagRemainingMillis(uuid) + 999L) / 1000L);
+            return "PvP combat (" + seconds + "s)";
+        }
+        return null;
+    }
+
+    private static void sendLockFeedback(ServerPlayer player, String reason) {
+        if (player == null || reason == null) return;
         UUID uuid = player.getUUID();
         long now = System.currentTimeMillis();
         Long last = LAST_MESSAGE.get(uuid);
@@ -143,7 +169,6 @@ public final class WaystoneGuard {
                     "[Relicbound] Waystones are locked during " + reason + ".")
                     .withStyle(ChatFormatting.RED), true);
         }
-        return true;
     }
 
     public static void clearPlayer(UUID uuid) {

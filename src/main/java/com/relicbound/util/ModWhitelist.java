@@ -8,6 +8,8 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Pure client-mod-verification logic, split out of
@@ -36,6 +38,8 @@ import java.util.regex.Pattern;
  * for an explicitly trusted optional mod whose hash is not pinned.</p>
  */
 public final class ModWhitelist {
+    private static final Logger LOGGER = LoggerFactory.getLogger("relicbound-modcheck");
+
     private ModWhitelist() {
     }
 
@@ -100,7 +104,7 @@ public final class ModWhitelist {
             "freecam", "xray", "x-ray", "meteor-client", "wurst", "aristois",
             "baritone", "liquidbounce", "seedcracker", "chestesp", "entityesp",
             "playeresp", "bleachhack", "rusherhack", "killaura",
-            "triggerbot", "autoclicker", "auto-clicker", "do_a_barrel_roll",
+            "triggerbot", "autoclicker", "auto-clicker",
             "doabarrelroll"
     );
 
@@ -224,12 +228,35 @@ public final class ModWhitelist {
             return dedupe(mismatches);
         }
 
+        // Parallel JAR arrays must line up when a client actually sends them,
+        // otherwise a malicious payload could pad hashes but omit owners/names
+        // (or vice versa) to dodge blacklist or core-integrity attribution.
+        int hashCount = clientJarHashes == null ? 0 : clientJarHashes.size();
+        if (!owners.isEmpty() && owners.size() != hashCount) {
+            mismatches.add("JAR owner list size (" + owners.size()
+                    + ") does not match hash list size (" + hashCount + ")");
+        }
+        if (!names.isEmpty() && names.size() != hashCount) {
+            mismatches.add("JAR name list size (" + names.size()
+                    + ") does not match hash list size (" + hashCount + ")");
+        }
+        if (!mismatches.isEmpty()) {
+            return dedupe(mismatches);
+        }
+
         // ------------------------------------------------------------------
         // Layer 1 — core integrity (independent of strict mode).
         // ------------------------------------------------------------------
         Set<String> allowedHashes = hashSet(allowedJarHashes);
-        if (requireCoreJarIntegrity && !allowedHashes.isEmpty()) {
-            if (clientJarHashes == null || clientJarHashes.isEmpty()) {
+        if (requireCoreJarIntegrity) {
+            if (allowedHashes.isEmpty()) {
+                // Fail closed: an operator enabling core integrity without any
+                // pinned hashes must not silently downgrade to "accept all".
+                LOGGER.error("Configuration error: requireCoreJarIntegrity is enabled "
+                        + "but allowedJarHashes is empty; rejecting client verification.");
+                mismatches.add("server configuration error: allowedJarHashes is empty "
+                        + "while core JAR integrity is enabled");
+            } else if (clientJarHashes == null || clientJarHashes.isEmpty()) {
                 mismatches.add("no client JAR hashes sent");
             } else {
                 evaluateCoreIntegrity(clientModIds, clientJarHashes, owners, names,

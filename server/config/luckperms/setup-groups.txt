@@ -96,6 +96,12 @@
 # Voice chat moderation.
 /lp group mod permission set voicechat.admin true
 
+# Open Parties and Claims staff modes (OPAC permissionSystem = "luck_perms").
+# Moderators can moderate claims, manage server claims and teleport to claims.
+/lp group mod permission set xaero.pac_claims_moderator_mode true
+/lp group mod permission set xaero.pac_server_claims true
+/lp group mod permission set xaero.pac_claims_teleport true
+
 # --- admin: event leads / server owners -----------------------------------
 
 # LuckPerms self-management. Keep this to admin, never default/mod.
@@ -113,6 +119,10 @@
 
 # InvRestore reload (config changes).
 /lp group admin permission set invrestore.reload true
+
+# OPAC full admin mode and party admin mode (admin inherits mod's OPAC nodes).
+/lp group admin permission set xaero.pac_claims_admin_mode true
+/lp group admin permission set xaero.pac_parties_admin_mode true
 
 # ===========================================================================
 #  AFTER PASTING

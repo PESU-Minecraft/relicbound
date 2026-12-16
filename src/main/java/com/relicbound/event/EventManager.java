@@ -4,16 +4,21 @@ import com.relicbound.config.RelicboundConfig;
 import com.relicbound.relic.RelicType;
 import com.relicbound.tournament.TournamentManager;
 import com.relicbound.net.RelicboundHudPayload;
+import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.ContentTargets;
 import com.relicbound.util.DiscordEventWebhook;
+import com.relicbound.util.OpacPartyCompat;
+import com.relicbound.util.SessionLock;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
@@ -38,22 +43,32 @@ import net.minecraft.world.BossEvent;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityReference;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.OwnableEntity;
+import net.minecraft.world.entity.TraceableEntity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.monster.skeleton.WitherSkeleton;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.BundleContents;
+import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -66,6 +81,7 @@ import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.Team;
 
+import java.lang.reflect.Method;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -140,8 +156,13 @@ public class EventManager {
 
     // Terrain restored when the event finishes (KOTH pad / Meteor core).
     private final Map<BlockPos, BlockState> eventBlocks = new HashMap<>();
+    private final Map<BlockPos, CompoundTag> eventBlockEntityTags = new HashMap<>();
     private BlockPos eventChestPos = null;
     private final List<UUID> eventGuardUuids = new ArrayList<>();
+    private final Map<UUID, BlockPos> eventGuardPositions = new HashMap<>();
+    private final Map<UUID, Integer> kothPresenceSeconds = new HashMap<>();
+    private final Set<UUID> eventAttendees = new HashSet<>();
+    private final Set<UUID> eventParticipationAwarded = new HashSet<>();
 
     // A short delayed sweep wipes strays spawned during/just after a restore.
     private AABB pendingItemSweepBox = null;
@@ -174,6 +195,41 @@ public class EventManager {
     private UUID bountyTarget = null;
     private String bountyTargetName = "";
     private long nextBountyPingTick = 0;
+    private static final long BOUNTY_LOGIN_GRACE_MILLIS = 120_000L;
+    private static final long BOUNTY_PVP_RECENCY_MILLIS = 24L * 60L * 60L * 1000L;
+    private static final long BOUNTY_CLAIM_COOLDOWN_MILLIS = 60L * 60L * 1000L;
+    private static final long DAMAGE_ATTRIBUTION_TTL_MILLIS = 60_000L;
+    private static final double EVENT_SPAWN_CLEAR_RADIUS = 128.0;
+    private static final double EVENT_ATTENDEE_RADIUS = 32.0;
+
+    /** UUID -> epoch millis when the player was first observed online this login. */
+    private final Map<UUID, Long> playerLoginSeenMillis = new java.util.concurrent.ConcurrentHashMap<>();
+    /** UUID -> epoch millis of last genuine PvP interaction. */
+    private final Map<UUID, Long> lastPvpMillis = new java.util.concurrent.ConcurrentHashMap<>();
+    /** UUID -> epoch millis of last Bounty hunter claim (1h cooldown). */
+    private final Map<UUID, Long> lastBountyClaimMillis = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Entity UUID -> last player damage attribution (projectile/pet/TNT). */
+    private final Map<UUID, DamageAttribution> lastDamageAttribution = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private record DamageAttribution(UUID playerUuid, long atMillis) {
+    }
+
+    private record RelicDrop(RelicType type, boolean mythic) {
+    }
+
+    // Reflection bridge for OPAC claims / party grouping. Kept local to the
+    // event manager because OpacPartyCompat only exposes pair/allied queries.
+    private static volatile boolean opacClaimsBindAttempted;
+    private static volatile boolean opacClaimsBound;
+    private static Method opacApiGetClaims;
+    private static Method opacGetServerClaimsManager;
+    private static Method opacClaimsGet;
+    private static volatile boolean opacPartyBindAttempted;
+    private static volatile boolean opacPartyBound;
+    private static Method opacApiGetParty;
+    private static Method opacGetPartyManager;
+    private static Method opacGetPartyByMember;
+    private static Method opacPartyGetId;
 
     /** UUID -> epoch millis when the 10s PvP combat tag expires. */
     private final Map<UUID, Long> combatTaggedUntil = new java.util.concurrent.ConcurrentHashMap<>();
@@ -210,6 +266,14 @@ public class EventManager {
         return activeEvent == EventKind.BOUNTY_HUNT;
     }
 
+    /** True only while a Bounty Hunt is active and the player is its marked target. */
+    public boolean isBountyTarget(ServerPlayer player) {
+        return activeEvent == EventKind.BOUNTY_HUNT
+                && player != null
+                && bountyTarget != null
+                && player.getUUID().equals(bountyTarget);
+    }
+
     /**
      * During Blackout both players are moved to the synthetic nametag team.
      * Their real scoreboard team is remembered so relic AoE still treats
@@ -222,6 +286,13 @@ public class EventManager {
         return teamA != null && teamA.equals(teamB);
     }
 
+    /** Records a genuine PvP interaction for Bounty Hunt target weighting. */
+    public void recordPvpInteraction(ServerPlayer a, ServerPlayer b) {
+        long now = System.currentTimeMillis();
+        if (a != null) lastPvpMillis.put(a.getUUID(), now);
+        if (b != null) lastPvpMillis.put(b.getUUID(), now);
+    }
+
     /** Both combatants are tagged so neither can instantly waystone out. */
     public void markPvpCombat(ServerPlayer attacker, ServerPlayer victim) {
         if (attacker == null || victim == null) return;
@@ -230,6 +301,7 @@ public class EventManager {
         long until = System.currentTimeMillis() + Math.max(1, seconds) * 1000L;
         combatTaggedUntil.put(attacker.getUUID(), until);
         combatTaggedUntil.put(victim.getUUID(), until);
+        recordPvpInteraction(attacker, victim);
     }
 
     public boolean isCombatTagged(UUID uuid) {
@@ -256,6 +328,7 @@ public class EventManager {
     /** Integrated-server reloads reuse this singleton; never carry tags across worlds. */
     public void clearCombatTags() {
         combatTaggedUntil.clear();
+        playerLoginSeenMillis.clear();
     }
 
     public long getTicksUntilNextEvent(MinecraftServer server) {
@@ -273,9 +346,16 @@ public class EventManager {
 
     public void tick(MinecraftServer server) {
         long tick = server.getTickCount();
+        long nowMillis = System.currentTimeMillis();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            playerLoginSeenMillis.putIfAbsent(p.getUUID(), nowMillis);
+        }
         servicePendingItemSweep(server, tick);
         tickPendingBlackoutRestores(server);
         tickActiveBossPhases(server, tick);
+        if (tick % 20 == 0) {
+            refreshTrackedEntityMarker(server);
+        }
         if (nextAutoEventTick < 0) {
             scheduleNextEvent(server);
         }
@@ -292,9 +372,10 @@ public class EventManager {
             syncClientHud(server, tick);
         }
 
-        // Auto-trigger if idle & enough players online
+        // Auto-trigger if idle & enough players online (with fair group spread)
         if (activeEvent == EventKind.NONE && !RelicboundMod.TOURNAMENTS.isActive() && tick >= nextAutoEventTick) {
-            if (server.getPlayerList().getPlayerCount() >= RelicboundMod.CONFIG.minPlayersForAutoEvent) {
+            if (server.getPlayerList().getPlayerCount() >= RelicboundMod.CONFIG.minPlayersForAutoEvent
+                    && hasFairAutoEventGroups(server)) {
                 startRandomTieredEvent(server);
             } else {
                 // Retry in 5 minutes
@@ -305,8 +386,30 @@ public class EventManager {
 
         if (activeEvent == EventKind.NONE) return;
 
+        // Cancel a Bounty Hunt as soon as its target disappears or enters any
+        // protected/exclusive session instead of paying the survival reward.
+        if (activeEvent == EventKind.BOUNTY_HUNT) {
+            ServerPlayer bounty = bountyTarget != null
+                    ? server.getPlayerList().getPlayer(bountyTarget) : null;
+            if (bounty == null) {
+                broadcast(server, "The Bounty target went offline — the hunt is cancelled.", ChatFormatting.RED);
+                finishCurrentEvent(server, true);
+                return;
+            }
+            if (!bounty.isAlive() || bounty.isCreative() || bounty.isSpectator()
+                    || RelicboundMod.TOURNAMENTS.isParticipant(bounty.getUUID())
+                    || SessionLock.hasExclusiveSession(bounty)
+                    || SessionLock.isProtectedTemporaryInventory(bounty)) {
+                broadcast(server, "The Bounty target entered a protected session or became ineligible — the hunt is cancelled.",
+                        ChatFormatting.RED);
+                finishCurrentEvent(server, true);
+                return;
+            }
+        }
+
         // Tick active event
         if (tick % 20 == 0) {
+            trackLocationAttendees(server);
             long remSec = Math.max(0, (eventEndTick - tick) / 20);
             if (bossBar != null) {
                 switch (activeEvent) {
@@ -382,7 +485,9 @@ public class EventManager {
                                 || !target.isAlive()
                                 || target.isCreative()
                                 || target.isSpectator()
-                                || RelicboundMod.TOURNAMENTS.isParticipant(target.getUUID())) {
+                                || RelicboundMod.TOURNAMENTS.isParticipant(target.getUUID())
+                                || SessionLock.hasExclusiveSession(target)
+                                || SessionLock.isProtectedTemporaryInventory(target)) {
                             broadcast(server, "The Bounty target is no longer eligible — the hunt is cancelled.", ChatFormatting.RED);
                             finishCurrentEvent(server, true);
                             return;
@@ -483,6 +588,15 @@ public class EventManager {
         ServerLevel overworld = server.overworld();
         if (!(overworld.getEntity(activeBossUuid) instanceof LivingEntity boss) || !boss.isAlive()) {
             return;
+        }
+
+        BlockPos bossPos = boss.blockPosition().immutable();
+        boolean bossChunkChanged = lastBossPos == null
+                || (lastBossPos.getX() >> 4) != (bossPos.getX() >> 4)
+                || (lastBossPos.getZ() >> 4) != (bossPos.getZ() >> 4);
+        lastBossPos = bossPos;
+        if (bossChunkChanged) {
+            writeEventMarker(server);
         }
 
         float maxHp = Math.max(1.0f, boss.getMaxHealth());
@@ -657,6 +771,12 @@ public class EventManager {
             level.getChunk(x >> 4, z >> 4);
             int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             if (y <= level.getMinY()) y = Math.max(level.getMinY(), center.getY());
+            if (!isSafeEventFootprint(level, new BlockPos(x, y, z), 0, 0, 1)) {
+                x = center.getX();
+                z = center.getZ();
+                y = center.getY();
+                level.getChunk(x >> 4, z >> 4);
+            }
 
             LivingEntity minion = null;
             if (mythic) {
@@ -687,6 +807,7 @@ public class EventManager {
             minion.addEffect(new MobEffectInstance(MobEffects.GLOWING, 20 * 30, 0, false, false));
             level.addFreshEntity(minion);
             eventGuardUuids.add(minion.getUUID());
+            eventGuardPositions.put(minion.getUUID(), minion.blockPosition().immutable());
         }
         writeEventMarker(server);
     }
@@ -754,7 +875,7 @@ public class EventManager {
     private void tickBossBar(MinecraftServer server, String label, long remSec) {
         ServerLevel overworld = server.overworld();
         if (activeBossUuid != null && overworld.getEntity(activeBossUuid) instanceof LivingEntity boss && boss.isAlive()) {
-            lastBossPos = boss.blockPosition();
+            lastBossPos = boss.blockPosition().immutable();
             // Graveyard bosses are undead, but their custom AI must never burn in
             // daylight: scrub fire every second regardless of the source.
             if (boss.isOnFire()) boss.clearFire();
@@ -850,25 +971,18 @@ public class EventManager {
     }
 
     private BlockPos pickSummonedBossPos(ServerLevel level, ServerPlayer player) {
-        for (int attempt = 0; attempt < 40; attempt++) {
+        for (int attempt = 0; attempt < 120; attempt++) {
             double angle = random.nextDouble() * Math.PI * 2;
-            int dist = 25 + random.nextInt(21); // 25-45 blocks
+            int dist = 25 + random.nextInt(attempt < 60 ? 21 : 56); // 25-45, then widen if blocked
             int x = (int) Math.round(player.getX() + Math.cos(angle) * dist);
             int z = (int) Math.round(player.getZ() + Math.sin(angle) * dist);
-            level.getChunk(x >> 4, z >> 4);
-            int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-            BlockPos pos = new BlockPos(x, y, z);
-            if (y > 60 && level.canSeeSky(pos)
-                    && !level.getFluidState(pos).isSource()
-                    && level.getBlockState(pos.below()).isSolid()) {
+            BlockPos pos = surfaceCandidate(level, x, z);
+            if (pos != null && isSafeEventFootprint(level, pos, 2, 1, 2)
+                    && (player == null || OpacPartyCompat.canModifyBlock(player, level, pos))) {
                 return pos;
             }
         }
-        int fx = player.getBlockX() + 30;
-        int fz = player.getBlockZ();
-        level.getChunk(fx >> 4, fz >> 4);
-        int fy = level.getHeight(Heightmap.Types.WORLD_SURFACE, fx, fz);
-        return new BlockPos(fx, Math.max(64, fy), fz);
+        return pickSafeSurfacePos(level, 2, 2, 1);
     }
 
     public void startEvent(MinecraftServer server, EventKind kind) {
@@ -900,9 +1014,15 @@ public class EventManager {
         mythicBossSpawned = false;
         mythicDropUnlocked = false;
         eventBlocks.clear();
+        eventBlockEntityTags.clear();
         eventPos = null;
         eventChestPos = null;
         eventGuardUuids.clear();
+        eventGuardPositions.clear();
+        kothPresenceSeconds.clear();
+        eventAttendees.clear();
+        eventParticipationAwarded.clear();
+        lastDamageAttribution.clear();
         kothHolder = null;
         kothCaptureSeconds = 0;
         bountyTarget = null;
@@ -916,7 +1036,7 @@ public class EventManager {
                 eventEndTick = tick + 15 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("BLOOD MOON"), BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
                 broadcast(server, "A BLOOD MOON rises! Hostile mobs are enraged and drop 2x loot for 15 minutes. Top slayer wins a Relic Shard!", ChatFormatting.RED);
-                DiscordEventWebhook.postBloodMoon(true);
+                DiscordEventWebhook.postBloodMoon(true, false);
             }
             case BLACKOUT -> {
                 eventEndTick = tick + 15 * 60 * 20;
@@ -926,7 +1046,7 @@ public class EventManager {
             }
             case SUPPLY_DROP -> {
                 eventEndTick = tick + 10 * 60 * 20;
-                eventPos = pickSafeSurfacePos(server.overworld());
+                eventPos = pickSafeSurfacePos(server.overworld(), 0, 0, 1);
                 spawnSupplyChest(server.overworld(), eventPos);
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("SUPPLY DROP"), BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
                 broadcast(server, "SUPPLY DROP landed at " + fmtPos(eventPos) + "! Race there for high-tier loot!", ChatFormatting.GOLD);
@@ -955,7 +1075,9 @@ public class EventManager {
             }
             case BOSS_RAID -> {
                 eventEndTick = tick + 20 * 60 * 20;
-                eventPos = forcedPos != null ? forcedPos : pickSafeSurfacePos(server.overworld());
+                ServerLevel raidLevel = server.overworld();
+                eventPos = forcedPos != null && isSafeEventFootprint(raidLevel, forcedPos, 2, 1, 2)
+                        ? forcedPos : pickSafeSurfacePos(raidLevel, 2, 2, 1);
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("BOSS RAID ZONE"), BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.NOTCHED_10);
                 spawnWorldBoss(server, false);
                 broadcast(server, "BOSS RAID ZONE active at " + fmtPos(eventPos) + "! Slay the Warlord and defend the drop!", ChatFormatting.DARK_RED);
@@ -964,7 +1086,7 @@ public class EventManager {
                 int warnSec = RelicboundMod.CONFIG.mythicWarningSeconds;
                 mythicSpawnAtTick = tick + warnSec * 20L;
                 eventEndTick = mythicSpawnAtTick + 25 * 60 * 20L;
-                eventPos = pickSafeSurfacePos(server.overworld());
+                eventPos = pickSafeSurfacePos(server.overworld(), 2, 2, 1);
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("MYTHIC BOSS INCOMING"), BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.NOTCHED_12);
                 broadcast(server, "MYTHIC BOSS RAID at " + fmtPos(eventPos) + " in " + (warnSec / 60) + " minutes! Gear up — guarantees a Server Relic if any are unclaimed!", ChatFormatting.LIGHT_PURPLE);
                 DiscordEventWebhook.postBossWarning("MYTHIC BOSS", Math.max(1, (warnSec + 59) / 60));
@@ -973,18 +1095,18 @@ public class EventManager {
                 eventEndTick = tick + 20 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("MYTHIC BLOOD MOON"), BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS);
                 broadcast(server, "MYTHIC BLOOD MOON! Mobs are hyper-enraged (Strength II + Speed II) for 20 minutes. Top slayer wins 3 Relic Shards + 12 Diamonds!", ChatFormatting.DARK_PURPLE);
-                DiscordEventWebhook.postBloodMoon(true);
+                DiscordEventWebhook.postBloodMoon(true, true);
             }
             case MYTHIC_SUPPLY_DROP -> {
                 mythicSpawnAtTick = tick + 60 * 20L; // 60s unlock timer
                 eventEndTick = mythicSpawnAtTick + 12 * 60 * 20L;
-                eventPos = pickSafeSurfacePos(server.overworld());
+                eventPos = pickSafeSurfacePos(server.overworld(), 0, 0, 1);
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("MYTHIC SUPPLY DROP (LOCKED)"), BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS);
                 broadcast(server, "MYTHIC SUPPLY DROP inbound at " + fmtPos(eventPos) + "! Unlocks in 60s — converge and fight for mythic loot + 3-4 Relic Shards!", ChatFormatting.LIGHT_PURPLE);
             }
             case KOTH -> {
                 eventEndTick = tick + 15 * 60 * 20L;
-                eventPos = pickSafeSurfacePos(server.overworld());
+                eventPos = pickSafeSurfacePos(server.overworld(), 2, 2, 0);
                 buildKothPad(server.overworld(), eventPos);
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("KOTH"),
                         BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
@@ -1024,7 +1146,7 @@ public class EventManager {
             case METEOR_SHOWER -> {
                 eventEndTick = tick + 10 * 60 * 20L;
                 ServerLevel ow = server.overworld();
-                eventPos = pickSafeSurfacePos(ow);
+                eventPos = pickSafeSurfacePos(ow, 2, 2, 0);
                 buildMeteorCore(ow, eventPos);
                 spawnMeteorGuards(server, ow, eventPos);
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("METEOR SHOWER"),
@@ -1055,7 +1177,9 @@ public class EventManager {
 
         // Credit the "Relicbound Survivor" quest to survival players online for the event.
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            if (isEligible(p)) RelicboundMod.QUESTS.onEventParticipated(p);
+            if (isEligible(p) && !SessionLock.isProtectedTemporaryInventory(p)) {
+                RelicboundMod.QUESTS.onEventParticipated(p);
+            }
         }
     }
 
@@ -1109,6 +1233,12 @@ public class EventManager {
     }
 
     private void spawnMythicSupplyChest(ServerLevel level, BlockPos pos) {
+        if (pos == null) return;
+        if (!isSafeEventFootprint(level, pos, 0, 1, 0)) {
+            BlockPos replacement = pickSafeSurfacePos(level, 0, 0, 1);
+            eventPos = replacement;
+            pos = replacement;
+        }
         level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
         setEventBlock(level, pos, Blocks.CHEST.defaultBlockState());
         setEventBlock(level, pos.below(), Blocks.AMETHYST_BLOCK.defaultBlockState());
@@ -1223,6 +1353,7 @@ public class EventManager {
         suppressInternalBossBar(boss);
         activeBossUuid = boss.getUUID();
         activeBossName = bossName;
+        lastBossPos = boss.blockPosition().immutable();
         bossPhase = 0;
         bossDamageByPlayer.clear();
         bossDamagerNames.clear();
@@ -1449,7 +1580,23 @@ public class EventManager {
             if (isRegistered(structures, id)) candidates.put(id, false);
         }
         for (String id : RelicboundMod.CONFIG.structureHuntBiomeIds) {
-            if (isRegistered(biomes, id)) candidates.put(id, true);
+            if (!isRegistered(biomes, id)) continue;
+            String namespace = ContentTargets.namespace(id);
+            if ("betterend".equals(namespace)
+                    && !hasLiveDimensionBiomeNamespace(server, Level.END, "betterend")) {
+                RelicboundMod.LOGGER.warn(
+                        "[Relicbound] Skipping Structure Hunt biome '{}': live minecraft:the_end BiomeSource has no betterend: biomes",
+                        id);
+                continue;
+            }
+            if ("betternether".equals(namespace)
+                    && !hasLiveDimensionBiomeNamespace(server, Level.NETHER, "betternether")) {
+                RelicboundMod.LOGGER.warn(
+                        "[Relicbound] Skipping Structure Hunt biome '{}': live minecraft:the_nether BiomeSource has no betternether: biomes",
+                        id);
+                continue;
+            }
+            candidates.put(id, true);
         }
         if (candidates.isEmpty()) {
             structureHuntTarget = null;
@@ -1474,6 +1621,32 @@ public class EventManager {
         } catch (RuntimeException ignored) {
             return false;
         }
+    }
+
+    private static boolean hasLiveDimensionBiomeNamespace(MinecraftServer server,
+                                                          ResourceKey<Level> dimensionKey,
+                                                          String namespace) {
+        if (server == null || dimensionKey == null || namespace == null) return false;
+        try {
+            ServerLevel level = server.getLevel(dimensionKey);
+            if (level == null) return false;
+            var generator = level.getChunkSource().getGenerator();
+            if (generator == null) return false;
+            var biomeSource = generator.getBiomeSource();
+            if (biomeSource == null) return false;
+            for (var holder : biomeSource.possibleBiomes()) {
+                if (holder == null) continue;
+                var key = holder.unwrapKey();
+                if (key.isPresent() && namespace.equals(key.get().identifier().getNamespace())) {
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            RelicboundMod.LOGGER.warn(
+                    "[Relicbound] Could not inspect live dimension {} BiomeSource: {}",
+                    dimensionKey.identifier(), t.getMessage());
+        }
+        return false;
     }
 
     private String structureHuntLabel() {
@@ -1548,9 +1721,15 @@ public class EventManager {
             double dx = p.getX() - cx;
             double dz = p.getZ() - cz;
             if (dx * dx + dz * dz <= radiusSq
-                    && Math.abs(p.getY() - (eventPos.getY() + 1)) <= 1.5) {
+                    && p.onGround()
+                    && !p.isInvisible()
+                    && Math.abs(p.getY() - (eventPos.getY() + 1)) <= 1.0) {
                 ring.add(p);
             }
+        }
+        for (ServerPlayer p : ring) {
+            int presence = kothPresenceSeconds.merge(p.getUUID(), 1, Integer::sum);
+            if (presence >= 10) eventAttendees.add(p.getUUID());
         }
 
         int cap = Math.max(1, RelicboundMod.CONFIG.kothCaptureSeconds);
@@ -1633,7 +1812,10 @@ public class EventManager {
                 giveOrDrop(p, RelicboundMod.RELICS.createShardStack(1));
                 giveOrDrop(p, new ItemStack(Items.DIAMOND, 4));
             }
-            RelicboundMod.QUESTS.onEventParticipated(p);
+            if (!SessionLock.isProtectedTemporaryInventory(p)) {
+                RelicboundMod.QUESTS.onEventParticipated(p);
+            }
+            eventAttendees.add(p.getUUID());
         }
         int allies = Math.max(0, ring.size() - 1);
         broadcast(server, winner.getName().getString() + " captured KING OF THE HILL at "
@@ -1657,9 +1839,18 @@ public class EventManager {
 
     private List<ServerPlayer> eligibleBountyTargets(MinecraftServer server) {
         List<ServerPlayer> eligible = new ArrayList<>();
+        long now = System.currentTimeMillis();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p.isCreative() || p.isSpectator() || !p.isAlive()) continue;
             if (RelicboundMod.TOURNAMENTS.isParticipant(p.getUUID())) continue;
+            if (SessionLock.hasExclusiveSession(p)) continue;
+            if (SessionLock.isProtectedTemporaryInventory(p)) continue;
+            Long loginAt = playerLoginSeenMillis.get(p.getUUID());
+            if (loginAt == null) {
+                playerLoginSeenMillis.putIfAbsent(p.getUUID(), now);
+                continue;
+            }
+            if (now - loginAt < BOUNTY_LOGIN_GRACE_MILLIS) continue;
             eligible.add(p);
         }
         return eligible;
@@ -1677,6 +1868,15 @@ public class EventManager {
             if (carriesMythicRelic(p)) mythic.add(p);
         }
         List<ServerPlayer> pool = mythic.isEmpty() ? eligible : mythic;
+        long now = System.currentTimeMillis();
+        List<ServerPlayer> recentPvp = new ArrayList<>();
+        for (ServerPlayer p : pool) {
+            long last = lastPvpMillis.getOrDefault(p.getUUID(), 0L);
+            if (last > 0L && now - last <= BOUNTY_PVP_RECENCY_MILLIS) {
+                recentPvp.add(p);
+            }
+        }
+        if (!recentPvp.isEmpty()) pool = recentPvp;
         return pool.get(random.nextInt(pool.size()));
     }
 
@@ -1711,10 +1911,14 @@ public class EventManager {
     private void finishBountySurvival(MinecraftServer server) {
         ServerPlayer target = bountyTarget != null
                 ? server.getPlayerList().getPlayer(bountyTarget) : null;
-        if (isEligible(target)) {
+        if (isEligible(target)
+                && !SessionLock.hasExclusiveSession(target)
+                && !SessionLock.isProtectedTemporaryInventory(target)) {
             giveOrDrop(target, RelicboundMod.RELICS.createShardStack(2));
             giveOrDrop(target, new ItemStack(Items.DIAMOND, 6));
-            RelicboundMod.QUESTS.onEventParticipated(target);
+            if (!SessionLock.isProtectedTemporaryInventory(target)) {
+                RelicboundMod.QUESTS.onEventParticipated(target);
+            }
             broadcast(server, target.getName().getString() + " survived the BOUNTY HUNT! Reward: "
                     + "2 Relic Shards + 6 Diamonds.", ChatFormatting.GOLD);
         } else {
@@ -1780,7 +1984,15 @@ public class EventManager {
             if (guard == null) continue;
             double ox = (random.nextDouble() - 0.5) * 5.0;
             double oz = (random.nextDouble() - 0.5) * 5.0;
-            guard.setPos(center.getX() + 0.5 + ox, center.getY() + 1.0, center.getZ() + 0.5 + oz);
+            double gx = center.getX() + 0.5 + ox;
+            double gy = center.getY() + 1.0;
+            double gz = center.getZ() + 0.5 + oz;
+            if (!isSafeEventFootprint(level, BlockPos.containing(gx, gy, gz), 0, 0, 1)) {
+                gx = center.getX() + 0.5;
+                gy = center.getY() + 1.0;
+                gz = center.getZ() + 0.5;
+            }
+            guard.setPos(gx, gy, gz);
             guard.setCustomName(Component.literal("Meteor Guard").withStyle(
                     ChatFormatting.DARK_RED, ChatFormatting.BOLD));
             guard.setCustomNameVisible(true);
@@ -1790,6 +2002,7 @@ public class EventManager {
             guard.addEffect(new MobEffectInstance(MobEffects.GLOWING, 20 * 600, 0, false, false));
             level.addFreshEntity(guard);
             eventGuardUuids.add(guard.getUUID());
+            eventGuardPositions.put(guard.getUUID(), guard.blockPosition().immutable());
         }
     }
 
@@ -1799,8 +2012,21 @@ public class EventManager {
 
     private void setEventBlock(ServerLevel level, BlockPos pos, BlockState state) {
         BlockPos key = pos.immutable();
-        eventBlocks.putIfAbsent(key, level.getBlockState(key));
-        level.setBlock(key, state, state.isAir() ? CLEAR_FLAGS : 3);
+        if (!eventBlocks.containsKey(key)) {
+            eventBlocks.put(key, level.getBlockState(key));
+            BlockEntity existing = level.getBlockEntity(key);
+            if (existing != null) {
+                try {
+                    eventBlockEntityTags.put(key, existing.saveWithFullMetadata(level.registryAccess()));
+                } catch (Throwable t) {
+                    RelicboundMod.LOGGER.warn("[Relicbound] Could not snapshot event block entity at {}: {}",
+                            key, t.getMessage());
+                }
+            }
+        }
+        // UPDATE_CLIENTS only: never run neighbour shape updates that pop
+        // adjacent torches/redstone while the temporary event block is placed.
+        level.setBlock(key, state, state.isAir() ? CLEAR_FLAGS : Block.UPDATE_CLIENTS);
     }
 
     private void restoreEventBlocks(MinecraftServer server) {
@@ -1824,8 +2050,19 @@ public class EventManager {
                     Math.max(max.getZ(), pos.getZ()));
             level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
             level.setBlock(pos, entry.getValue(), CLEAR_FLAGS);
+            CompoundTag tag = eventBlockEntityTags.get(pos);
+            if (tag != null) {
+                try {
+                    BlockEntity be = BlockEntity.loadStatic(pos, entry.getValue(), tag, level.registryAccess());
+                    if (be != null) level.setBlockEntity(be);
+                } catch (Throwable t) {
+                    RelicboundMod.LOGGER.warn("[Relicbound] Could not restore event block entity at {}: {}",
+                            pos, t.getMessage());
+                }
+            }
         }
         eventBlocks.clear();
+        eventBlockEntityTags.clear();
         if (min != null && max != null) {
             scheduleItemSweep(server, level, min, max);
         }
@@ -1854,13 +2091,12 @@ public class EventManager {
     }
 
     private static AABB itemSweepBox(ServerLevel level, BlockPos min, BlockPos max) {
-        // Only sweep the event structure's own footprint. The old version
-        // reached 96 blocks below the placement height, which silently deleted
-        // items in nearby player bases, farms and underground storage.
-        double sweepMinY = Math.max(level.getMinY(), min.getY() - 2.0);
+        // Strictly the event structure's own footprint (chest/pad/core), so
+        // players' dropped items nearby are never deleted by the cleanup sweep.
+        double sweepMinY = Math.max(level.getMinY(), min.getY());
         return new AABB(
-                min.getX() - 2.0, sweepMinY, min.getZ() - 2.0,
-                max.getX() + 3.0, max.getY() + 3.0, max.getZ() + 3.0);
+                min.getX(), sweepMinY, min.getZ(),
+                max.getX() + 1.0, max.getY() + 1.5, max.getZ() + 1.0);
     }
 
     private static void sweepDroppedEntities(ServerLevel level, AABB box) {
@@ -1879,6 +2115,13 @@ public class EventManager {
 
     public boolean trySubmitScavenger(MinecraftServer server, ServerPlayer player) {
         if (player == null) return false;
+        if (SessionLock.isProtectedTemporaryInventory(player)
+                || SessionLock.hasExclusiveSession(player)) {
+            player.sendSystemMessage(Component.literal(
+                    "[Relicbound] Event objectives cannot be submitted from inside a protected session.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (!isEligible(player)) {
             player.sendSystemMessage(Component.literal(
                     "[Relicbound] Only survival players can submit event objectives.").withStyle(ChatFormatting.RED));
@@ -1918,6 +2161,13 @@ public class EventManager {
     }
 
     private boolean trySubmitStructureHunt(MinecraftServer server, ServerPlayer player) {
+        if (SessionLock.isProtectedTemporaryInventory(player)
+                || SessionLock.hasExclusiveSession(player)) {
+            player.sendSystemMessage(Component.literal(
+                    "[Relicbound] Event objectives cannot be submitted from inside a protected session.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (structureHuntTarget == null) {
             player.sendSystemMessage(Component.literal("[Relicbound] No Structure Hunt target is active right now.")
                     .withStyle(ChatFormatting.RED));
@@ -1944,40 +2194,97 @@ public class EventManager {
      * after vanilla has already dropped/cleared the inventory.)
      */
     public void announceRelicDrop(ServerPlayer deadPlayer) {
+        if (deadPlayer == null) return;
         MinecraftServer server = deadPlayer.level().getServer();
         if (server == null) return;
         // KeepInventory means nothing actually drops, so a "fell carrying" alert
         // would be misleading (and would leak positions for no reason).
         if (deadPlayer.level().getGameRules().get(net.minecraft.world.level.gamerules.GameRules.KEEP_INVENTORY)) return;
         BlockPos dp = deadPlayer.blockPosition();
-        for (int i = 0; i < deadPlayer.getInventory().getContainerSize(); i++) {
-            ItemStack stack = deadPlayer.getInventory().getItem(i);
-            RelicType rt = RelicboundMod.RELICS.getRelicType(stack);
-            if (rt == null || rt == RelicType.ARCHITECT_SCEPTER) continue;
-            if (RelicboundMod.RELICS.isMythicStack(stack)) {
+        String dimensionId = deadPlayer.level().dimension().identifier().toString();
+
+        List<RelicDrop> drops = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        int[] visited = {0};
+        var inventory = deadPlayer.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            collectDroppedRelics(inventory.getItem(i), drops, seen, visited, 0);
+        }
+        try {
+            BackpackSupport.flushWorn(deadPlayer);
+        } catch (Throwable ignored) {
+            // Optional mod bridge must never block death announcements.
+        }
+        collectDroppedRelics(BackpackSupport.wornBackpack(deadPlayer), drops, seen, visited, 0);
+        if (deadPlayer.containerMenu != null) {
+            collectDroppedRelics(deadPlayer.containerMenu.getCarried(), drops, seen, visited, 0);
+        }
+
+        for (RelicDrop drop : drops) {
+            if (drop.mythic()) {
                 broadcast(server, "MYTHIC DROP! " + deadPlayer.getName().getString()
-                        + " fell carrying MYTHIC " + rt.displayName + " at " + fmtPos(dp) + "!", ChatFormatting.LIGHT_PURPLE);
-                DiscordEventWebhook.postMythicHolderChange(rt.displayName, "Unclaimed",
-                        "Dropped by " + deadPlayer.getName().getString());
+                        + " fell carrying MYTHIC " + drop.type().displayName + " at " + fmtPos(dp)
+                        + " in " + dimensionId + "!", ChatFormatting.LIGHT_PURPLE);
+                DiscordEventWebhook.postMythicHolderChange(drop.type().displayName, "Unclaimed",
+                        "Dropped by " + deadPlayer.getName().getString() + " in " + dimensionId
+                                + " at " + fmtPos(dp));
             } else {
                 broadcast(server, deadPlayer.getName().getString()
-                        + " fell carrying " + rt.displayName + " at " + fmtPos(dp) + "!", ChatFormatting.RED);
+                        + " fell carrying " + drop.type().displayName + " at " + fmtPos(dp)
+                        + " in " + dimensionId + "!", ChatFormatting.RED);
+            }
+        }
+    }
+
+    private void collectDroppedRelics(ItemStack stack, List<RelicDrop> out,
+                                      Set<String> seen, int[] visited, int depth) {
+        if (depth > 8 || stack == null || stack.isEmpty() || visited[0] >= 512) return;
+        visited[0]++;
+        RelicType rt = RelicboundMod.RELICS.getRelicType(stack);
+        if (rt != null && rt != RelicType.ARCHITECT_SCEPTER) {
+            boolean mythic = RelicboundMod.RELICS.isMythicStack(stack);
+            String key = rt.name() + "|" + mythic;
+            if (seen.add(key)) out.add(new RelicDrop(rt, mythic));
+        }
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            for (ItemStack inner : container.nonEmptyItemCopyStream().toList()) {
+                collectDroppedRelics(inner, out, seen, visited, depth + 1);
+            }
+        }
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            for (ItemStack inner : bundle.itemCopyStream().toList()) {
+                collectDroppedRelics(inner, out, seen, visited, depth + 1);
+            }
+        }
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            for (ItemStack inner : slot.items()) {
+                collectDroppedRelics(inner, out, seen, visited, depth + 1);
             }
         }
     }
 
     /** Tracks per-player damage against the currently active boss. */
     public void onEntityDamaged(LivingEntity entity, DamageSource source, float damageTaken) {
-        if (entity instanceof ServerPlayer victim
-                && source.getEntity() instanceof ServerPlayer attacker
-                && !attacker.getUUID().equals(victim.getUUID())) {
-            markPvpCombat(attacker, victim);
+        if (entity == null) return;
+        MinecraftServer server = entity.level().getServer();
+        ServerPlayer attributed = resolveAttributedPlayer(server, source);
+        if (entity instanceof ServerPlayer victim && attributed != null
+                && !attributed.getUUID().equals(victim.getUUID())) {
+            markPvpCombat(attributed, victim);
+        }
+        if (attributed != null
+                && !(entity instanceof ServerPlayer victim
+                        && attributed.getUUID().equals(victim.getUUID()))) {
+            recordDamageAttribution(entity, attributed);
         }
         if (activeBossUuid == null || damageTaken <= 0f) return;
         if (!entity.getUUID().equals(activeBossUuid)) return;
-        if (!(source.getEntity() instanceof ServerPlayer sp) || !isEligible(sp)) return;
-        bossDamageByPlayer.merge(sp.getUUID(), (double) damageTaken, Double::sum);
-        bossDamagerNames.put(sp.getUUID(), sp.getName().getString());
+        if (attributed == null || !isEligible(attributed)) return;
+        bossDamageByPlayer.merge(attributed.getUUID(), (double) damageTaken, Double::sum);
+        bossDamagerNames.put(attributed.getUUID(), attributed.getName().getString());
+        eventAttendees.add(attributed.getUUID());
     }
 
     /**
@@ -1987,9 +2294,17 @@ public class EventManager {
      * hit would show no damage attribution.
      */
     public void onBossFatalDamage(LivingEntity entity, DamageSource source, float incomingAmount) {
-        if (activeBossUuid == null || entity == null || source == null || incomingAmount <= 0f) return;
+        if (entity == null || source == null) return;
+        MinecraftServer server = entity.level().getServer();
+        ServerPlayer attributed = resolveAttributedPlayer(server, source);
+        if (attributed != null
+                && !(entity instanceof ServerPlayer victim
+                        && attributed.getUUID().equals(victim.getUUID()))) {
+            recordDamageAttribution(entity, attributed);
+        }
+        if (activeBossUuid == null || incomingAmount <= 0f) return;
         if (!entity.getUUID().equals(activeBossUuid)) return;
-        if (!(source.getEntity() instanceof ServerPlayer sp) || !isEligible(sp)) return;
+        if (attributed == null || !isEligible(attributed)) return;
 
         float health = Math.max(0f, entity.getHealth());
         float credited = Math.min(incomingAmount, health);
@@ -1999,14 +2314,77 @@ public class EventManager {
             credited = Math.min(incomingAmount, Math.max(1f, entity.getMaxHealth()));
         }
         if (credited <= 0f) return;
-        bossDamageByPlayer.merge(sp.getUUID(), (double) credited, Double::sum);
-        bossDamagerNames.put(sp.getUUID(), sp.getName().getString());
+        bossDamageByPlayer.merge(attributed.getUUID(), (double) credited, Double::sum);
+        bossDamagerNames.put(attributed.getUUID(), attributed.getName().getString());
+        eventAttendees.add(attributed.getUUID());
+    }
+
+    private void recordDamageAttribution(LivingEntity entity, ServerPlayer player) {
+        if (entity == null || player == null) return;
+        lastDamageAttribution.put(entity.getUUID(),
+                new DamageAttribution(player.getUUID(), System.currentTimeMillis()));
+    }
+
+    /**
+     * Resolves who should be credited for indirect damage: projectiles, TNT
+     * and owned/tamed pets (wolves, End Crystals' causing entity, etc.).
+     */
+    private static ServerPlayer resolveAttributedPlayer(MinecraftServer server, DamageSource source) {
+        if (source == null) return null;
+        ServerPlayer fromCausing = resolveAttributedEntity(server, source.getEntity(), 0);
+        if (fromCausing != null) return fromCausing;
+        Entity direct = source.getDirectEntity();
+        if (direct != null && direct != source.getEntity()) {
+            return resolveAttributedEntity(server, direct, 0);
+        }
+        return null;
+    }
+
+    private static ServerPlayer resolveAttributedEntity(MinecraftServer server, Entity entity, int depth) {
+        if (entity == null || depth > 6) return null;
+        if (entity instanceof ServerPlayer sp) return sp;
+        if (entity instanceof Projectile projectile) {
+            ServerPlayer owner = resolveAttributedEntity(server, projectile.getOwner(), depth + 1);
+            if (owner != null) return owner;
+        }
+        if (entity instanceof PrimedTnt tnt) {
+            ServerPlayer owner = resolveAttributedEntity(server, tnt.getOwner(), depth + 1);
+            if (owner != null) return owner;
+        }
+        if (entity instanceof TraceableEntity traceable) {
+            ServerPlayer owner = resolveAttributedEntity(server, traceable.getOwner(), depth + 1);
+            if (owner != null) return owner;
+        }
+        if (entity instanceof OwnableEntity ownable) {
+            EntityReference<LivingEntity> ref = ownable.getOwnerReference();
+            if (ref != null && server != null) {
+                UUID ownerId = ref.getUUID();
+                if (ownerId != null) {
+                    ServerPlayer online = server.getPlayerList().getPlayer(ownerId);
+                    if (online != null) return online;
+                }
+            }
+            ServerPlayer owner = resolveAttributedEntity(server, ownable.getOwner(), depth + 1);
+            if (owner != null) return owner;
+        }
+        return null;
+    }
+
+    private ServerPlayer attributedKillerForDeath(MinecraftServer server, LivingEntity entity) {
+        if (server == null || entity == null) return null;
+        DamageAttribution attribution = lastDamageAttribution.remove(entity.getUUID());
+        if (attribution == null) return null;
+        if (System.currentTimeMillis() - attribution.atMillis() > DAMAGE_ATTRIBUTION_TTL_MILLIS) {
+            return null;
+        }
+        return server.getPlayerList().getPlayer(attribution.playerUuid());
     }
 
     /** Immediately ends a Bounty Hunt when its marked target disconnects. */
     public void onPlayerDisconnect(MinecraftServer server, UUID uuid) {
         if (server == null || uuid == null) return;
         clearCombatTag(uuid);
+        playerLoginSeenMillis.remove(uuid);
         if (activeEvent == EventKind.BOUNTY_HUNT && uuid.equals(bountyTarget)) {
             broadcast(server, "The Bounty target went offline — the hunt is cancelled.", ChatFormatting.RED);
             finishCurrentEvent(server, true);
@@ -2014,6 +2392,17 @@ public class EventManager {
     }
 
     public void onEntityDeath(MinecraftServer server, LivingEntity entity, ServerPlayer killer) {
+        if (server == null || entity == null) return;
+        ServerPlayer attributed = attributedKillerForDeath(server, entity);
+        ServerPlayer creditedKiller = killer != null ? killer : attributed;
+        // c5_dragon and generic kill quests are normally credited by
+        // RelicboundMod only for a direct ServerPlayer killer. Credit indirect
+        // projectile / pet / TNT kills here without double-crediting direct kills.
+        if (killer == null && creditedKiller != null
+                && !SessionLock.isProtectedTemporaryInventory(creditedKiller)) {
+            RelicboundMod.QUESTS.onMobKilled(creditedKiller, entity);
+        }
+
         // Boss Raid kill
         if (activeBossUuid != null && entity.getUUID().equals(activeBossUuid)) {
             boolean mythic = (activeEvent == EventKind.MYTHIC_BOSS_RAID);
@@ -2048,20 +2437,20 @@ public class EventManager {
                 mvpName = mvpOnline != null
                         ? mvpOnline.getName().getString()
                         : bossDamagerNames.getOrDefault(mvpUuid, RelicboundMod.STATE.displayName(mvpUuid));
-            } else if (isEligible(killer)) {
-                mvpUuid = killer.getUUID();
-                mvpName = killer.getName().getString();
+            } else if (isEligible(creditedKiller)) {
+                mvpUuid = creditedKiller.getUUID();
+                mvpName = creditedKiller.getName().getString();
             }
 
             // The killer gets full credit; if no eligible killer was resolved
             // (e.g. a DoT or a creative tester), the #1 damage dealer inherits
             // the kill rewards.
-            ServerPlayer primary = isEligible(killer) ? killer : topDamager;
+            ServerPlayer primary = isEligible(creditedKiller) ? creditedKiller : topDamager;
             if (primary != null) {
-                ServerPlayer creditedKiller = isEligible(killer) ? killer : primary;
-                if (creditedKiller != null) {
+                ServerPlayer recordKiller = isEligible(creditedKiller) ? creditedKiller : primary;
+                if (recordKiller != null) {
                     RelicboundMod.STATE.recordBossKill(
-                            creditedKiller.getUUID(), creditedKiller.getName().getString());
+                            recordKiller.getUUID(), recordKiller.getName().getString());
                 }
                 if (mvpUuid != null) {
                     RelicboundMod.STATE.recordBossMvp(mvpUuid, mvpName);
@@ -2082,7 +2471,9 @@ public class EventManager {
                 }
                 broadcast(server, primary.getName().getString() + " slew the "
                         + (mythic ? "MYTHIC OVERLORD" : "RELICBOUND WARLORD") + "!", ChatFormatting.GOLD);
-                RelicboundMod.QUESTS.onBossDefeated(primary, mythic);
+                if (!SessionLock.isProtectedTemporaryInventory(primary)) {
+                    RelicboundMod.QUESTS.onBossDefeated(primary, mythic);
+                }
             } else if (mvpUuid != null) {
                 RelicboundMod.STATE.recordBossMvp(mvpUuid, mvpName);
                 if (server != null) RelicboundMod.STATE.save(server);
@@ -2122,7 +2513,9 @@ public class EventManager {
                 if (!isEligible(p)) continue;
                 if (primary != null && p.getUUID().equals(primary.getUUID())) continue;
                 giveOrDrop(p, RelicboundMod.RELICS.createShardStack(mythic ? 2 : 1));
-                RelicboundMod.QUESTS.onBossDefeated(p, mythic);
+                if (!SessionLock.isProtectedTemporaryInventory(p)) {
+                    RelicboundMod.QUESTS.onBossDefeated(p, mythic);
+                }
                 p.sendSystemMessage(Component.literal("[Relicbound] Boss assist reward: +" + (mythic ? 2 : 1)
                         + " Relic Shard(s)!").withStyle(ChatFormatting.AQUA));
             }
@@ -2134,15 +2527,34 @@ public class EventManager {
             return;
         }
 
-        // Bounty Hunt target killed by another player
+        // Bounty Hunt target killed by another player (direct or attributed)
         if (activeEvent == EventKind.BOUNTY_HUNT && bountyTarget != null
                 && entity.getUUID().equals(bountyTarget)) {
-            if (isEligible(killer) && !killer.getUUID().equals(bountyTarget)) {
-                giveOrDrop(killer, RelicboundMod.RELICS.createShardStack(3));
-                giveOrDrop(killer, new ItemStack(Items.DIAMOND, 8));
-                RelicboundMod.QUESTS.onEventParticipated(killer);
-                broadcast(server, killer.getName().getString() + " collected the bounty on "
+            boolean alliedKill = creditedKiller != null
+                    && RelicboundMod.RELICS.isFriendly(creditedKiller, entity);
+            boolean validHunter = isEligible(creditedKiller)
+                    && !creditedKiller.getUUID().equals(bountyTarget)
+                    && !alliedKill;
+            long now = System.currentTimeMillis();
+            long lastClaim = creditedKiller != null
+                    ? lastBountyClaimMillis.getOrDefault(creditedKiller.getUUID(), 0L) : 0L;
+            boolean onCooldown = lastClaim > 0L && now - lastClaim < BOUNTY_CLAIM_COOLDOWN_MILLIS;
+            if (validHunter && !onCooldown) {
+                giveOrDrop(creditedKiller, RelicboundMod.RELICS.createShardStack(3));
+                giveOrDrop(creditedKiller, new ItemStack(Items.DIAMOND, 8));
+                lastBountyClaimMillis.put(creditedKiller.getUUID(), now);
+                if (!SessionLock.isProtectedTemporaryInventory(creditedKiller)) {
+                    RelicboundMod.QUESTS.onEventParticipated(creditedKiller);
+                }
+                broadcast(server, creditedKiller.getName().getString() + " collected the bounty on "
                         + bountyTargetName + "! Reward: 3 Relic Shards + 8 Diamonds!", ChatFormatting.GOLD);
+            } else if (validHunter) {
+                broadcast(server, creditedKiller.getName().getString()
+                        + " is on Bounty hunter cooldown — no reward for the kill on "
+                        + bountyTargetName + ".", ChatFormatting.GRAY);
+            } else if (alliedKill) {
+                broadcast(server, "The bounty on " + bountyTargetName
+                        + " ended without a valid hunter (allied kill).", ChatFormatting.GRAY);
             } else {
                 broadcast(server, "The bounty on " + bountyTargetName
                         + " ended without a valid hunter.", ChatFormatting.GRAY);
@@ -2153,15 +2565,17 @@ public class EventManager {
 
         // Blood Moon bonus drops & kill tracking
         if ((activeEvent == EventKind.BLOOD_MOON || activeEvent == EventKind.MYTHIC_BLOOD_MOON)
-                && entity instanceof Enemy && !(entity instanceof ServerPlayer) && isEligible(killer)) {
-            bloodMoonKills.merge(killer.getUUID(), 1, Integer::sum);
-            killer.giveExperiencePoints(activeEvent == EventKind.MYTHIC_BLOOD_MOON ? 20 : 10);
+                && entity instanceof Enemy && !(entity instanceof ServerPlayer)
+                && isEligible(creditedKiller)) {
+            bloodMoonKills.merge(creditedKiller.getUUID(), 1, Integer::sum);
+            eventAttendees.add(creditedKiller.getUUID());
+            creditedKiller.giveExperiencePoints(activeEvent == EventKind.MYTHIC_BLOOD_MOON ? 20 : 10);
             // One extra loot roll from the mob's own loot table delivers the
             // advertised 2x drops. Bosses/guard entities are excluded so an
             // event guard cannot be farmed for a second full drop table.
             if (!eventGuardUuids.contains(entity.getUUID())
                     && (activeBossUuid == null || !entity.getUUID().equals(activeBossUuid))) {
-                dropBloodMoonBonusLoot(entity, killer);
+                dropBloodMoonBonusLoot(entity, creditedKiller);
             }
         }
     }
@@ -2239,6 +2653,7 @@ public class EventManager {
         EventKind endingEvent = activeEvent;
         boolean wasBloodMoon = endingEvent == EventKind.BLOOD_MOON
                 || endingEvent == EventKind.MYTHIC_BLOOD_MOON;
+        boolean wasMythicBloodMoon = endingEvent == EventKind.MYTHIC_BLOOD_MOON;
         if ((activeEvent == EventKind.BLOOD_MOON || activeEvent == EventKind.MYTHIC_BLOOD_MOON) && !silent && !bloodMoonKills.isEmpty()) {
             boolean mythic = (activeEvent == EventKind.MYTHIC_BLOOD_MOON);
             UUID top = bloodMoonKills.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
@@ -2253,6 +2668,10 @@ public class EventManager {
                 }
             }
         }
+        // Participation reward must run while event location/damage maps are intact.
+        if (endingEvent != null && endingEvent != EventKind.NONE) {
+            awardEventParticipation(server, endingEvent);
+        }
         if (activeEvent == EventKind.BLACKOUT) {
             clearBlackoutTeam(server);
         }
@@ -2262,18 +2681,25 @@ public class EventManager {
         if (!eventGuardUuids.isEmpty()) {
             ServerLevel ow = server.overworld();
             for (UUID guardId : eventGuardUuids) {
+                BlockPos guardPos = eventGuardPositions.get(guardId);
+                if (guardPos == null) guardPos = eventPos;
+                if (guardPos != null) {
+                    ow.getChunk(guardPos.getX() >> 4, guardPos.getZ() >> 4);
+                }
                 var guard = ow.getEntity(guardId);
                 if (guard != null) guard.discard();
             }
             eventGuardUuids.clear();
+            eventGuardPositions.clear();
         }
         // A timed-out boss should not linger in the world with event buffs.
         if (activeBossUuid != null) {
             ServerLevel ow = server.overworld();
             // Force-load the boss's chunk first: a persistent boss left in an
             // unloaded chunk would otherwise be orphaned forever.
-            if (lastBossPos != null) {
-                ow.getChunk(lastBossPos.getX() >> 4, lastBossPos.getZ() >> 4);
+            BlockPos bossPos = lastBossPos != null ? lastBossPos : eventPos;
+            if (bossPos != null) {
+                ow.getChunk(bossPos.getX() >> 4, bossPos.getZ() >> 4);
             }
             var boss = ow.getEntity(activeBossUuid);
             if (boss != null) boss.discard();
@@ -2297,6 +2723,12 @@ public class EventManager {
         eventChestPos = null;
         kothHolder = null;
         kothCaptureSeconds = 0;
+        kothPresenceSeconds.clear();
+        eventAttendees.clear();
+        eventParticipationAwarded.clear();
+        lastDamageAttribution.clear();
+        eventGuardPositions.clear();
+        eventBlockEntityTags.clear();
         bountyTarget = null;
         bountyTargetName = "";
         nextBountyPingTick = 0;
@@ -2306,7 +2738,7 @@ public class EventManager {
         bossDamageByPlayer.clear();
         bossDamagerNames.clear();
         if (wasBloodMoon) {
-            DiscordEventWebhook.postBloodMoon(false);
+            DiscordEventWebhook.postBloodMoon(false, wasMythicBloodMoon);
         }
         // Clean end: terrain and event entities are already restored/removed,
         // so the crash marker must not survive into the next startup.
@@ -2314,6 +2746,88 @@ public class EventManager {
         if (!silent) {
             broadcast(server, "The Relicbound Event has ended.", ChatFormatting.GRAY);
         }
+    }
+
+    private void trackLocationAttendees(MinecraftServer server) {
+        if (server == null || eventPos == null || activeEvent == EventKind.NONE) return;
+        if (activeEvent != EventKind.SUPPLY_DROP
+                && activeEvent != EventKind.MYTHIC_SUPPLY_DROP
+                && activeEvent != EventKind.METEOR_SHOWER) {
+            return;
+        }
+        ServerLevel ow = server.overworld();
+        double radiusSq = EVENT_ATTENDEE_RADIUS * EVENT_ATTENDEE_RADIUS;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.level() != ow || !isEligible(p)) continue;
+            if (SessionLock.isProtectedTemporaryInventory(p) || SessionLock.hasExclusiveSession(p)) continue;
+            if (p.distanceToSqr(eventPos.getX() + 0.5, eventPos.getY() + 0.5, eventPos.getZ() + 0.5) <= radiusSq) {
+                eventAttendees.add(p.getUUID());
+            }
+        }
+    }
+
+    private void awardEventParticipation(MinecraftServer server, EventKind endingEvent) {
+        if (server == null || endingEvent == null || endingEvent == EventKind.NONE) return;
+        Set<UUID> attendees = new HashSet<>(eventAttendees);
+        switch (endingEvent) {
+            case BOSS_RAID, MYTHIC_BOSS_RAID -> {
+                for (Map.Entry<UUID, Double> entry : bossDamageByPlayer.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null && entry.getValue() > 0.0) {
+                        attendees.add(entry.getKey());
+                    }
+                }
+            }
+            case KOTH -> {
+                for (Map.Entry<UUID, Integer> entry : kothPresenceSeconds.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null && entry.getValue() >= 10) {
+                        attendees.add(entry.getKey());
+                    }
+                }
+            }
+            case SUPPLY_DROP, MYTHIC_SUPPLY_DROP, METEOR_SHOWER -> {
+                trackLocationAttendees(server);
+                attendees.addAll(eventAttendees);
+            }
+            case BLOOD_MOON, MYTHIC_BLOOD_MOON -> attendees.addAll(bloodMoonKills.keySet());
+            default -> {
+            }
+        }
+        for (UUID id : attendees) {
+            if (id == null || !eventParticipationAwarded.add(id)) continue;
+            ServerPlayer p = server.getPlayerList().getPlayer(id);
+            if (!isEligible(p)) continue;
+            if (SessionLock.isProtectedTemporaryInventory(p) || SessionLock.hasExclusiveSession(p)) continue;
+            giveOrDrop(p, RelicboundMod.RELICS.createShardStack(1));
+            p.sendSystemMessage(Component.literal("[Relicbound] Event participation reward: +1 Relic Shard!")
+                    .withStyle(ChatFormatting.AQUA));
+        }
+    }
+
+    private void refreshTrackedEntityMarker(MinecraftServer server) {
+        if (server == null) return;
+        if (activeBossUuid == null && eventGuardUuids.isEmpty()) return;
+        ServerLevel ow = server.overworld();
+        boolean changed = false;
+        if (activeBossUuid != null) {
+            Entity boss = ow.getEntity(activeBossUuid);
+            if (boss != null) {
+                BlockPos pos = boss.blockPosition().immutable();
+                if (!pos.equals(lastBossPos)) {
+                    lastBossPos = pos;
+                    changed = true;
+                }
+            }
+        }
+        for (UUID id : eventGuardUuids) {
+            Entity guard = ow.getEntity(id);
+            if (guard == null) continue;
+            BlockPos pos = guard.blockPosition().immutable();
+            if (!pos.equals(eventGuardPositions.get(id))) {
+                eventGuardPositions.put(id, pos);
+                changed = true;
+            }
+        }
+        if (changed) writeEventMarker(server);
     }
 
     private void buffNearbyMonsters(MinecraftServer server) {
@@ -2358,14 +2872,19 @@ public class EventManager {
     private void clearBlackoutTeam(MinecraftServer server) {
         // Restore players while the synthetic team still exists; removing the
         // team first would permanently erase genuine scoreboard membership.
+        // Offline players keep their saved prior-team entries on disk until
+        // restoreBlackoutTeamOnJoin runs when they next log in.
         restoreBlackoutTeams(server);
         Scoreboard sb = server.getScoreboard();
         PlayerTeam team = sb.getPlayerTeam(BLACKOUT_TEAM);
         if (team != null) {
             sb.removePlayerTeam(team);
         }
-        blackoutPriorTeams.clear();
-        deleteBlackoutPriorFile(server);
+        if (blackoutPriorTeams.isEmpty()) {
+            deleteBlackoutPriorFile(server);
+        } else {
+            saveBlackoutPriorTeams(server);
+        }
     }
 
     /**
@@ -2394,6 +2913,38 @@ public class EventManager {
         }
     }
 
+    /**
+     * Restores a single player's saved prior team when they join after a
+     * Blackout. Keeps the persisted mapping for any other still-offline players.
+     */
+    public void restoreBlackoutTeamOnJoin(ServerPlayer player) {
+        if (player == null) return;
+        MinecraftServer server = player.level().getServer();
+        if (server == null) return;
+        if (activeEvent == EventKind.BLACKOUT) return;
+        if (!blackoutPriorTeams.containsKey(player.getUUID())) {
+            loadBlackoutPriorTeams(server);
+        }
+        String priorName = blackoutPriorTeams.remove(player.getUUID());
+        if (priorName == null) return;
+        Scoreboard sb = server.getScoreboard();
+        PlayerTeam prior = sb.getPlayerTeam(priorName);
+        String name = player.getScoreboardName();
+        if (prior != null) {
+            sb.addPlayerToTeam(name, prior);
+        } else {
+            PlayerTeam current = sb.getPlayersTeam(name);
+            if (current != null && BLACKOUT_TEAM.equals(current.getName())) {
+                sb.removePlayerFromTeam(name);
+            }
+        }
+        if (blackoutPriorTeams.isEmpty()) {
+            deleteBlackoutPriorFile(server);
+        } else {
+            saveBlackoutPriorTeams(server);
+        }
+    }
+
     /** Restores remembered teams for online players, returning how many were handled. */
     private int restoreBlackoutTeams(MinecraftServer server) {
         Scoreboard sb = server.getScoreboard();
@@ -2405,8 +2956,14 @@ public class EventManager {
             if (player == null) continue;
             handled++;
             PlayerTeam prior = sb.getPlayerTeam(entry.getValue());
+            String name = player.getScoreboardName();
             if (prior != null) {
-                sb.addPlayerToTeam(player.getScoreboardName(), prior);
+                sb.addPlayerToTeam(name, prior);
+            } else {
+                PlayerTeam current = sb.getPlayersTeam(name);
+                if (current != null && BLACKOUT_TEAM.equals(current.getName())) {
+                    sb.removePlayerFromTeam(name);
+                }
             }
             it.remove();
         }
@@ -2467,12 +3024,13 @@ public class EventManager {
 
     /** Gson payload persisted while an event owns terrain blocks or mobs. */
     private static final class EventMarker {
-        int version = 1;
+        int version = 2;
         String event;
         String dimension;
         long savedAtEpochMs;
         List<MarkerBlock> blocks = new ArrayList<>();
         List<String> entityUuids = new ArrayList<>();
+        List<MarkerEntity> entities = new ArrayList<>();
     }
 
     /** One previous blockstate, stored as SNBT so properties survive a crash. */
@@ -2481,15 +3039,33 @@ public class EventManager {
         int y;
         int z;
         String state;
+        String blockEntity;
 
         MarkerBlock() {
         }
 
-        MarkerBlock(int x, int y, int z, String state) {
+        MarkerBlock(int x, int y, int z, String state, String blockEntity) {
             this.x = x;
             this.y = y;
             this.z = z;
             this.state = state;
+            this.blockEntity = blockEntity;
+        }
+    }
+
+    /** One tracked event entity UUID plus its last known chunk coordinates. */
+    private static final class MarkerEntity {
+        String uuid;
+        int chunkX;
+        int chunkZ;
+
+        MarkerEntity() {
+        }
+
+        MarkerEntity(String uuid, int chunkX, int chunkZ) {
+            this.uuid = uuid;
+            this.chunkX = chunkX;
+            this.chunkZ = chunkZ;
         }
     }
 
@@ -2511,13 +3087,28 @@ public class EventManager {
             BlockPos pos = entry.getKey();
             try {
                 CompoundTag tag = NbtUtils.writeBlockState(entry.getValue());
-                marker.blocks.add(new MarkerBlock(pos.getX(), pos.getY(), pos.getZ(), tag.toString()));
+                CompoundTag beTag = eventBlockEntityTags.get(pos);
+                marker.blocks.add(new MarkerBlock(pos.getX(), pos.getY(), pos.getZ(),
+                        tag.toString(), beTag != null ? beTag.toString() : null));
             } catch (Throwable ignored) {
                 // Never let an exotic blockstate block crash-marker persistence.
             }
         }
-        if (activeBossUuid != null) marker.entityUuids.add(activeBossUuid.toString());
-        for (UUID guardId : eventGuardUuids) marker.entityUuids.add(guardId.toString());
+        if (activeBossUuid != null) {
+            BlockPos bossPos = lastBossPos != null ? lastBossPos : eventPos;
+            int cx = bossPos != null ? bossPos.getX() >> 4 : 0;
+            int cz = bossPos != null ? bossPos.getZ() >> 4 : 0;
+            marker.entities.add(new MarkerEntity(activeBossUuid.toString(), cx, cz));
+            marker.entityUuids.add(activeBossUuid.toString());
+        }
+        for (UUID guardId : eventGuardUuids) {
+            BlockPos guardPos = eventGuardPositions.get(guardId);
+            if (guardPos == null) guardPos = eventPos;
+            int cx = guardPos != null ? guardPos.getX() >> 4 : 0;
+            int cz = guardPos != null ? guardPos.getZ() >> 4 : 0;
+            marker.entities.add(new MarkerEntity(guardId.toString(), cx, cz));
+            marker.entityUuids.add(guardId.toString());
+        }
         writeJsonAtomic(eventMarkerPath(server), EVENT_MARKER_GSON.toJson(marker));
     }
 
@@ -2533,14 +3124,30 @@ public class EventManager {
     private void cleanupStaleEventMarker(MinecraftServer server) {
         Path file = eventMarkerPath(server);
         if (!Files.exists(file)) return;
+        boolean completed = false;
         try {
             EventMarker marker = EVENT_MARKER_GSON.fromJson(Files.readString(file), EventMarker.class);
             if (marker != null) {
                 ServerLevel level = server.overworld();
+                if (marker.dimension != null && !marker.dimension.isBlank()) {
+                    try {
+                        Identifier dimId = Identifier.tryParse(marker.dimension);
+                        if (dimId != null) {
+                            ServerLevel resolved = server.getLevel(
+                                    ResourceKey.create(Registries.DIMENSION, dimId));
+                            if (resolved != null) level = resolved;
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Keep overworld fallback for malformed legacy markers.
+                    }
+                }
                 HolderGetter<Block> blockLookup = server.registryAccess().lookupOrThrow(Registries.BLOCK);
                 int restoredBlocks = 0;
                 if (marker.blocks != null) {
-                    for (MarkerBlock block : marker.blocks) {
+                    List<MarkerBlock> orderedBlocks = new ArrayList<>(marker.blocks);
+                    orderedBlocks.sort(Comparator.comparingInt((MarkerBlock b) -> b == null ? 0 : b.y).reversed());
+                    List<MarkerBlock> blockEntities = new ArrayList<>();
+                    for (MarkerBlock block : orderedBlocks) {
                         if (block == null || block.state == null) continue;
                         BlockPos pos = new BlockPos(block.x, block.y, block.z);
                         level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
@@ -2549,17 +3156,52 @@ public class EventManager {
                             BlockState state = NbtUtils.readBlockState(blockLookup, tag);
                             level.setBlock(pos, state, CLEAR_FLAGS);
                             restoredBlocks++;
+                            if (block.blockEntity != null && !block.blockEntity.isBlank()) {
+                                blockEntities.add(block);
+                            }
                         } catch (Exception ignored) {
                             // Unknown/removed blocks are skipped, not fatal.
                         }
                     }
+                    for (MarkerBlock block : blockEntities) {
+                        BlockPos pos = new BlockPos(block.x, block.y, block.z);
+                        try {
+                            CompoundTag stateTag = TagParser.parseCompoundFully(block.state);
+                            BlockState state = NbtUtils.readBlockState(blockLookup, stateTag);
+                            CompoundTag beTag = TagParser.parseCompoundFully(block.blockEntity);
+                            BlockEntity be = BlockEntity.loadStatic(pos, state, beTag, level.registryAccess());
+                            if (be != null) level.setBlockEntity(be);
+                        } catch (Exception ignored) {
+                            // A broken block entity payload must not block cleanup.
+                        }
+                    }
                 }
                 int removedEntities = 0;
+                Set<UUID> seenEntityIds = new HashSet<>();
+                if (marker.entities != null) {
+                    for (MarkerEntity tracked : marker.entities) {
+                        if (tracked == null || tracked.uuid == null) continue;
+                        try {
+                            UUID id = UUID.fromString(tracked.uuid);
+                            if (!seenEntityIds.add(id)) continue;
+                            level.getChunk(tracked.chunkX, tracked.chunkZ);
+                            var entity = level.getEntity(id);
+                            if (entity != null) {
+                                entity.discard();
+                                removedEntities++;
+                            }
+                        } catch (IllegalArgumentException ignored) {
+                            // Ignore malformed UUID entries.
+                        }
+                    }
+                }
                 if (marker.entityUuids != null) {
                     for (String raw : marker.entityUuids) {
                         if (raw == null) continue;
                         try {
-                            var entity = level.getEntity(UUID.fromString(raw));
+                            UUID id = UUID.fromString(raw);
+                            if (!seenEntityIds.add(id)) continue;
+                            var entity = level.getEntity(id);
                             if (entity != null) {
                                 entity.discard();
                                 removedEntities++;
@@ -2573,9 +3215,12 @@ public class EventManager {
                         "[Relicbound] Cleaned up crashed event '{}': restored {} block(s), removed {} event entit(ies)",
                         marker.event, restoredBlocks, removedEntities);
             }
+            completed = true;
         } catch (Exception e) {
             RelicboundMod.LOGGER.warn("[Relicbound] Failed to read event crash marker: {}", e.getMessage());
-        } finally {
+        }
+        // Delete the crash marker only after cleanup completed successfully.
+        if (completed) {
             deleteFile(file);
         }
     }
@@ -2619,24 +3264,292 @@ public class EventManager {
     }
 
     private BlockPos pickSafeSurfacePos(ServerLevel level) {
+        return pickSafeSurfacePos(level, 2, 2, 1);
+    }
+
+    private BlockPos pickSafeSurfacePos(ServerLevel level, int radiusXZ, int up, int down) {
+        if (level == null) return BlockPos.ZERO;
         RelicboundConfig cfg = RelicboundMod.CONFIG;
-        for (int attempt = 0; attempt < 40; attempt++) {
+        int minR = Math.max(1, cfg.minEventRadius);
+        int maxR = Math.max(minR + 1, cfg.maxEventRadius);
+        // Bound force-loaded chunk probes in every fallback pass. Searching an
+        // ocean or fully claimed ring across hundreds of fresh chunks can
+        // exhaust server heap memory while an event is starting.
+        Set<Long> probedChunks = new HashSet<>();
+        int maxProbedChunks = 32;
+        for (int attempt = 0; attempt < 100; attempt++) {
             double angle = random.nextDouble() * Math.PI * 2;
-            int dist = cfg.minEventRadius + random.nextInt(Math.max(1, cfg.maxEventRadius - cfg.minEventRadius));
+            int dist = minR + random.nextInt(maxR - minR);
             int x = (int) (Math.cos(angle) * dist);
             int z = (int) (Math.sin(angle) * dist);
-            // Force-load chunk so Heightmap returns true Overworld surface (never caves!)
-            level.getChunk(x >> 4, z >> 4);
-            int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-            BlockPos pos = new BlockPos(x, y, z);
-            if (y > 60 && level.canSeeSky(pos) && !level.getFluidState(pos.below()).isSource() && level.getBlockState(pos.below()).isSolid()) {
+            if (!claimSurfaceProbe(probedChunks, x, z, maxProbedChunks)) break;
+            BlockPos pos = surfaceCandidate(level, x, z);
+            if (pos != null && isSafeEventFootprint(level, pos, radiusXZ, down, up)) {
                 return pos;
             }
         }
-        BlockPos sp = BlockPos.ZERO;
-        level.getChunk(sp.getX() >> 4, sp.getZ() >> 4);
-        int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, sp.getX(), sp.getZ());
-        return new BlockPos(sp.getX(), Math.max(64, y), sp.getZ());
+        // Widen the search if the configured ring is claimed or occupied.
+        for (int attempt = 0; attempt < 240; attempt++) {
+            double angle = random.nextDouble() * Math.PI * 2;
+            int dist = maxR + attempt * 17 + random.nextInt(64);
+            int x = (int) (Math.cos(angle) * dist);
+            int z = (int) (Math.sin(angle) * dist);
+            if (!claimSurfaceProbe(probedChunks, x, z, maxProbedChunks)) break;
+            BlockPos pos = surfaceCandidate(level, x, z);
+            if (pos != null && isSafeEventFootprint(level, pos, radiusXZ, down, up)) {
+                return pos;
+            }
+        }
+        RelicboundMod.LOGGER.warn("[Relicbound] No safe event position found near configured radius; widening search");
+        for (int attempt = 0; attempt < 500; attempt++) {
+            int x = random.nextInt(20001) - 10000;
+            int z = random.nextInt(20001) - 10000;
+            if (!claimSurfaceProbe(probedChunks, x, z, maxProbedChunks)) break;
+            BlockPos pos = surfaceCandidate(level, x, z);
+            if (pos != null && isSafeEventFootprint(level, pos, radiusXZ, down, up)) {
+                return pos;
+            }
+        }
+        // Extremely degenerate world (fully claimed): pick a surfaced point
+        // away from spawn as last resort rather than placing at spawn.
+        BlockPos spawn = level.getRespawnData() != null ? level.getRespawnData().pos() : BlockPos.ZERO;
+        for (int i = 1; i <= 64; i++) {
+            int x = spawn.getX() + 256 + i * 16;
+            int z = spawn.getZ() + 256;
+            if (!claimSurfaceProbe(probedChunks, x, z, maxProbedChunks)) break;
+            BlockPos pos = surfaceCandidate(level, x, z);
+            if (pos != null) return pos;
+        }
+        level.getChunk(256 >> 4, 256 >> 4);
+        int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, 256, 256);
+        return new BlockPos(256, Math.max(64, y), 256);
+    }
+
+    /** True when this chunk coordinate may be force-loaded within the budget. */
+    private static boolean claimSurfaceProbe(Set<Long> probedChunks, int x, int z, int limit) {
+        int chunkX = x >> 4;
+        int chunkZ = z >> 4;
+        long key = ((long) chunkX << 32) ^ (chunkZ & 0xffffffffL);
+        if (probedChunks.contains(key)) return true;
+        if (probedChunks.size() >= limit) return false;
+        probedChunks.add(key);
+        return true;
+    }
+
+    private static BlockPos surfaceCandidate(ServerLevel level, int x, int z) {
+        if (level == null) return null;
+        // Force-load chunk so Heightmap returns the true Overworld surface.
+        level.getChunk(x >> 4, z >> 4);
+        int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+        BlockPos pos = new BlockPos(x, y, z);
+        if (y > 60 && level.canSeeSky(pos)
+                && !level.getFluidState(pos.below()).isSource()
+                && level.getBlockState(pos.below()).isSolid()) {
+            return pos;
+        }
+        return null;
+    }
+
+    /**
+     * Verifies the whole footprint an event will touch: away from world spawn,
+     * not in an OPAC claim, duel arena slot or tournament plot, and no
+     * existing BlockEntity will be overwritten.
+     */
+    private boolean isSafeEventFootprint(ServerLevel level, BlockPos center,
+                                         int radiusXZ, int down, int up) {
+        if (level == null || center == null) return false;
+        if (isNearWorldSpawn(level, center)) return false;
+        for (int dx = -radiusXZ; dx <= radiusXZ; dx++) {
+            for (int dz = -radiusXZ; dz <= radiusXZ; dz++) {
+                int x = center.getX() + dx;
+                int z = center.getZ() + dz;
+                BlockPos column = new BlockPos(x, center.getY(), z);
+                if (isInsideOpacClaim(level, column)) return false;
+                for (int dy = -down; dy <= up; dy++) {
+                    BlockPos pos = new BlockPos(x, center.getY() + dy, z);
+                    if (isInsideActiveDuelSlot(level, pos)) return false;
+                    if (isInsideTournamentProtected(level, pos)) return false;
+                    level.getChunk(x >> 4, z >> 4);
+                    if (level.getBlockEntity(pos) != null) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean isNearWorldSpawn(ServerLevel level, BlockPos pos) {
+        MinecraftServer server = level.getServer();
+        if (server == null) return false;
+        ServerLevel overworld = server.overworld();
+        if (overworld == null || !Level.OVERWORLD.equals(level.dimension())) return false;
+        BlockPos spawn = overworld.getRespawnData().pos();
+        double dx = (pos.getX() + 0.5) - (spawn.getX() + 0.5);
+        double dz = (pos.getZ() + 0.5) - (spawn.getZ() + 0.5);
+        return dx * dx + dz * dz <= EVENT_SPAWN_CLEAR_RADIUS * EVENT_SPAWN_CLEAR_RADIUS;
+    }
+
+    private static boolean isInsideActiveDuelSlot(ServerLevel level, BlockPos pos) {
+        if (RelicboundMod.DUELS == null || level == null || pos == null) return false;
+        try {
+            var slot = RelicboundMod.DUELS.arenas.findSlotContaining(pos);
+            if (slot == null) return false;
+            return slot.level == null || slot.level.dimension().equals(level.dimension());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isInsideTournamentProtected(ServerLevel level, BlockPos pos) {
+        if (RelicboundMod.TOURNAMENTS == null || level == null || pos == null) return false;
+        try {
+            if (RelicboundMod.TOURNAMENTS.isBuildProtectedBlock(level, pos)) return true;
+            if (RelicboundMod.TOURNAMENTS.isPvpArenaProtectedBlock(level, pos)) return true;
+            if (RelicboundMod.TOURNAMENTS.isBuildExplosionProtected(level, Vec3.atCenterOf(pos))) return true;
+            if (RelicboundMod.TOURNAMENTS.isActive() && Level.OVERWORLD.equals(level.dimension())) {
+                BlockPos origin = RelicboundMod.TOURNAMENTS.getActiveArenaOrigin();
+                var size = RelicboundMod.TOURNAMENTS.getActiveArenaSize();
+                if (origin != null && size != null) {
+                    int minX = origin.getX();
+                    int minY = origin.getY();
+                    int minZ = origin.getZ();
+                    if (pos.getX() >= minX && pos.getX() < minX + size.getX()
+                            && pos.getY() >= minY && pos.getY() < minY + size.getY()
+                            && pos.getZ() >= minZ && pos.getZ() < minZ + size.getZ()) {
+                        return true;
+                    }
+                }
+                if (RelicboundMod.TOURNAMENTS.hasPlacedArena()) {
+                    BlockPos arenaOrigin = RelicboundMod.TOURNAMENTS.getArenaOrigin();
+                    if (arenaOrigin != null
+                            && Math.abs(pos.getX() - arenaOrigin.getX()) <= 48
+                            && Math.abs(pos.getZ() - arenaOrigin.getZ()) <= 48
+                            && Math.abs(pos.getY() - arenaOrigin.getY()) <= 48) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Optional safety: never crash event startup on tournament queries.
+        }
+        return false;
+    }
+
+    private static boolean bindOpacClaims() {
+        if (opacClaimsBindAttempted) return opacClaimsBound;
+        synchronized (EventManager.class) {
+            if (opacClaimsBindAttempted) return opacClaimsBound;
+            opacClaimsBindAttempted = true;
+            try {
+                ClassLoader loader = EventManager.class.getClassLoader();
+                Class<?> api = Class.forName("xaero.pac.common.server.api.OpenPACServerAPI", false, loader);
+                opacApiGetClaims = api.getMethod("get", MinecraftServer.class);
+                opacGetServerClaimsManager = api.getMethod("getServerClaimsManager");
+                Class<?> claims = Class.forName(
+                        "xaero.pac.common.server.claims.api.IServerClaimsManagerAPI", false, loader);
+                opacClaimsGet = claims.getMethod("get", Identifier.class, int.class, int.class);
+                opacClaimsBound = true;
+            } catch (Throwable t) {
+                opacClaimsBound = false;
+            }
+        }
+        return opacClaimsBound;
+    }
+
+    private static boolean isInsideOpacClaim(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return false;
+        if (!FabricLoader.getInstance().isModLoaded("openpartiesandclaims")) return false;
+        if (!bindOpacClaims()) return true; // fail closed when OPAC is loaded
+        try {
+            MinecraftServer server = level.getServer();
+            if (server == null) return true;
+            Object api = opacApiGetClaims.invoke(null, server);
+            if (api == null) return true;
+            Object claims = opacGetServerClaimsManager.invoke(api);
+            if (claims == null) return true;
+            Object claim = opacClaimsGet.invoke(claims, level.dimension().identifier(),
+                    pos.getX() >> 4, pos.getZ() >> 4);
+            return claim != null;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static boolean bindOpacParty() {
+        if (opacPartyBindAttempted) return opacPartyBound;
+        synchronized (EventManager.class) {
+            if (opacPartyBindAttempted) return opacPartyBound;
+            opacPartyBindAttempted = true;
+            try {
+                ClassLoader loader = EventManager.class.getClassLoader();
+                Class<?> api = Class.forName("xaero.pac.common.server.api.OpenPACServerAPI", false, loader);
+                opacApiGetParty = api.getMethod("get", MinecraftServer.class);
+                opacGetPartyManager = api.getMethod("getPartyManager");
+                Class<?> manager = Class.forName(
+                        "xaero.pac.common.server.parties.party.api.IPartyManagerAPI", false, loader);
+                opacGetPartyByMember = manager.getMethod("getPartyByMember", UUID.class);
+                Class<?> party = Class.forName(
+                        "xaero.pac.common.server.parties.party.api.IServerPartyAPI", false, loader);
+                opacPartyGetId = party.getMethod("getId");
+                opacPartyBound = true;
+            } catch (Throwable t) {
+                opacPartyBound = false;
+            }
+        }
+        return opacPartyBound;
+    }
+
+    private static UUID opacPartyId(MinecraftServer server, UUID playerId) {
+        if (server == null || playerId == null) return null;
+        if (!FabricLoader.getInstance().isModLoaded("openpartiesandclaims")) return null;
+        if (!bindOpacParty()) return null;
+        try {
+            Object api = opacApiGetParty.invoke(null, server);
+            if (api == null) return null;
+            Object manager = opacGetPartyManager.invoke(api);
+            if (manager == null) return null;
+            Object party = opacGetPartyByMember.invoke(manager, playerId);
+            if (party == null) return null;
+            Object id = opacPartyGetId.invoke(party);
+            return id instanceof UUID uuid ? uuid : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private String eventGroupKey(MinecraftServer server, ServerPlayer player) {
+        if (player == null) return null;
+        UUID opacParty = opacPartyId(server, player.getUUID());
+        if (opacParty != null) return "opac:" + opacParty;
+        if (RelicboundMod.DUELS != null) {
+            try {
+                var duelParty = RelicboundMod.DUELS.parties.getParty(player.getUUID());
+                if (duelParty != null && duelParty.leader != null) {
+                    return "duelparty:" + duelParty.leader;
+                }
+            } catch (Throwable ignored) {
+                // Ignore optional party query failures.
+            }
+        }
+        PlayerTeam team = player.getTeam();
+        if (team != null && !BLACKOUT_TEAM.equals(team.getName())) {
+            return "team:" + team.getName();
+        }
+        return null;
+    }
+
+    /**
+     * When any online players are in a party/team, auto-events need at least
+     * two distinct groups so a single clan plus solos cannot farm events alone.
+     */
+    private boolean hasFairAutoEventGroups(MinecraftServer server) {
+        if (server == null) return false;
+        Set<String> groups = new HashSet<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (!isEligible(p)) continue;
+            String key = eventGroupKey(server, p);
+            if (key != null) groups.add(key);
+        }
+        return groups.isEmpty() || groups.size() >= 2;
     }
 
     private void giveOrDrop(ServerPlayer p, ItemStack stack) {

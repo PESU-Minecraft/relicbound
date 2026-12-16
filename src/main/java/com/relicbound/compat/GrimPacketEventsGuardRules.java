@@ -1,5 +1,6 @@
 package com.relicbound.compat;
 
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.Set;
@@ -51,12 +52,32 @@ public final class GrimPacketEventsGuardRules {
      * entity type, particle type, data component type).</p>
      */
     private static final String[] MODDED_DECODE_TOKENS = {
-            "registry",
-            "unknown",
-            "mapped",
+            // Unresolved registry / item / block / particle lookups only. Bare
+            // words like "unknown", "missing", "mapped" or "registry" used to
+            // swallow genuinely malformed protocol errors, so every token below
+            // is tied to a concrete registry/item/block/particle failure phrase.
+            "can't resolve",
+            "cannot resolve",
+            "unable to resolve",
+            "unmapped",
+            "unknown registry entry",
+            "unknown registry key",
+            "unknown registry id",
+            "missing registry entry",
+            "no item type mapped",
+            "no block type mapped",
+            "no particle type mapped",
+            "no entity type mapped",
+            "itemtypes.getmapped",
+            "statetypes.getmapped",
+            "blockstatetypes.getmapped",
+            "particlestypes.getmapped",
+            "getmappedbyid",
             "resolve #",                 // IRegistry.getByIdOrThrow: "Can't resolve #<id> (<ver>) in '<registry>'"
             "in 'minecraft:item'",
             "in 'minecraft:block'",
+            "in 'minecraft:block_state'",
+            "in 'minecraft:block_entity_type'",
             "in 'minecraft:entity_type'",
             "in 'minecraft:enchantment'",
             "in 'minecraft:particle_type'",
@@ -65,13 +86,12 @@ public final class GrimPacketEventsGuardRules {
             "in 'minecraft:mob_effect'",
             "in 'minecraft:sound_event'",
             "in 'minecraft:painting_variant'",
+            "syncedtags.getblocks",
             "failed to encode itemstack", // GrimAC Fabric*ConversionUtil
-            "itemtype",
-            "statetype",
-            "particlestype",
-            "particle_type",
-            "missing",
-            "empty item stack template"
+            "empty item stack template",
+            "nbtcodecexception",
+            "betterend:amber_sphere",
+            "relicbound:"
     };
 
     /**
@@ -208,6 +228,7 @@ public final class GrimPacketEventsGuardRules {
     private static final ConcurrentHashMap<Class<?>, Method> READER_INDEX_SETTERS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, Method> LAST_USED_WRAPPER_METHODS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Class<?>, Method> IS_EMPTY_METHODS = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Class<?>, Method> FROM_FABRIC_ITEM_STACK_METHODS = new ConcurrentHashMap<>();
     private static final Set<String> LOGGED_FAILURES = ConcurrentHashMap.newKeySet();
     /** One vanilla inventory resync request per player per second at most. */
     private static final long VANILLA_RESYNC_THROTTLE_MS = 1000L;
@@ -587,6 +608,33 @@ public final class GrimPacketEventsGuardRules {
             return method == null ? null : method.invoke(target);
         } catch (ReflectiveOperationException | RuntimeException e) {
             return null;
+        }
+    }
+
+    /**
+     * Invokes GrimAC's {@code IFabricConversionUtil.fromFabricItemStack(Object)}
+     * reflectively for the {@code readContents} redirect. The returned object is
+     * a PacketEvents {@code ItemStack} (kept as {@link Object} so the rules
+     * stay free of PacketEvents compile-time types).
+     */
+    public static Object invokeFabricItemStackConversion(Object conversionUtil, Object nativeStack) {
+        if (conversionUtil == null) return null;
+        try {
+            Method method = FROM_FABRIC_ITEM_STACK_METHODS.computeIfAbsent(
+                    conversionUtil.getClass(),
+                    type -> findMethod(type, "fromFabricItemStack", 1));
+            return method.invoke(conversionUtil, nativeStack);
+        } catch (InvocationTargetException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error error) throw error;
+            throw new IllegalStateException(
+                    "relicbound: fromFabricItemStack failed", cause);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(
+                    "relicbound: cannot invoke fromFabricItemStack", e);
+        } catch (RuntimeException e) {
+            throw e;
         }
     }
 }

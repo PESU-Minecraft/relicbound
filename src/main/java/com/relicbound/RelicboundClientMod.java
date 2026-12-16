@@ -24,6 +24,8 @@ import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
@@ -37,6 +39,8 @@ import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.item.ItemStack;
@@ -46,6 +50,11 @@ import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.InputStream;
+import java.nio.file.FileVisitOption;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -83,6 +92,22 @@ public class RelicboundClientMod implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        // Drop cached block-preview textures whenever textures/atlases reload
+        // (F3+T or resource-pack changes) so no stale image data survives.
+        ResourceManagerHelper.get(PackType.CLIENT_RESOURCES).registerReloadListener(
+                new SimpleSynchronousResourceReloadListener() {
+                    @Override
+                    public Identifier getFabricId() {
+                        return Identifier.fromNamespaceAndPath(
+                                RelicboundMod.MOD_ID, "architect_texture_cache");
+                    }
+
+                    @Override
+                    public void onResourceManagerReload(ResourceManager resourceManager) {
+                        ArchitectScreen.invalidateTextureCache();
+                    }
+                });
+
         relicActionKey = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.relicbound.relic_action", GLFW.GLFW_KEY_R, KeyMapping.Category.GAMEPLAY));
         openQuestsKey = KeyMappingHelper.registerKeyMapping(
@@ -111,7 +136,7 @@ public class RelicboundClientMod implements ClientModInitializer {
 
         ClientPlayNetworking.registerGlobalReceiver(QuestSyncPayload.TYPE, (payload, context) -> {
             context.client().execute(() -> {
-                QuestScreen.updateEntries(payload.entries());
+                QuestScreen.updateEntries(payload.entries(), payload.dailyResetIn());
                 Minecraft mc = context.client();
                 if (payload.open()) {
                     if (mc.gui.screen() instanceof QuestScreen qs) {
@@ -167,11 +192,16 @@ public class RelicboundClientMod implements ClientModInitializer {
         });
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            // Clear every piece of per-server client state so rejoining a
+            // different server or singleplayer world never shows stale data.
             currentHud = emptyHud();
             previousEventKind = "";
-            ArchitectClientState.set(ArchitectSyncPayload.empty());
             wasJumpDown = false;
             canDoubleJump = false;
+            releasedInAir = false;
+            QuestScreen.clearCache();
+            ArchitectClientState.reset();
+            ArchitectScreen.invalidateTextureCache();
             resetModCheckHandshake();
         });
 
@@ -600,46 +630,68 @@ public class RelicboundClientMod implements ClientModInitializer {
             List<String> found = new ArrayList<>();
             List<String> foundOwners = new ArrayList<>();
             List<String> foundNames = new ArrayList<>();
-            if (java.nio.file.Files.isDirectory(modsDir)) {
+            byte[] hashBuffer = new byte[65536];
+            if (Files.isDirectory(modsDir)) {
                 // Recurse into mods/<subdir>/ too: a cheat JAR dropped one folder
                 // down used to be invisible to the hash list and thus bypassed
-                // the strict JAR-hash allowlist entirely. Bounded at 8 levels.
-                try (var stream = java.nio.file.Files.walk(modsDir, 8)) {
-                    stream.filter(p -> java.nio.file.Files.isRegularFile(p)
-                                    && p.getFileName().toString().toLowerCase(java.util.Locale.ROOT)
-                                    .endsWith(".jar"))
-                            .forEach(p -> {
-                                try {
-                                    java.nio.file.Path normalized = normalizeJarPath(p);
-                                    Set<String> owners = pathToModIds.get(normalized);
-                                    String owner = owners == null || owners.isEmpty()
-                                            ? "" : String.join(",", owners);
-                                    long size = java.nio.file.Files.size(p);
-                                    long mtime = java.nio.file.Files.getLastModifiedTime(p).toMillis();
-                                    String key = normalized.toString();
-                                    String fileName = p.getFileName().toString();
-                                    JarHash cached = JAR_HASH_CACHE.get(key);
-                                    if (cached != null && cached.size() == size && cached.mtime() == mtime) {
-                                        found.add(cached.hash());
-                                        foundOwners.add(owner);
-                                        foundNames.add(fileName);
-                                        return;
-                                    }
-                                    var md = java.security.MessageDigest.getInstance("SHA-256");
-                                    byte[] bytes = java.nio.file.Files.readAllBytes(p);
-                                    byte[] digest = md.digest(bytes);
-                                    StringBuilder sb = new StringBuilder();
-                                    for (byte b : digest) sb.append(String.format("%02x", b));
-                                    String hash = sb.toString();
-                                    JAR_HASH_CACHE.put(key, new JarHash(size, mtime, hash));
-                                    found.add(hash);
-                                    foundOwners.add(owner);
-                                    foundNames.add(fileName);
-                                } catch (Exception e) {
-                                    LOGGER.warn("[AntiCheat] Could not hash client mod JAR {}: {}",
-                                            p.getFileName(), e.toString());
+                // the strict JAR-hash allowlist entirely. Bounded at 8 levels,
+                // following symlinked folders/files while isolating bad entries.
+                try (var stream = Files.walk(modsDir, 8, FileVisitOption.FOLLOW_LINKS)) {
+                    var iterator = stream.iterator();
+                    while (true) {
+                        Path p;
+                        try {
+                            if (!iterator.hasNext()) break;
+                            p = iterator.next();
+                        } catch (RuntimeException e) {
+                            // UncheckedIOException from a broken symlink / unreadable
+                            // subtree aborts the rest of this walk; log and bail cleanly.
+                            LOGGER.warn("[AntiCheat] Aborted client mods directory walk {}: {}",
+                                    modsDir, e.toString());
+                            break;
+                        }
+                        if (p == null) continue;
+                        try {
+                            Path fileNamePath = p.getFileName();
+                            String fileName = fileNamePath == null ? "" : fileNamePath.toString();
+                            if (!Files.isRegularFile(p)
+                                    || !fileName.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+                                continue;
+                            }
+                            Path normalized = normalizeJarPath(p);
+                            Set<String> owners = pathToModIds.get(normalized);
+                            String owner = owners == null || owners.isEmpty()
+                                    ? "" : String.join(",", owners);
+                            long size = Files.size(p);
+                            long mtime = Files.getLastModifiedTime(p).toMillis();
+                            String key = normalized.toString();
+                            JarHash cached = JAR_HASH_CACHE.get(key);
+                            if (cached != null && cached.size() == size && cached.mtime() == mtime) {
+                                found.add(cached.hash());
+                                foundOwners.add(owner);
+                                foundNames.add(fileName);
+                                continue;
+                            }
+                            MessageDigest md = MessageDigest.getInstance("SHA-256");
+                            try (InputStream in = Files.newInputStream(p)) {
+                                int read;
+                                while ((read = in.read(hashBuffer)) != -1) {
+                                    if (read > 0) md.update(hashBuffer, 0, read);
                                 }
-                            });
+                            }
+                            byte[] digest = md.digest();
+                            StringBuilder sb = new StringBuilder(digest.length * 2);
+                            for (byte b : digest) sb.append(String.format("%02x", b));
+                            String hash = sb.toString();
+                            JAR_HASH_CACHE.put(key, new JarHash(size, mtime, hash));
+                            found.add(hash);
+                            foundOwners.add(owner);
+                            foundNames.add(fileName);
+                        } catch (Exception e) {
+                            LOGGER.warn("[AntiCheat] Could not hash client mod JAR {}: {}",
+                                    p.getFileName(), e.toString());
+                        }
+                    }
                 } catch (Exception e) {
                     LOGGER.warn("[AntiCheat] Could not walk client mods directory {}: {}",
                             modsDir, e.toString());

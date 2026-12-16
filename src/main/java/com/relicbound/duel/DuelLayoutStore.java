@@ -94,7 +94,10 @@ public class DuelLayoutStore {
         if (normalized.isBlank()) return;
         layouts.computeIfAbsent(playerId, ignored -> new LinkedHashMap<>())
                 .put(normalized, perm.clone());
-        save(server);
+        if (!JsonSaveQueue.writeNowChecked(path(server), GSON.toJson(layouts))) {
+            RelicboundMod.LOGGER.error("[Duel] Could not write duel layout for {} kit {}",
+                    playerId, normalized);
+        }
     }
 
     public synchronized void resetLayout(MinecraftServer server, UUID playerId, String kitId) {

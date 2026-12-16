@@ -10,7 +10,9 @@ import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.SoulreaperBowItem;
 import com.relicbound.tournament.TournamentManager;
 import com.relicbound.util.OpacPartyCompat;
+import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.RelicTuning;
+import com.relicbound.util.SessionLock;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.fabricmc.loader.api.FabricLoader;
@@ -313,6 +315,23 @@ public class WeaponEcosystemPlaytestGameTest {
                             + (beforeFront - z.getHealth()));
             helper.assertTrue(!phantom.chatContains("Shadow Strike!"),
                     "front hit must not announce Shadow Strike");
+
+            // 0%-charge spam click must be rejected by the shared charge gate
+            // before any Shadow Strike token can be created or consumed.
+            f.place(phantom, behind, 0f, 0f);
+            phantom.clearMessages();
+            phantom.player.zeroCharge();
+            RelicboundMod.RELICS.onAttackEntity(phantom.player, f.level,
+                    InteractionHand.MAIN_HAND, z);
+            z.invulnerableTime = 0;
+            float beforeZero = z.getHealth();
+            z.hurtServer(f.level, f.level.damageSources().playerAttack(phantom.player), 1.0f);
+            helper.assertTrue(!phantom.chatContains("Shadow Strike!"),
+                    "0%-charge melee must not trigger Shadow Strike");
+            helper.assertTrue(Math.abs((beforeZero - z.getHealth()) - 1.0f) < 0.15f,
+                    "0%-charge hit must only deal the base 1.0 swing, dropped "
+                            + (beforeZero - z.getHealth()));
+            phantom.player.fillAttack();
             z.discard();
             f.remove(phantom);
 
@@ -432,7 +451,7 @@ public class WeaponEcosystemPlaytestGameTest {
             f.remove(enemyDawn);
             inShrine.discard();
 
-            // Mythic Phantom: +4.5 Shadow Strike, 6t Judgement Slash (2.5b,
+            // Mythic Phantom: +4.0 Shadow Strike, 6t Judgement Slash (2.5b,
             // 4.0 AP), and a 3s Cut Scar (1.0 AP) left by Snapback.
             Bot myth = f.botWithRelic("phmy", RelicType.PHANTOM_BLADE, true);
             Vec3 mTargetPos = p.add(-8, 0, 0);
@@ -559,17 +578,22 @@ public class WeaponEcosystemPlaytestGameTest {
             f.remove(b);
             f.remove(v);
 
-            // Mythic Cinder primes at 2 hits and blasts for 4.5.
+            // Mythic Cinder uses the same 3-hit threshold as base and blasts for 4.5.
             Bot ma = f.botWithRelic("bfmy", RelicType.BLOODFANG_MACE, true);
             Zombie mz = f.zombie(p.add(0, 0, 2.0), 100f, 100f, 0f);
             f.place(ma, p, 0f, 0f);
             f.melee(ma, mz);
-            helper.assertTrue(ma.chatContains("Cinder 1/2"), "Mythic Cinder threshold is 2");
+            helper.assertTrue(ma.chatContains("Cinder 1/3"), "Mythic Cinder threshold is 3");
+            sleepMillis(430);
+            f.advance(9);
+            f.melee(ma, mz);
+            helper.assertTrue(ma.chatContains("Cinder 2/3"),
+                    "second Mythic hit must apply Cinder 2/3");
             sleepMillis(430);
             f.advance(9);
             f.melee(ma, mz);
             helper.assertTrue(ma.chatContains("Cinder primed"),
-                    "second Mythic hit must prime the Cinder fuse");
+                    "third Mythic hit must prime the Cinder fuse");
             float beforeMythFuse = mz.getHealth();
             f.advance(6);
             helper.assertTrue(Math.abs((beforeMythFuse - mz.getHealth()) - 4.5f) < 0.05f,
@@ -1296,18 +1320,28 @@ public class WeaponEcosystemPlaytestGameTest {
             f.level.setBlockAndUpdate(feet, Blocks.COBWEB.defaultBlockState());
             jc.clearMessages();
             Vec3 beforeSnare = jc.player.position();
+            long cdBeforeCobweb = f.cooldown(jc, RelicType.WHISPERWIND.ability2CooldownKey);
             f.pressR(jc);
             helper.assertTrue(jc.chatContains("Rooted — cannot zip!"),
                     "cobweb must block starting a zip");
             helper.assertTrue(jc.player.position().distanceTo(beforeSnare) < 0.01,
                     "cobweb-blocked zip must not move the caster");
+            long cdAfterCobweb = f.cooldown(jc, RelicType.WHISPERWIND.ability2CooldownKey);
+            helper.assertTrue(cdBeforeCobweb - cdAfterCobweb <= 1,
+                    "cobweb-blocked zip must not refund 50% of the cooldown, before "
+                            + cdBeforeCobweb + " after " + cdAfterCobweb);
             f.level.setBlockAndUpdate(feet, Blocks.AIR.defaultBlockState());
             jc.player.addEffect(new MobEffectInstance(MobEffects.SLOWNESS, 100, 1,
                     false, false, true));
             jc.clearMessages();
+            long cdBeforeSlowness = f.cooldown(jc, RelicType.WHISPERWIND.ability2CooldownKey);
             f.pressR(jc);
             helper.assertTrue(jc.chatContains("Rooted — cannot zip!"),
                     "Slowness II snare must block starting a zip");
+            long cdAfterSlowness = f.cooldown(jc, RelicType.WHISPERWIND.ability2CooldownKey);
+            helper.assertTrue(cdBeforeSlowness - cdAfterSlowness <= 1,
+                    "Slowness-blocked zip must not refund 50% of the cooldown, before "
+                            + cdBeforeSlowness + " after " + cdAfterSlowness);
             jc.player.removeEffect(MobEffects.SLOWNESS);
             jc.clearMessages();
             f.pressR(jc);
@@ -1329,9 +1363,9 @@ public class WeaponEcosystemPlaytestGameTest {
                     "interrupted zip must clear phased state");
             long cdAfterInterrupt = f.cooldown(jc, RelicType.WHISPERWIND.ability2CooldownKey);
             helper.assertTrue(cdAfterInterrupt < cdBeforeInterrupt
-                            && cdAfterInterrupt >= 2 && cdAfterInterrupt <= 3,
-                    "zip interrupt must refund 50% of the ~5s remaining, before " + cdBeforeInterrupt
-                            + " after " + cdAfterInterrupt);
+                            && cdAfterInterrupt >= 4 && cdAfterInterrupt <= 5,
+                    "zip interrupt must refund 50% of the ~9-10s remaining, before "
+                            + cdBeforeInterrupt + " after " + cdAfterInterrupt);
             f.level.setBlockAndUpdate(BlockPos.containing(p).offset(0, 1, 8),
                     Blocks.AIR.defaultBlockState());
             f.remove(jc);
@@ -1366,18 +1400,18 @@ public class WeaponEcosystemPlaytestGameTest {
             f.advance(1);
             zClose.discard();
 
-            // Base threshold 25%: 0-stack Execute deals 2.5 AP after the hit.
+            // Base threshold 25%: 0-stack Execute adds 2.5 AP on the confirmed hit.
             Zombie zBase = f.zombie(p.add(0, 0, 1.5), 100f, 24f, 0f);
             f.advance(9);
             b.clearMessages();
+            float beforeBaseHit = zBase.getHealth();
             f.melee(b, zBase);
-            float beforeBaseExec = zBase.getHealth();
             f.advance(1);
             helper.assertTrue(b.chatContains("Harvest Execute!"),
                     "24% HP at 0 stacks must trigger Harvest Execute");
-            helper.assertTrue(Math.abs((beforeBaseExec - zBase.getHealth()) - 2.5f) < 0.05f,
-                    "0-stack Execute must deal 2.5 AP, dropped "
-                            + (beforeBaseExec - zBase.getHealth()));
+            helper.assertTrue(Math.abs((beforeBaseHit - zBase.getHealth()) - 3.5f) < 0.05f,
+                    "0-stack Execute must add 2.5 AP to the 1.0 base swing (3.5 total), dropped "
+                            + (beforeBaseHit - zBase.getHealth()));
             zBase.discard();
 
             // 3 Blight stacks raise threshold to 37% and deal 5.5 AP.
@@ -1393,14 +1427,14 @@ public class WeaponEcosystemPlaytestGameTest {
             zStack.setHealth(30f);
             f.advance(9);
             b.clearMessages();
+            float beforeStackHit = zStack.getHealth();
             f.melee(b, zStack);
-            float beforeStackExec = zStack.getHealth();
             f.advance(1);
             helper.assertTrue(b.chatContains("Harvest Execute!"),
                     "30% HP with 3 Blight stacks must execute at the 37% threshold");
-            helper.assertTrue(Math.abs((beforeStackExec - zStack.getHealth()) - 5.5f) < 0.05f,
-                    "3-stack Harvest Execute must deal 5.5 AP, dropped "
-                            + (beforeStackExec - zStack.getHealth()));
+            helper.assertTrue(Math.abs((beforeStackHit - zStack.getHealth()) - 6.5f) < 0.05f,
+                    "3-stack Harvest Execute must add 5.5 AP to the 1.0 base swing (6.5 total), dropped "
+                            + (beforeStackHit - zStack.getHealth()));
             zStack.discard();
 
             // 40% HP with 3 stacks must NOT execute (threshold capped at 37%).
@@ -1445,16 +1479,25 @@ public class WeaponEcosystemPlaytestGameTest {
                 f.advance(1);
             }
             f.placeMob(warden, p.add(-8, 0, 1.5));
+            // Measure a non-execute swing at 50% HP (above the 37% 3-stack threshold).
+            warden.setHealth((float) wMax * 0.5f);
+            warden.invulnerableTime = 0;
+            f.advance(9);
+            float baseBefore = warden.getHealth();
+            f.melee(bossBot, warden);
+            float baseDrop = baseBefore - warden.getHealth();
+            helper.assertTrue(baseDrop > 0f,
+                    "precondition: boss base swing must deal damage");
             warden.setHealth(170f); // 34% of 500 HP, under 37%
             warden.invulnerableTime = 0;
             f.advance(9);
             bossBot.clearMessages();
-            f.melee(bossBot, warden);
             float beforeBossExec = warden.getHealth();
+            f.melee(bossBot, warden);
             f.advance(1);
             helper.assertTrue(bossBot.chatContains("Harvest Execute!"),
                     "boss under 37% must trigger Harvest Execute");
-            float bossDrop = beforeBossExec - warden.getHealth();
+            float bossDrop = (beforeBossExec - warden.getHealth()) - baseDrop;
             helper.assertTrue(bossDrop > 0f && bossDrop <= 7.0f + 0.05f,
                     "boss execute must never exceed the 7.0 cap, dropped " + bossDrop);
             warden.discard();
@@ -1674,6 +1717,10 @@ public class WeaponEcosystemPlaytestGameTest {
             ServerLevel parkour = f.server.getLevel(TournamentManager.PARKOUR_DIMENSION);
             boolean hasParkourDimension = parkour != null;
 
+            helper.assertFalse(SessionLock.hasExclusiveSession(a.player),
+                    "player starts outside an exclusive session");
+            helper.assertFalse(SessionLock.isProtectedTemporaryInventory(a.player),
+                    "player starts with real inventory");
             helper.assertTrue(RelicboundMod.TEST_RANGE.enter(f.server, a.player),
                     "first player must enter the test range");
             helper.assertTrue(RelicboundMod.TEST_RANGE.enter(f.server, b.player),
@@ -1681,6 +1728,22 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertTrue(RelicboundMod.TEST_RANGE.isInTestRange(a.player)
                             && RelicboundMod.TEST_RANGE.isInTestRange(b.player),
                     "both players must be tracked as in-range");
+            helper.assertTrue(SessionLock.hasExclusiveSession(a.player),
+                    "test range must be an exclusive session");
+            helper.assertTrue(SessionLock.isProtectedTemporaryInventory(a.player),
+                    "test range inventory must be marked temporary");
+            helper.assertTrue("Test Range".equals(SessionLock.activeSessionName(a.player)),
+                    "active session label must be Test Range");
+            helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                            a.player, false, "a duel") != null,
+                    "test-range players must not enter another exclusive session");
+            helper.assertTrue(ProgressionGuard.shouldSuppressProgression(a.player),
+                    "test range must suppress vanilla progression");
+            helper.assertTrue(ProgressionGuard.isDropLocked(a.player),
+                    "test-range items must not be droppable");
+            helper.assertTrue(SessionLock.canEnterExclusiveSession(
+                            b.player, false, "kit editor") != null,
+                    "second test-range player must also be mutually excluded");
             if (hasParkourDimension) {
                 helper.assertTrue(a.player.level().dimension().equals(TournamentManager.PARKOUR_DIMENSION)
                                 && b.player.level().dimension().equals(TournamentManager.PARKOUR_DIMENSION),
@@ -1725,6 +1788,12 @@ public class WeaponEcosystemPlaytestGameTest {
             helper.assertFalse(RelicboundMod.TEST_RANGE.isInTestRange(a.player)
                             || RelicboundMod.TEST_RANGE.isInTestRange(b.player),
                     "players must no longer be tracked in-range after leaving");
+            helper.assertFalse(SessionLock.hasExclusiveSession(a.player),
+                    "leaving test range must release the exclusive session");
+            helper.assertFalse(SessionLock.isProtectedTemporaryInventory(a.player),
+                    "leaving test range must restore real inventory status");
+            helper.assertFalse(ProgressionGuard.shouldSuppressProgression(a.player),
+                    "leaving test range must stop suppressing progression");
             helper.assertTrue(a.player.level().equals(f.level)
                             && a.player.position().distanceTo(aHome) < 1.5,
                     "first player position must be restored");
@@ -2060,6 +2129,7 @@ public class WeaponEcosystemPlaytestGameTest {
         }
 
         void pressR(Bot bot) {
+            sleepMillis(170); // clear the 150ms relic-key anti-spam rate limit
             resetCombatFeedback();
             RelicboundMod.RELICS.handleArchitectAction(bot.player, "relic_key");
         }
@@ -2204,6 +2274,10 @@ public class WeaponEcosystemPlaytestGameTest {
 
         void fillAttack() {
             this.attackStrengthTicker = 200;
+        }
+
+        void zeroCharge() {
+            this.attackStrengthTicker = 0;
         }
 
         @Override

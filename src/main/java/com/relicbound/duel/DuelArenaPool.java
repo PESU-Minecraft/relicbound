@@ -1,5 +1,6 @@
 package com.relicbound.duel;
 
+import com.relicbound.RelicboundMod;
 import com.relicbound.util.JsonSaveQueue;
 import com.relicbound.util.GrimExemption;
 
@@ -26,10 +27,12 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
@@ -393,9 +396,19 @@ public class DuelArenaPool {
         slot.level = level;
         if (live.worldBound) {
             slot.pastedStructureSignature = DuelArenaSlot.signatureOf(live);
-        } else if (!pasteArena(level, slot)) {
-            LOGGER.warn("[Duels] Could not paste arena {} into slot {}", live.id, index);
-            return null;
+            captureBaseline(level, slot,
+                    new BlockPos(slot.combatMinX(), slot.combatMinY(), slot.combatMinZ()),
+                    new BlockPos(slot.combatMaxX(), slot.combatMaxY(), slot.combatMaxZ()));
+        } else {
+            // Put the slot in the array before pasting so the crash marker can
+            // include its pre-existing blocks before clearVolume() destroys them.
+            slots[index] = slot;
+            if (!pasteArena(level, slot)) {
+                slots[index] = null;
+                saveMarker(level);
+                LOGGER.warn("[Duels] Could not paste arena {} into slot {}", live.id, index);
+                return null;
+            }
         }
         slot.activeMatchId = matchId;
         slots[index] = slot;
@@ -419,13 +432,17 @@ public class DuelArenaPool {
             if (options.isEmpty()) {
                 options = new ArrayList<>();
                 for (DuelArenaSpec candidate : arenas.values()) {
-                    if (isReady(candidate)) options.add(candidate.copy());
+                    if (isReady(candidate)
+                            && (kit == null || kit.isArenaAllowed(candidate.id))) {
+                        options.add(candidate.copy());
+                    }
                 }
             }
             if (options.isEmpty()) return null;
             spec = options.get(server.overworld().getRandom().nextInt(options.size()));
         } else {
             spec = getArena(arenaId);
+            if (spec != null && kit != null && !kit.isArenaAllowed(spec.id)) return null;
         }
         if (!isReady(spec)) return null;
 
@@ -461,12 +478,18 @@ public class DuelArenaPool {
         if (level != null) {
             AABB slotBox = slot.fullAABB();
             evacuateBystanders(level, slotBox);
-            sweepEntities(level, slot, slot.fullAABB().inflate(2.0));
-            if (slot.spec != null && !slot.spec.worldBound) {
-                preloadChunks(level, slot.origin, slot.origin.offset(
-                        slot.sizeX() - 1, slot.sizeY() - 1, slot.sizeZ() - 1));
-                clearVolume(level, slot.origin, slot.sizeX(), slot.sizeY(), slot.sizeZ());
-                restorePreexisting(level, slot);
+            if (slot.spec != null && slot.spec.worldBound) {
+                // World-bound arenas are never cleared; just undo every round
+                // delta back to the captured baseline exactly.
+                resetRoundChanges(level, slot);
+            } else {
+                sweepEntities(level, slot, slotBox);
+                if (slot.spec != null) {
+                    preloadChunks(level, slot.origin, slot.origin.offset(
+                            slot.sizeX() - 1, slot.sizeY() - 1, slot.sizeZ() - 1));
+                    clearVolume(level, slot.origin, slot.sizeX(), slot.sizeY(), slot.sizeZ());
+                    restorePreexisting(level, slot);
+                }
             }
         }
         if (slot.slotIndex >= 0 && slot.slotIndex < MAX_SLOTS && slots[slot.slotIndex] == slot) {
@@ -479,36 +502,40 @@ public class DuelArenaPool {
     /**
      * Fast per-round rollback: sweep entities, remove player-placed blocks,
      * restore broken originals and revert any dynamic liquid/fire/cobble changes
-     * back to the captured arena baseline.
+     * back to the captured arena baseline. Runs for sky and world-bound arenas.
      */
     public static void resetRoundChanges(ServerLevel level, DuelArenaSlot slot) {
         if (level == null || slot == null || slot.spec == null) return;
 
-        sweepEntities(level, slot, slot.fullAABB().inflate(2.0));
+        sweepEntities(level, slot, slot.fullAABB());
 
         for (BlockPos pos : slot.placedBlocks) {
             level.setBlock(pos, Blocks.AIR.defaultBlockState(), REMOVE_FLAGS);
         }
-        for (Map.Entry<BlockPos, BlockState> entry : slot.brokenOriginals.entrySet()) {
-            level.setBlock(entry.getKey(), entry.getValue(), CLEAR_FLAGS);
-        }
 
-        if (!slot.spec.worldBound) {
-            // Restore the arena to its exact post-paste state. The loop only
-            // touches changed cells, so a clean round costs almost nothing.
-            BlockPos min = new BlockPos(slot.combatMinX(), slot.combatMinY(), slot.combatMinZ());
-            BlockPos max = new BlockPos(slot.combatMaxX(), slot.combatMaxY(), slot.combatMaxZ());
-            for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
-                BlockState expected = slot.baselineBlocks.get(pos);
-                BlockState current = level.getBlockState(pos);
-                if (expected == null || expected.isAir()) {
-                    if (!current.isAir()) {
-                        level.setBlock(pos, Blocks.AIR.defaultBlockState(), CLEAR_FLAGS);
-                    }
-                } else if (!current.equals(expected)) {
-                    level.setBlock(pos, expected, CLEAR_FLAGS);
+        // Restore the arena to its exact baseline state for both sky slots and
+        // world-bound arenas. The loop only touches changed cells, so a clean
+        // round costs almost nothing.
+        BlockPos min = new BlockPos(slot.combatMinX(), slot.combatMinY(), slot.combatMinZ());
+        BlockPos max = new BlockPos(slot.combatMaxX(), slot.combatMaxY(), slot.combatMaxZ());
+        for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
+            BlockState expected = slot.baselineBlocks.get(pos);
+            BlockState current = level.getBlockState(pos);
+            if (expected == null || expected.isAir()) {
+                if (!current.isAir()) {
+                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), CLEAR_FLAGS);
                 }
+            } else if (!current.equals(expected)) {
+                level.setBlock(pos, expected, CLEAR_FLAGS);
+                restoreBlockEntity(level, pos, expected, slot.baselineBlockEntities.get(pos));
             }
+        }
+        // Broken originals are restored last so a block that was broken and
+        // replaced during the round always wins over the baseline air cell.
+        for (Map.Entry<BlockPos, BlockState> entry : slot.brokenOriginals.entrySet()) {
+            BlockPos pos = entry.getKey();
+            level.setBlock(pos, entry.getValue(), CLEAR_FLAGS);
+            restoreBlockEntity(level, pos, entry.getValue(), slot.baselineBlockEntities.get(pos));
         }
 
         slot.clearRoundState();
@@ -522,10 +549,11 @@ public class DuelArenaPool {
      */
     static void evacuateBystanders(ServerLevel level, AABB box) {
         if (level == null || box == null) return;
-        AABB padded = box.inflate(2.0);
+        // Exact arena volume: never move neighbours outside a world-bound arena.
+        AABB exact = box;
         for (ServerPlayer player : new ArrayList<>(level.getPlayers(
-                candidate -> candidate != null && padded.contains(candidate.position())))) {
-            EvacSpot spot = findEvacuationSpot(level, padded, player.blockPosition());
+                candidate -> candidate != null && exact.contains(candidate.position())))) {
+            EvacSpot spot = findEvacuationSpot(level, exact, player.blockPosition());
             ServerLevel dest = spot.level() != null ? spot.level() : level;
             GrimExemption.grant(player);
             dest.getChunkAt(spot.pos());
@@ -596,19 +624,29 @@ public class DuelArenaPool {
     }
 
     private static void sweepEntities(ServerLevel level, DuelArenaSlot slot, AABB box) {
-        if (box == null) return;
-        List<Entity> victims = level.getEntities((Entity) null, box, entity ->
-                !(entity instanceof ServerPlayer)
-                        && (entity instanceof ItemEntity
-                        || entity instanceof AbstractArrow
-                        || entity instanceof ThrownEnderpearl
-                        || entity instanceof EndCrystal
-                        || entity instanceof PrimedTnt
-                        || entity instanceof AreaEffectCloud
-                        || entity instanceof FallingBlockEntity
-                        || slot.spawnedEntities.contains(entity.getUUID())));
-        for (Entity entity : victims) {
-            entity.discard();
+        if (level == null || slot == null) return;
+        if (box != null) {
+            // Remove every non-player entity inside the exact volume: items,
+            // projectiles, TNT, crystals, boats, minecarts, armor stands, mobs,
+            // falling blocks and any custom/modded entities.
+            List<Entity> victims = level.getEntities((Entity) null, box,
+                    entity -> entity != null && !(entity instanceof Player));
+            for (Entity entity : victims) {
+                entity.discard();
+            }
+        }
+        // Also clean up any entity explicitly recorded as spawned by the match,
+        // even if it drifted outside the box before cleanup.
+        if (!slot.spawnedEntities.isEmpty()) {
+            List<Entity> tracked = new ArrayList<>();
+            for (Entity entity : level.getAllEntities()) {
+                if (entity != null && slot.spawnedEntities.contains(entity.getUUID())) {
+                    tracked.add(entity);
+                }
+            }
+            for (Entity entity : tracked) {
+                if (!(entity instanceof Player)) entity.discard();
+            }
         }
         slot.spawnedEntities.clear();
     }
@@ -626,13 +664,24 @@ public class DuelArenaPool {
                 max.getX() + 1, max.getY() + 1, max.getZ() + 1));
 
         slot.preexistingBlocks.clear();
+        slot.preexistingBlockEntities.clear();
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
             BlockState old = level.getBlockState(pos);
             if (!old.isAir()) {
-                slot.preexistingBlocks.put(pos.immutable(), old);
+                BlockPos immutable = pos.immutable();
+                slot.preexistingBlocks.put(immutable, old);
+            }
+            BlockEntity be = level.getBlockEntity(pos);
+            if (be != null) {
+                slot.preexistingBlockEntities.put(pos.immutable(),
+                        be.saveWithFullMetadata(level.registryAccess()).copy());
             }
         }
 
+        // Persist the crash marker before the destructive clear: if the server
+        // dies mid-paste, boot cleanup can still restore the pre-existing world.
+        slot.pastedStructureSignature = DuelArenaSlot.signatureOf(spec);
+        saveMarker(level);
         clearVolume(level, min, spec.sizeX, spec.sizeY, spec.sizeZ);
 
         boolean built;
@@ -653,18 +702,42 @@ public class DuelArenaPool {
         if (!built) {
             clearVolume(level, min, spec.sizeX, spec.sizeY, spec.sizeZ);
             restorePreexisting(level, slot);
+            slot.pastedStructureSignature = null;
             return false;
         }
 
+        captureBaseline(level, slot, min, max);
+        slot.pastedStructureSignature = DuelArenaSlot.signatureOf(spec);
+        return true;
+    }
+
+    private static void captureBaseline(ServerLevel level, DuelArenaSlot slot,
+                                        BlockPos min, BlockPos max) {
         slot.baselineBlocks.clear();
+        slot.baselineBlockEntities.clear();
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
             BlockState state = level.getBlockState(pos);
             if (!state.isAir()) {
-                slot.baselineBlocks.put(pos.immutable(), state);
+                BlockPos immutable = pos.immutable();
+                slot.baselineBlocks.put(immutable, state);
+                BlockEntity be = level.getBlockEntity(pos);
+                if (be != null) {
+                    slot.baselineBlockEntities.put(immutable,
+                            be.saveWithFullMetadata(level.registryAccess()).copy());
+                }
             }
         }
-        slot.pastedStructureSignature = DuelArenaSlot.signatureOf(spec);
-        return true;
+    }
+
+    private static void restoreBlockEntity(ServerLevel level, BlockPos pos, BlockState state,
+                                           CompoundTag tag) {
+        if (level == null || pos == null || state == null || tag == null) return;
+        try {
+            BlockEntity be = BlockEntity.loadStatic(pos, state, tag.copy(), level.registryAccess());
+            if (be != null) level.setBlockEntity(be);
+        } catch (Exception e) {
+            LOGGER.warn("[Duels] Could not restore block entity at {}", pos, e);
+        }
     }
 
     private static boolean placeStructure(ServerLevel level, DuelArenaSpec spec, BlockPos min) {
@@ -806,7 +879,12 @@ public class DuelArenaPool {
         List<Map.Entry<BlockPos, BlockState>> entries = new ArrayList<>(slot.preexistingBlocks.entrySet());
         entries.sort(Comparator.comparingInt((Map.Entry<BlockPos, BlockState> e) -> e.getKey().getY()).reversed());
         for (Map.Entry<BlockPos, BlockState> entry : entries) {
-            level.setBlock(entry.getKey(), entry.getValue(), CLEAR_FLAGS);
+            BlockPos pos = entry.getKey();
+            level.setBlock(pos, entry.getValue(), CLEAR_FLAGS);
+        }
+        for (Map.Entry<BlockPos, BlockState> entry : entries) {
+            BlockPos pos = entry.getKey();
+            restoreBlockEntity(level, pos, entry.getValue(), slot.preexistingBlockEntities.get(pos));
         }
     }
 
@@ -828,12 +906,22 @@ public class DuelArenaPool {
 
     /**
      * Guard for W2's block event handlers. Positions outside every duel slot
-     * are unrestricted; inside a slot only building-enabled arenas and the
-     * inner playable volume are allowed.
+     * are rejected; inside a slot only the owning match's fighter may edit a
+     * building-enabled arena's inner playable volume.
      */
     public boolean isBlockModificationAllowed(ServerPlayer player, BlockPos pos) {
+        if (player == null || pos == null) return false;
+        DuelMatch match = RelicboundMod.DUELS == null
+                ? null : RelicboundMod.DUELS.matchOf(player.getUUID());
+        return isBlockModificationAllowed(player, pos, match);
+    }
+
+    public boolean isBlockModificationAllowed(ServerPlayer player, BlockPos pos, DuelMatch match) {
+        if (player == null || pos == null || match == null) return false;
         DuelArenaSlot slot = findSlotContaining(pos);
-        if (slot == null) return true;
+        if (slot == null) return false;
+        if (slot.activeMatchId == null || !slot.activeMatchId.equals(match.matchId())) return false;
+        if (!match.contains(player.getUUID())) return false;
         if (slot.spec == null || !slot.spec.allowBuilding) return false;
         return slot.containsCombatBlock(pos);
     }
@@ -878,6 +966,16 @@ public class DuelArenaPool {
                 }
                 BlockPos pos = pre.getKey();
                 entry.preexisting.add(new int[]{pos.getX(), pos.getY(), pos.getZ(), idx});
+            }
+            for (Map.Entry<BlockPos, CompoundTag> beEntry : slot.preexistingBlockEntities.entrySet()) {
+                CompoundTag tag = beEntry.getValue();
+                if (beEntry.getKey() == null || tag == null) continue;
+                BlockEntityEntry encodedBe = new BlockEntityEntry();
+                encodedBe.x = beEntry.getKey().getX();
+                encodedBe.y = beEntry.getKey().getY();
+                encodedBe.z = beEntry.getKey().getZ();
+                encodedBe.tag = tag.toString();
+                entry.blockEntities.add(encodedBe);
             }
             marker.slots.add(entry);
         }
@@ -941,6 +1039,22 @@ public class DuelArenaPool {
                         BlockState state = palette.get(row[3]);
                         if (state == null || state.isAir()) continue;
                         level.setBlock(new BlockPos(row[0], row[1], row[2]), state, CLEAR_FLAGS);
+                    }
+                    if (entry.blockEntities != null) {
+                        for (BlockEntityEntry beEntry : entry.blockEntities) {
+                            if (beEntry == null || beEntry.tag == null || beEntry.tag.isBlank()) continue;
+                            BlockPos bePos = new BlockPos(beEntry.x, beEntry.y, beEntry.z);
+                            try {
+                                CompoundTag beTag = TagParser.parseCompoundFully(beEntry.tag);
+                                BlockState beState = level.getBlockState(bePos);
+                                BlockEntity be = BlockEntity.loadStatic(bePos, beState, beTag,
+                                        level.registryAccess());
+                                if (be != null) level.setBlockEntity(be);
+                            } catch (Exception e) {
+                                LOGGER.warn("[Duels] Could not restore pre-existing block entity at {}",
+                                        bePos, e);
+                            }
+                        }
                     }
                     cleaned++;
                 }
@@ -1026,6 +1140,14 @@ public class DuelArenaPool {
         String dimension;
         List<String> palette = new ArrayList<>();
         List<int[]> preexisting = new ArrayList<>();
+        List<BlockEntityEntry> blockEntities = new ArrayList<>();
+    }
+
+    private static class BlockEntityEntry {
+        int x;
+        int y;
+        int z;
+        String tag;
     }
 
 }

@@ -1,7 +1,13 @@
 package com.relicbound.util;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -487,6 +493,90 @@ class ModWhitelistTest {
         assertTrue(mismatches.contains("mod not whitelisted: evilcheat"), mismatches.toString());
         assertTrue(mismatches.contains("unapproved JAR: " + TAMPERED_HASH.substring(0, 16) + "..."),
                 mismatches.toString());
+    }
+
+
+    // ------------------------------------------------------------------
+    // Real shipped pack + config regression checks
+    // ------------------------------------------------------------------
+
+    private static List<String> stringList(com.google.gson.JsonArray array) {
+        List<String> out = new ArrayList<>();
+        if (array == null) return out;
+        for (JsonElement element : array) {
+            if (element != null && !element.isJsonNull()) out.add(element.getAsString());
+        }
+        return out;
+    }
+
+    @Test
+    void realPackStrictWhitelistAcceptsPostHogAndRejectsParallelArraysAndEmptyHashes() throws Exception {
+        JsonObject config = JsonParser.parseString(Files.readString(
+                Path.of("server/config/relicbound.json"))).getAsJsonObject();
+        JsonObject index = JsonParser.parseString(Files.readString(
+                Path.of("pack/extracted/modrinth.index.json"))).getAsJsonObject();
+
+        List<String> allowedMods = stringList(config.getAsJsonArray("allowedModIds"));
+        List<String> blocked = stringList(config.getAsJsonArray("blockedModIds"));
+        List<String> required = stringList(config.getAsJsonArray("requiredCoreModIds"));
+        List<String> allowedHashes = stringList(config.getAsJsonArray("allowedJarHashes"));
+        assertTrue(allowedMods.contains("com_posthog_java_posthog"),
+                "server config must whitelist the PostHog library mod id");
+        assertEquals(78, allowedHashes.size(), "pinned client JAR hash count");
+
+        List<String> clients = new ArrayList<>(List.of(
+                "minecraft", "java", "fabricloader", "fabric-api", "mixinextras", "relicbound"));
+        clients.addAll(allowedMods);
+        assertTrue(clients.contains("com_posthog_java_posthog"));
+
+        List<String> names = new ArrayList<>();
+        for (JsonElement element : index.getAsJsonArray("files")) {
+            String path = element.getAsJsonObject().get("path").getAsString();
+            if (path.startsWith("mods/")) names.add(path.substring("mods/".length()));
+        }
+        // The client overrides ship the mod JAR itself, bringing the real pack
+        // allowlist to 78 JARs (77 Modrinth mods + relicbound override).
+        names.add("relicbound-1.0.0.jar");
+        assertEquals(78, names.size(), "real pack JAR name list must match the 78 pinned hashes");
+
+        List<String> owners = new ArrayList<>(allowedHashes.size());
+        for (int i = 0; i < allowedHashes.size(); i++) {
+            owners.add(i == 0 ? "relicbound" : "minecraft");
+        }
+
+        List<String> accepted = ModWhitelist.evaluate(clients, allowedHashes, owners, names,
+                blocked, allowedMods, List.of(), required, allowedHashes, true, true);
+        assertTrue(accepted.isEmpty(), "the real pack config must pass strict verification, got " + accepted);
+
+        List<String> ownerMismatch = ModWhitelist.evaluate(clients, allowedHashes,
+                owners.subList(0, owners.size() - 1), names,
+                blocked, allowedMods, List.of(), required, allowedHashes, true, true);
+        assertTrue(ownerMismatch.stream().anyMatch(m ->
+                        m.startsWith("JAR owner list size")),
+                "owner/hash length mismatch must fail closed: " + ownerMismatch);
+
+        List<String> nameMismatch = ModWhitelist.evaluate(clients, allowedHashes, owners,
+                names.subList(0, names.size() - 1),
+                blocked, allowedMods, List.of(), required, allowedHashes, true, true);
+        assertTrue(nameMismatch.stream().anyMatch(m ->
+                        m.startsWith("JAR name list size")),
+                "name/hash length mismatch must fail closed: " + nameMismatch);
+
+        List<String> coreClients = new ArrayList<>(required);
+        coreClients.add("relicbound");
+        List<String> emptyAllowedHashes = ModWhitelist.evaluate(coreClients,
+                List.of(), List.of(), List.of(),
+                blocked, allowedMods, List.of(), required, List.of(), false, true);
+        assertTrue(emptyAllowedHashes.stream().anyMatch(m ->
+                        m.contains("server configuration error: allowedJarHashes is empty")
+                                && m.contains("core JAR integrity")),
+                "requireCoreJarIntegrity with no pinned hashes must fail closed: " + emptyAllowedHashes);
+
+        List<String> missingHashes = ModWhitelist.evaluate(coreClients,
+                List.of(), List.of(), List.of(),
+                blocked, allowedMods, List.of(), required, allowedHashes, false, true);
+        assertTrue(missingHashes.contains("no client JAR hashes sent"),
+                "missing client hashes must be rejected under core integrity: " + missingHashes);
     }
 
     @Test

@@ -9,7 +9,18 @@ import net.minecraft.resources.Identifier;
 
 import java.util.List;
 
-public record QuestSyncPayload(boolean open, List<QuestEntry> entries) implements CustomPacketPayload {
+public record QuestSyncPayload(boolean open, List<QuestEntry> entries, String dailyResetIn)
+        implements CustomPacketPayload {
+    /** Backwards-compatible 2-arg constructor: no daily reset countdown text. */
+    public QuestSyncPayload(boolean open, List<QuestEntry> entries) {
+        this(open, entries, "");
+    }
+
+    public QuestSyncPayload {
+        entries = entries == null ? List.of() : entries;
+        dailyResetIn = dailyResetIn == null ? "" : dailyResetIn;
+    }
+
     public record QuestEntry(
             String id,
             int chapter, // 0 Guide, 1..5 chapters, 6 Daily
@@ -28,6 +39,13 @@ public record QuestSyncPayload(boolean open, List<QuestEntry> entries) implement
         public QuestEntry {
             // Null-safe: the codec always reads a UTF string, but old callers or
             // hand-edited payloads must never hand the screen a null id.
+            id = id == null ? "" : id;
+            title = title == null ? "" : title;
+            desc = desc == null ? "" : desc;
+            rewardText = rewardText == null ? "" : rewardText;
+            chapter = Math.max(0, chapter);
+            progress = Math.max(0, progress);
+            target = Math.max(0, target);
             if (iconId == null || iconId.isBlank()) iconId = DEFAULT_ICON;
         }
 
@@ -51,7 +69,8 @@ public record QuestSyncPayload(boolean open, List<QuestEntry> entries) implement
 
     public static final StreamCodec<RegistryFriendlyByteBuf, QuestSyncPayload> CODEC = StreamCodec.composite(
             ByteBufCodecs.BOOL, QuestSyncPayload::open,
-            QuestEntry.CODEC.apply(ByteBufCodecs.list()), QuestSyncPayload::entries,
+            QuestEntry.CODEC.apply(ByteBufCodecs.list(512)), QuestSyncPayload::entries,
+            ByteBufCodecs.stringUtf8(256), QuestSyncPayload::dailyResetIn,
             QuestSyncPayload::new
     );
 

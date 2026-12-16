@@ -389,6 +389,11 @@ public final class DuelQueueManager {
     }
 
     public boolean joinQueue(MinecraftServer server, ServerPlayer player, String queueName) {
+        if (player == null) return false;
+        if (player.isDeadOrDying()) {
+            reject(player, "[Duel] You cannot queue while dead or dying.");
+            return false;
+        }
         QueueConfig config = queues.get(normalizeName(queueName));
         if (config == null || !config.enabled) {
             player.sendSystemMessage(Component.literal("[Duel] Unknown queue: " + queueName)
@@ -462,9 +467,28 @@ public final class DuelQueueManager {
     }
 
     public boolean leaveQueue(MinecraftServer server, ServerPlayer player, String queueNameOrNull) {
+        if (player == null) return false;
         String onlyQueue = queueNameOrNull == null ? null : normalizeName(queueNameOrNull);
         DuelPartyManager.DuelParty party = manager.parties.getParty(player.getUUID());
         boolean partyLeader = party != null && party.leader.equals(player.getUUID());
+        if (party != null && !partyLeader) {
+            // A non-leader must never peel only themselves out of a team queue,
+            // which would strand the rest of the party as a partial team.
+            boolean inTeamQueue = false;
+            for (Map.Entry<String, List<UUID>> entry : waiting.entrySet()) {
+                if (onlyQueue != null && !entry.getKey().equals(onlyQueue)) continue;
+                QueueConfig config = queues.get(entry.getKey());
+                if (config != null && config.teamSize > 1 && entry.getValue().contains(player.getUUID())) {
+                    inTeamQueue = true;
+                    break;
+                }
+            }
+            if (inTeamQueue) {
+                reject(player, "[Duel] Only your party leader can leave a team queue. "
+                        + "Use /party leave to leave the party.");
+                return false;
+            }
+        }
         Set<UUID> affected = new LinkedHashSet<>();
         for (Map.Entry<String, List<UUID>> entry : waiting.entrySet()) {
             if (onlyQueue != null && !entry.getKey().equals(onlyQueue)) continue;
@@ -527,6 +551,13 @@ public final class DuelQueueManager {
             if (list.remove(playerId)) removed = true;
         }
         if (removed) refreshSigns(server, true);
+    }
+
+    public boolean hasQueuedPlayers() {
+        for (List<UUID> list : waiting.values()) {
+            if (list != null && !list.isEmpty()) return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -669,10 +700,26 @@ public final class DuelQueueManager {
 
     private boolean startMatch(MinecraftServer server, QueueConfig config,
                                List<ServerPlayer> teamA, List<ServerPlayer> teamB) {
+        if (server == null || config == null || teamA == null || teamB == null
+                || teamA.isEmpty() || teamB.isEmpty()) return false;
+        if (DuelKitRegistry.OWN_INVENTORY_ID.equals(config.kitId)
+                && RelicboundMod.CONFIG != null
+                && !RelicboundMod.CONFIG.duelOwnInventoryEnabled) {
+            return false;
+        }
         DuelKit kit = DuelKitRegistry.OWN_INVENTORY_ID.equals(config.kitId)
                 ? null
                 : manager.kits.getKit(config.kitId);
         if (kit == null && !DuelKitRegistry.OWN_INVENTORY_ID.equals(config.kitId)) return false;
+        Set<UUID> seen = new LinkedHashSet<>();
+        for (List<ServerPlayer> team : List.of(teamA, teamB)) {
+            for (ServerPlayer player : team) {
+                if (player == null || player.isDeadOrDying()) return false;
+                if (!seen.add(player.getUUID())) return false;
+                if (!manager.canStartMatch(player)) return false;
+                if (kit != null && !manager.hasKitPermission(player, kit)) return false;
+            }
+        }
         DuelArenaSlot slot = manager.arenas.allocateSlot(server, null, kit);
         if (slot == null) return false;
         return manager.startMatch(server, config.kitId, config.rated,

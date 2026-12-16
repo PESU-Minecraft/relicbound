@@ -1,15 +1,19 @@
 package com.relicbound.relic.weapon;
 
+import com.relicbound.RelicboundMod;
 import com.relicbound.relic.RelicManager;
 import com.relicbound.relic.RelicType;
 import com.relicbound.relic.RelicWeaponEngine;
 import com.relicbound.relic.SoulreaperBowItem;
 import com.relicbound.util.GrimExemption;
+import com.relicbound.util.OpacPartyCompat;
 import com.relicbound.util.RelicTuning;
 
 import com.mojang.math.Transformation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -21,6 +25,7 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageType;
@@ -33,10 +38,13 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.npc.villager.AbstractVillager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -211,6 +219,7 @@ public final class RelicWeaponContext {
     private final Map<Entity, UUID> trackedOwners = new IdentityHashMap<>();
     private final Set<UUID> activeVfxIds = ConcurrentHashMap.newKeySet();
     private final Map<UUID, Long> displacementLockedUntil = new ConcurrentHashMap<>();
+    private final Map<UUID, String> displacementOwnerTags = new ConcurrentHashMap<>();
 
     public RelicWeaponContext(RelicManager relics, RelicWeaponEngine engine) {
         this.relics = relics;
@@ -319,10 +328,94 @@ public final class RelicWeaponContext {
     public boolean isBoss(LivingEntity entity) {
         if (entity == null) return false;
         try {
-            return entity.getType().builtInRegistryHolder().is(BOSSES);
+            if (entity.getType().builtInRegistryHolder().is(BOSSES)) return true;
         } catch (Throwable ignored) {
-            return entity.getMaxHealth() >= 150.0f;
+            // Minimal mocks may not expose a registry holder; fall through to
+            // the config-id and max-health fallbacks below.
         }
+        if (RelicboundMod.CONFIG != null) {
+            try {
+                var id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+                if (id != null) {
+                    String key = id.toString();
+                    if (RelicboundMod.CONFIG.bossEntityIds != null
+                            && RelicboundMod.CONFIG.bossEntityIds.contains(key)) {
+                        return true;
+                    }
+                    if (RelicboundMod.CONFIG.mythicBossEntityIds != null
+                            && RelicboundMod.CONFIG.mythicBossEntityIds.contains(key)) {
+                        return true;
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Registry not bootstrapped (unit tests): fall back to max health.
+            }
+        }
+        return entity.getMaxHealth() >= 150.0f;
+    }
+
+    /** Shared target filter for reworked weapon damage and ability sweeps. */
+    public boolean isAttackableTarget(ServerPlayer attacker, LivingEntity target) {
+        return target != null
+                && target.isAlive()
+                && target != attacker
+                && !target.isSpectator()
+                && !(target instanceof ServerPlayer tp && tp.isCreative())
+                && !target.isInvulnerable()
+                && !(target instanceof ArmorStand)
+                && !(target instanceof AbstractVillager)
+                && !isFriendly(attacker, target);
+    }
+
+    /**
+     * True when the stack is a weapon or any Relicbound relic. Used for the
+     * server-side two-handed / offhand-bow restriction.
+     */
+    public boolean isHeldWeaponOrRelic(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (relics != null && relics.getRelicType(stack) != null) return true;
+        return stack.is(ItemTags.SWORDS)
+                || stack.is(ItemTags.AXES)
+                || stack.is(ItemTags.SPEARS)
+                || stack.is(Items.MACE)
+                || stack.is(Items.TRIDENT)
+                || stack.is(Items.BOW)
+                || stack.is(Items.CROSSBOW)
+                || stack.has(DataComponents.WEAPON)
+                || stack.has(DataComponents.PIERCING_WEAPON)
+                || stack.has(DataComponents.KINETIC_WEAPON);
+    }
+
+    /** Which main-hand relics enforce the two-handed (empty offhand) rule. */
+    public static boolean isTwoHandedMainHandRelic(RelicType type) {
+        return type == RelicType.STORMCALLER_AXE
+                || type == RelicType.PHANTOM_BLADE
+                || type == RelicType.BLOODFANG_MACE
+                || type == RelicType.SOULREAPER_BOW;
+    }
+
+    public boolean hasOffhandBlockingTwoHanded(ServerPlayer sp, RelicType mainType) {
+        return sp != null
+                && isTwoHandedMainHandRelic(mainType)
+                && sp.getOffhandItem() != null
+                && !sp.getOffhandItem().isEmpty();
+    }
+
+    /**
+     * Claim/event/duel/tournament/test-range safe block check used by blink
+     * and snapback destination validation. OPAC is soft and may be absent.
+     */
+    public boolean canModifyBlock(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        if (player == null || level == null || pos == null) return false;
+        if (!level.getWorldBorder().isWithinBounds(pos)) return false;
+        if (!OpacPartyCompat.canModifyBlock(player, level, pos)) return false;
+        if (RelicboundMod.EVENTS != null && RelicboundMod.EVENTS.isProtectedEventBlock(pos)) return false;
+        if (RelicboundMod.DUELS != null && !RelicboundMod.DUELS.canModifyBlock(player, pos)) return false;
+        if (RelicboundMod.TOURNAMENTS != null && !RelicboundMod.TOURNAMENTS.canModifyBlock(player, pos)) return false;
+        if (RelicboundMod.TEST_RANGE != null && !RelicboundMod.TEST_RANGE.isAllowedBlockEdit(player, pos)) {
+            return false;
+        }
+        return true;
     }
 
     public boolean isUndead(LivingEntity entity) {
@@ -341,23 +434,62 @@ public final class RelicWeaponContext {
     // Shared 1.5s displacement lockout
     // ------------------------------------------------------------------
 
-    /** Attempts a displacement; false while another displacement owns the lockout. */
+    public static final String DISPLACEMENT_GENERIC = "generic";
+
+    /** Legacy 2-arg entry point; tags the lockout as generic. */
     public boolean tryDisplacement(ServerPlayer sp, ServerLevel sl) {
+        return tryDisplacement(sp, sl, DISPLACEMENT_GENERIC);
+    }
+
+    /**
+     * Attempts a displacement; false while another displacement owns the
+     * lockout. Tests that need to clear only their own lockout use the owner
+     * tag with {@link #clearDisplacementIfOwner(UUID, String)}.
+     */
+    public boolean tryDisplacement(ServerPlayer sp, ServerLevel sl, String ownerTag) {
         if (sp == null) return false;
         if (isDisplacementLocked(sp, sl)) return false;
-        markDisplacement(sp, sl);
+        markDisplacement(sp, sl, ownerTag);
         return true;
     }
 
     public boolean isDisplacementLocked(ServerPlayer sp, ServerLevel sl) {
         if (sp == null) return false;
         Long until = displacementLockedUntil.get(sp.getUUID());
-        return until != null && serverTick(sl) < until;
+        if (until == null || serverTick(sl) >= until) return false;
+        return true;
+    }
+
+    /** True while the active lockout is owned by a tag other than {@code allowedOwnerTag}. */
+    public boolean isDisplacementLockedExcept(ServerPlayer sp, ServerLevel sl, String allowedOwnerTag) {
+        if (sp == null) return false;
+        Long until = displacementLockedUntil.get(sp.getUUID());
+        if (until == null || serverTick(sl) >= until) return false;
+        if (allowedOwnerTag == null) return true;
+        String owner = displacementOwnerTags.get(sp.getUUID());
+        return owner == null || !owner.equals(allowedOwnerTag);
     }
 
     public void markDisplacement(ServerPlayer sp, ServerLevel sl) {
+        markDisplacement(sp, sl, DISPLACEMENT_GENERIC);
+    }
+
+    public void markDisplacement(ServerPlayer sp, ServerLevel sl, String ownerTag) {
         if (sp == null) return;
-        displacementLockedUntil.put(sp.getUUID(), serverTick(sl) + DISPLACEMENT_LOCKOUT_TICKS);
+        UUID id = sp.getUUID();
+        displacementLockedUntil.put(id, serverTick(sl) + DISPLACEMENT_LOCKOUT_TICKS);
+        displacementOwnerTags.put(id,
+                ownerTag == null || ownerTag.isBlank() ? DISPLACEMENT_GENERIC : ownerTag);
+    }
+
+    public void clearDisplacementIfOwner(UUID id, String ownerTag) {
+        if (id == null) return;
+        String current = displacementOwnerTags.get(id);
+        String expected = ownerTag == null || ownerTag.isBlank() ? DISPLACEMENT_GENERIC : ownerTag;
+        if (current != null && current.equals(expected)) {
+            displacementOwnerTags.remove(id);
+            displacementLockedUntil.remove(id);
+        }
     }
 
     /** Called by Zephyr dash/updraft: locks out the other movement relics. */
@@ -502,7 +634,7 @@ public final class RelicWeaponContext {
         LivingEntity best = null;
         double bestScore = Double.MAX_VALUE;
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, area,
-                e -> e.isAlive() && !relics.isFriendly(sp, e))) {
+                e -> isAttackableTarget(sp, e))) {
             Vec3 center = e.getBoundingBox().getCenter();
             Vec3 to = center.subtract(eye);
             double dist = to.length();
@@ -536,7 +668,7 @@ public final class RelicWeaponContext {
         LivingEntity best = null;
         double bestDist = radius * radius;
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !relics.isFriendly(sp, e)
+                e -> isAttackableTarget(sp, e)
                         && (exclude == null || !exclude.contains(e.getUUID())))) {
             double d = e.getBoundingBox().getCenter().distanceToSqr(center);
             if (d < bestDist) {
@@ -554,7 +686,7 @@ public final class RelicWeaponContext {
         AABB box = new AABB(center.x - radius, center.y - radius, center.z - radius,
                 center.x + radius, center.y + radius, center.z + radius);
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !relics.isFriendly(sp, e)
+                e -> isAttackableTarget(sp, e)
                         && (exclude == null || !exclude.contains(e.getUUID()))
                         && hasLineOfSight(sl, center, e.getEyePosition()))) {
             double d = e.getBoundingBox().getCenter().distanceToSqr(center);
@@ -595,8 +727,11 @@ public final class RelicWeaponContext {
     }
 
     public boolean isSafeBlinkSpot(ServerPlayer sp, ServerLevel sl, Vec3 p) {
+        if (sp == null || sl == null || p == null) return false;
         if (p.y <= sl.getMinY() + 1.0) return false;
+        if (!sl.getWorldBorder().isWithinBounds(p)) return false;
         BlockPos feet = BlockPos.containing(p);
+        if (!canModifyBlock(sp, sl, feet) || !canModifyBlock(sp, sl, feet.above())) return false;
         if (isHazard(sl, feet) || isHazard(sl, feet.above())) return false;
         if (!hasSupportWithin(sl, p, 1.5)) return false;
         Vec3 delta = p.subtract(sp.position());
@@ -793,10 +928,14 @@ public final class RelicWeaponContext {
         trackedOwners.clear();
         activeVfxIds.clear();
         displacementLockedUntil.clear();
+        displacementOwnerTags.clear();
     }
 
     public void cleanupDisplacement(UUID uuid) {
-        if (uuid != null) displacementLockedUntil.remove(uuid);
+        if (uuid != null) {
+            displacementLockedUntil.remove(uuid);
+            displacementOwnerTags.remove(uuid);
+        }
     }
 
     public void grantGrimExemption(ServerPlayer sp, long millis) {

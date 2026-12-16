@@ -68,13 +68,13 @@ class RelicTuningDefaultsTest {
     @Test
     void phantomBladeTuningMatchesStreamlinedKit() {
         assertEquals(9.0, RelicTuning.w("phantom_blade").d("blink.target_range"));
-        assertEquals(10.5, RelicTuning.w("phantom_blade").d("blink.target_range", true));
+        assertEquals(10.0, RelicTuning.w("phantom_blade").d("blink.target_range", true));
         assertEquals(6.5, RelicTuning.w("phantom_blade").d("blink.forward_range"));
-        assertEquals(8.0, RelicTuning.w("phantom_blade").d("blink.forward_range", true));
+        assertEquals(7.5, RelicTuning.w("phantom_blade").d("blink.forward_range", true));
         assertEquals(4, RelicTuning.w("phantom_blade").i("blink.cast_ticks"));
         assertEquals(1.3, RelicTuning.w("phantom_blade").d("blink.behind_offset"));
         assertEquals(3.5, RelicTuning.w("phantom_blade").d("shadow_strike.bonus_damage"));
-        assertEquals(4.5, RelicTuning.w("phantom_blade").d("shadow_strike.bonus_damage", true));
+        assertEquals(4.0, RelicTuning.w("phantom_blade").d("shadow_strike.bonus_damage", true));
         assertEquals(1500, RelicTuning.w("phantom_blade").i("shadow_strike.primed_millis"));
         assertEquals(80, RelicTuning.w("phantom_blade").i("snapback.marker_ticks"));
         assertEquals(2, RelicTuning.w("phantom_blade").i("snapback.recast_ticks"));
@@ -104,7 +104,7 @@ class RelicTuningDefaultsTest {
         assertEquals(4.5, RelicTuning.w("bloodfang_mace").d("fall_cap"));
         assertEquals(2.0, RelicTuning.w("bloodfang_mace").d("spam_fall_cap"));
         assertEquals(3, RelicTuning.w("bloodfang_mace").i("cinder.base_hits"));
-        assertEquals(2, RelicTuning.w("bloodfang_mace").i("cinder.base_hits", true));
+        assertEquals(3, RelicTuning.w("bloodfang_mace").i("cinder.base_hits", true));
         assertEquals(6, RelicTuning.w("bloodfang_mace").i("cinder.fuse_blast_ticks"));
         assertEquals(4.0, RelicTuning.w("bloodfang_mace").d("cinder.damage"));
         assertEquals(4.5, RelicTuning.w("bloodfang_mace").d("cinder.damage", true));

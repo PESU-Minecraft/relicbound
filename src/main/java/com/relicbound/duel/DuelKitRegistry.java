@@ -339,8 +339,7 @@ public class DuelKitRegistry {
         kit.main(0, ench(server, new ItemStack(Items.NETHERITE_SWORD),
                 Map.of(Enchantments.SHARPNESS, 5, Enchantments.UNBREAKING, 3)));
         kit.main(1, ench(server, new ItemStack(Items.MACE),
-                Map.of(Enchantments.WIND_BURST, 3, Enchantments.DENSITY, 5,
-                        Enchantments.BREACH, 4)));
+                Map.of(Enchantments.WIND_BURST, 2, Enchantments.DENSITY, 5)));
         kit.main(2, new ItemStack(Items.WIND_CHARGE, 32));
         kit.main(3, new ItemStack(Items.ELYTRA));
         kit.main(4, new ItemStack(Items.ENDER_PEARL, 8));
@@ -389,7 +388,7 @@ public class DuelKitRegistry {
         KitBuilder kit = new KitBuilder(server, "combo", "Combo", "minecraft:enchanted_golden_apple");
         kit.main(0, ench(server, new ItemStack(Items.DIAMOND_SWORD),
                 Map.of(Enchantments.SHARPNESS, 4, Enchantments.UNBREAKING, 3)));
-        kit.main(1, new ItemStack(Items.ENCHANTED_GOLDEN_APPLE, 8));
+        kit.main(1, new ItemStack(Items.ENCHANTED_GOLDEN_APPLE, 2));
         kit.main(2, potion(Items.POTION, Potions.STRONG_STRENGTH));
         kit.main(3, potion(Items.POTION, Potions.STRONG_SWIFTNESS));
         kit.main(4, unbreakable(new ItemStack(Items.DIAMOND_HELMET)));
@@ -397,6 +396,7 @@ public class DuelKitRegistry {
         kit.main(6, unbreakable(new ItemStack(Items.DIAMOND_LEGGINGS)));
         kit.main(7, unbreakable(new ItemStack(Items.DIAMOND_BOOTS)));
         kit.main(8, new ItemStack(Items.COOKED_BEEF, 16));
+        kit.main(9, new ItemStack(Items.GOLDEN_APPLE, 6));
         kit.armor(unbreakable(new ItemStack(Items.DIAMOND_BOOTS)),
                 unbreakable(new ItemStack(Items.DIAMOND_LEGGINGS)),
                 unbreakable(new ItemStack(Items.DIAMOND_CHESTPLATE)),
@@ -426,8 +426,15 @@ public class DuelKitRegistry {
         kit.main(1, new ItemStack(Items.GOLDEN_APPLE, 8));
         kit.main(2, new ItemStack(Items.ENDER_PEARL, 8));
         kit.main(3, new ItemStack(Items.COOKED_BEEF, 16));
-        kit.armor(new ItemStack(boots), new ItemStack(Items.DIAMOND_LEGGINGS),
-                new ItemStack(Items.DIAMOND_CHESTPLATE), new ItemStack(Items.DIAMOND_HELMET));
+        kit.armor(
+                ench(server, new ItemStack(boots),
+                        Map.of(Enchantments.PROTECTION, 2, Enchantments.UNBREAKING, 2)),
+                ench(server, new ItemStack(Items.DIAMOND_LEGGINGS),
+                        Map.of(Enchantments.PROTECTION, 2, Enchantments.UNBREAKING, 2)),
+                ench(server, new ItemStack(Items.DIAMOND_CHESTPLATE),
+                        Map.of(Enchantments.PROTECTION, 2, Enchantments.UNBREAKING, 2)),
+                ench(server, new ItemStack(Items.DIAMOND_HELMET),
+                        Map.of(Enchantments.PROTECTION, 2, Enchantments.UNBREAKING, 2)));
         kit.relicKit();
         kit.characteristic(DuelCharacteristic.HUNGER);
         return kit.build();

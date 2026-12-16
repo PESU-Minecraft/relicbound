@@ -2,6 +2,12 @@
 # Populate server/mods with every server-required mod from the client pack
 # (dist/PESU-MC-S4-26.2.mrpack), plus the Relicbound server extras.
 # Verifies SHA-512 for every file. Safe to re-run; already-correct jars are skipped.
+#
+# `local:` manifest entries are resolved relative to this script's directory
+# first, then fall back to:
+#   $BASE/<local path>  $BASE/<filename>  $BASE/mods/<filename>  $BASE/../dist/<filename>
+# so a standalone server deploy works whether the local JAR sits beside
+# server.properties, is already staged in mods/, or remains in a sibling dist/.
 set -eu
 
 BASE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -39,9 +45,16 @@ while IFS=$TAB read -r file size sha512 source url; do
     tmp="$dest.download.$$"
     case "$url" in
         local:*)
-            src="$BASE/${url#local:}"
-            if [ ! -f "$src" ]; then
-                echo "ERROR $file: local source not found: $src" >&2
+            local_rel=${url#local:}
+            src=""
+            for candidate in "$BASE/$local_rel" "$BASE/$file" "$MODS/$file" "$BASE/../dist/$file"; do
+                if [ -f "$candidate" ] && [ "$candidate" != "$dest" ]; then
+                    src=$candidate
+                    break
+                fi
+            done
+            if [ -z "$src" ]; then
+                echo "ERROR $file: local source not found: $BASE/$local_rel (also checked $BASE/$file, $MODS/$file, $BASE/../dist/$file)" >&2
                 fail=1
                 continue
             fi

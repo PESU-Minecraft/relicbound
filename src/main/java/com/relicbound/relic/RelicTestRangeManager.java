@@ -9,6 +9,7 @@ import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.util.JsonSaveQueue;
 import com.relicbound.util.ProgressionGuard;
+import com.relicbound.util.SessionLock;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -43,8 +44,11 @@ import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.BundleContents;
 import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -69,8 +73,10 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -109,7 +115,11 @@ public class RelicTestRangeManager {
     public static final int SLOT_STRIDE = 1024;
     public static final int ISLAND_RADIUS = 12;
     public static final int CLEAR_RADIUS = 13;
+    public static final int BUILD_MAX_RADIUS = ISLAND_RADIUS;
     public static final int BUILD_MAX_HEIGHT = 16;
+    public static final int EXPLOSION_PROTECT_RADIUS = CLEAR_RADIUS + 2;
+    public static final int EXPLOSION_PROTECT_BELOW = 16;
+    public static final int EXPLOSION_PROTECT_ABOVE = Math.max(CLEAR_RADIUS + 6, BUILD_MAX_HEIGHT + 6);
     public static final int DUMMY_MAX_HEALTH = 200;
     public static final int DUMMY_HEAL_TICKS = 60;
     public static final long DPS_WINDOW_MS = 5000L;
@@ -119,6 +129,8 @@ public class RelicTestRangeManager {
     public static final int SELECTOR_SIZE = 27;
     private static final int SET_FLAGS = 2;
     private static final int DUMMY_CLEAN_RADIUS = 4;
+    private static final int MAX_SCAN_DEPTH = 16;
+    private static final int MAX_SCAN_STACKS = 4096;
 
     private static final Set<UUID> DUMMY_REGISTRY = ConcurrentHashMap.newKeySet();
 
@@ -165,6 +177,7 @@ public class RelicTestRangeManager {
         public String backpack;
         public List<String> effects = new ArrayList<>();
         public List<String> items = new ArrayList<>();
+        public Map<String, Long> savedCooldowns = new LinkedHashMap<>();
         public int slot = -1;
         public String arenaDimension;
         public int arenaBaseY;
@@ -231,6 +244,7 @@ public class RelicTestRangeManager {
         final int centerZ;
         final String dimensionId;
         final List<DummyState> dummies = new ArrayList<>();
+        final Map<String, Long> savedCooldowns = new LinkedHashMap<>();
         boolean enchantsOn;
 
         Session(UUID playerId, int slot, int centerX, int baseY, int centerZ, String dimensionId) {
@@ -269,7 +283,7 @@ public class RelicTestRangeManager {
         int dx = Math.abs(pos.getX() - centerX);
         int dz = Math.abs(pos.getZ() - centerZ);
         int y = pos.getY();
-        return dx <= ISLAND_RADIUS && dz <= ISLAND_RADIUS
+        return dx <= BUILD_MAX_RADIUS && dz <= BUILD_MAX_RADIUS
                 && y > baseY && y <= baseY + BUILD_MAX_HEIGHT;
     }
 
@@ -390,6 +404,7 @@ public class RelicTestRangeManager {
                 } finally {
                     ProgressionGuard.endInventorySwap(id);
                 }
+                clearTestRelicState(player);
             }
             return;
         }
@@ -500,6 +515,11 @@ public class RelicTestRangeManager {
                     .withStyle(ChatFormatting.YELLOW));
             return false;
         }
+        String denial = SessionLock.canEnterExclusiveSession(player, false, "test range");
+        if (denial != null) {
+            player.sendSystemMessage(Component.literal(denial).withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (pending.containsKey(id)) {
             SavedPlayer old = pending.get(id);
             try {
@@ -517,6 +537,14 @@ public class RelicTestRangeManager {
         int centerX = origin[0];
         int baseY = origin[1];
         int centerZ = origin[2];
+
+        // Dismount / stop elytra before snapshotting so the saved position is
+        // the player's own standing location and nothing carries over.
+        player.stopRiding();
+        if (player.isFallFlying()) player.stopFallFlying();
+        // Close any open container/menu (including the 2x2 inventory crafting
+        // grid) so grid/cursor items return to the inventory BEFORE capture.
+        player.closeContainer();
 
         SavedPlayer saved;
         try {
@@ -542,7 +570,13 @@ public class RelicTestRangeManager {
 
         Session session = new Session(id, slot, centerX, baseY, centerZ,
                 destination.level().dimension().identifier().toString());
+        if (saved.savedCooldowns != null) {
+            session.savedCooldowns.putAll(saved.savedCooldowns);
+        }
         sessions.put(id, session);
+        // Freeze survival cooldowns (already captured in the snapshot) so test
+        // abilities start ready and can never leak cooldown changes back.
+        restoreCooldowns(id, Map.of());
         initDummyStates(session);
         try {
             buildIsland(destination.level(), centerX, baseY, centerZ);
@@ -597,6 +631,8 @@ public class RelicTestRangeManager {
         SavedPlayer saved = pending.get(id);
         if (saved == null) {
             if (session != null) {
+                restoreCooldowns(id, new LinkedHashMap<>(session.savedCooldowns));
+                clearTestRelicState(player);
                 ServerLevel level = resolveLevel(server, session.dimensionId);
                 if (level != null) {
                     cleanupIsland(level, session.centerX, session.baseY, session.centerZ, session);
@@ -615,6 +651,10 @@ public class RelicTestRangeManager {
             LOGGER.error("[Test Range] Failed to leave test range for {}",
                     player.getName().getString(), e);
         } finally {
+            if (!restored) {
+                clearTestRelicState(player);
+                restoreSavedCooldowns(player, saved);
+            }
             if (session != null) {
                 ServerLevel level = resolveLevel(server, session.dimensionId);
                 if (level != null) {
@@ -1117,7 +1157,44 @@ public class RelicTestRangeManager {
         if (player == null || pos == null) return false;
         Session session = sessions.get(player.getUUID());
         if (session == null) return true;
+        if (!(player.level() instanceof ServerLevel level)) return false;
+        if (!level.dimension().identifier().toString().equals(session.dimensionId)) {
+            return false;
+        }
         return isInsideBuildBounds(pos, session.centerX, session.baseY, session.centerZ);
+    }
+
+    public boolean isProtectedExplosionPos(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null) return false;
+        String dimId = level.dimension().identifier().toString();
+        for (Session session : sessions.values()) {
+            if (session == null || !dimId.equals(session.dimensionId)) continue;
+            if (isInsideExplosionProtection(pos, session.centerX, session.baseY,
+                    session.centerZ)) {
+                return true;
+            }
+        }
+        for (SavedPlayer saved : pending.values()) {
+            if (saved == null || saved.slot < 0 || saved.arenaBaseY <= 0) continue;
+            if (saved.arenaDimension == null || !dimId.equals(saved.arenaDimension)) continue;
+            int[] origin = slotOrigin(saved.slot, saved.arenaBaseY);
+            if (isInsideExplosionProtection(pos, origin[0], origin[1], origin[2])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isInsideExplosionProtection(BlockPos pos, int centerX, int baseY,
+                                                       int centerZ) {
+        if (pos == null) return false;
+        int dx = Math.abs(pos.getX() - centerX);
+        int dz = Math.abs(pos.getZ() - centerZ);
+        int y = pos.getY();
+        return dx <= EXPLOSION_PROTECT_RADIUS
+                && dz <= EXPLOSION_PROTECT_RADIUS
+                && y >= baseY - EXPLOSION_PROTECT_BELOW
+                && y <= baseY + EXPLOSION_PROTECT_ABOVE;
     }
 
     public boolean shouldCancelLethalDamage(ServerPlayer player, float amount) {
@@ -1162,27 +1239,160 @@ public class RelicTestRangeManager {
 
     public void stripTestItems(ServerPlayer player) {
         if (player == null) return;
+        int[] visited = {0};
         Inventory inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
             ItemStack stack = inventory.getItem(i);
+            if (stack == null || stack.isEmpty()) continue;
             if (isTestItem(stack)) {
                 inventory.setItem(i, ItemStack.EMPTY);
+            } else if (stripNestedTestItems(stack, 0, visited)) {
+                inventory.setItem(i, stack);
             }
         }
-        if (player.containerMenu != null && isTestItem(player.containerMenu.getCarried())) {
-            player.containerMenu.setCarried(ItemStack.EMPTY);
+        var ender = player.getEnderChestInventory();
+        for (int i = 0; i < ender.getContainerSize(); i++) {
+            ItemStack stack = ender.getItem(i);
+            if (stack == null || stack.isEmpty()) continue;
+            if (isTestItem(stack)) {
+                ender.setItem(i, ItemStack.EMPTY);
+            } else if (stripNestedTestItems(stack, 0, visited)) {
+                ender.setItem(i, stack);
+            }
         }
-        BackpackSupport.scanWorn(player,
-                stack -> isTestItem(stack) ? BackpackSupport.REMOVE : BackpackSupport.KEEP);
+        if (player.containerMenu != null) {
+            ItemStack carried = player.containerMenu.getCarried();
+            if (isTestItem(carried)) {
+                player.containerMenu.setCarried(ItemStack.EMPTY);
+            } else if (!carried.isEmpty() && stripNestedTestItems(carried, 0, visited)) {
+                player.containerMenu.setCarried(carried);
+            }
+        }
+        BackpackSupport.scanWorn(player, stack -> {
+            if (isTestItem(stack)) return BackpackSupport.REMOVE;
+            return stripNestedTestItems(stack, 0, visited)
+                    ? BackpackSupport.CHANGED : BackpackSupport.KEEP;
+        });
+    }
+
+    private static boolean stripNestedTestItems(ItemStack stack, int depth, int[] visited) {
+        if (stack == null || stack.isEmpty() || depth > MAX_SCAN_DEPTH) return false;
+        if (visited[0] >= MAX_SCAN_STACKS) return false;
+        visited[0]++;
+        boolean changed = false;
+
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            List<ItemStack> items = new ArrayList<>(container.allItemsCopyStream().toList());
+            boolean listChanged = false;
+            for (int i = 0; i < items.size(); i++) {
+                ItemStack inner = items.get(i);
+                if (inner == null || inner.isEmpty()) continue;
+                if (isTestItem(inner)) {
+                    items.set(i, ItemStack.EMPTY);
+                    listChanged = true;
+                } else if (stripNestedTestItems(inner, depth + 1, visited)) {
+                    listChanged = true;
+                }
+            }
+            if (listChanged) {
+                stack.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(items));
+                changed = true;
+            }
+        }
+
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            List<ItemStack> items = new ArrayList<>(bundle.itemCopyStream().toList());
+            boolean listChanged = false;
+            ListIterator<ItemStack> it = items.listIterator();
+            while (it.hasNext()) {
+                ItemStack inner = it.next();
+                if (inner == null || inner.isEmpty()) continue;
+                if (isTestItem(inner)) {
+                    it.remove();
+                    listChanged = true;
+                } else if (stripNestedTestItems(inner, depth + 1, visited)) {
+                    listChanged = true;
+                }
+            }
+            if (listChanged) {
+                stack.set(DataComponents.BUNDLE_CONTENTS, new BundleContents(
+                        items.stream()
+                                .filter(inner -> inner != null && !inner.isEmpty())
+                                .map(ItemStackTemplate::fromNonEmptyStack)
+                                .toList()));
+                changed = true;
+            }
+        }
+
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            List<ItemStack> items = new ArrayList<>(slot.items());
+            boolean listChanged = false;
+            for (int i = 0; i < items.size(); i++) {
+                ItemStack inner = items.get(i);
+                if (inner == null || inner.isEmpty()) continue;
+                if (isTestItem(inner)) {
+                    items.set(i, ItemStack.EMPTY);
+                    listChanged = true;
+                } else if (stripNestedTestItems(inner, depth + 1, visited)) {
+                    listChanged = true;
+                }
+            }
+            if (listChanged) {
+                BackpackSupport.write(stack, slot, items);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static boolean hasLeakedTestItem(ServerPlayer player) {
         if (player == null) return false;
+        int[] visited = {0};
         Inventory inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
-            if (isTestItem(inventory.getItem(i))) return true;
+            if (containsTestItem(inventory.getItem(i), 0, visited)) return true;
         }
-        return player.containerMenu != null && isTestItem(player.containerMenu.getCarried());
+        var ender = player.getEnderChestInventory();
+        for (int i = 0; i < ender.getContainerSize(); i++) {
+            if (containsTestItem(ender.getItem(i), 0, visited)) return true;
+        }
+        if (player.containerMenu != null
+                && containsTestItem(player.containerMenu.getCarried(), 0, visited)) {
+            return true;
+        }
+        boolean[] found = {false};
+        BackpackSupport.scanWorn(player, stack -> {
+            if (containsTestItem(stack, 0, visited)) found[0] = true;
+            return BackpackSupport.KEEP;
+        });
+        return found[0];
+    }
+
+    private static boolean containsTestItem(ItemStack stack, int depth, int[] visited) {
+        if (stack == null || stack.isEmpty() || depth > MAX_SCAN_DEPTH) return false;
+        if (visited[0] >= MAX_SCAN_STACKS) return false;
+        visited[0]++;
+        if (isTestItem(stack)) return true;
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            for (ItemStack inner : container.nonEmptyItemCopyStream().toList()) {
+                if (containsTestItem(inner, depth + 1, visited)) return true;
+            }
+        }
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            for (ItemStack inner : bundle.itemCopyStream().toList()) {
+                if (containsTestItem(inner, depth + 1, visited)) return true;
+            }
+        }
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            for (ItemStack inner : slot.items()) {
+                if (containsTestItem(inner, depth + 1, visited)) return true;
+            }
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------
@@ -1344,6 +1554,7 @@ public class RelicTestRangeManager {
 
     public void resetCooldowns(ServerPlayer player) {
         if (player == null) return;
+        if (!isInTestRange(player)) return;
         if (RelicboundMod.RELICS != null) {
             for (RelicType type : RelicType.values()) {
                 refundCooldown(player, type.ability1CooldownKey);
@@ -1685,6 +1896,7 @@ public class RelicTestRangeManager {
         saved.carried = TournamentVault.encodeItem(server,
                 player.containerMenu == null ? ItemStack.EMPTY : player.containerMenu.getCarried());
         saved.backpack = TournamentVault.encodeItem(server, BackpackSupport.wornBackpack(player));
+        saved.savedCooldowns = snapshotCooldowns(player.getUUID());
         return saved;
     }
 
@@ -1786,6 +1998,10 @@ public class RelicTestRangeManager {
                     : GameType.byName(saved.gameType, GameType.SURVIVAL);
             player.setGameMode(type);
             stripTestItems(player);
+            // Clear any test-dummy combat state / builder history and restore
+            // the exact survival cooldown snapshot captured on entry.
+            clearTestRelicState(player);
+            restoreSavedCooldowns(player, saved);
 
             if (removePending) {
                 pending.remove(id);
@@ -1794,6 +2010,29 @@ public class RelicTestRangeManager {
         } finally {
             ProgressionGuard.endInventorySwap(id);
         }
+    }
+
+    private static Map<String, Long> snapshotCooldowns(UUID id) {
+        if (id == null || RelicboundMod.RELICS == null) return new LinkedHashMap<>();
+        Map<String, Long> snapshot = RelicboundMod.RELICS.snapshotCooldowns(id);
+        return snapshot == null ? new LinkedHashMap<>() : new LinkedHashMap<>(snapshot);
+    }
+
+    private static void restoreCooldowns(UUID id, Map<String, Long> snapshot) {
+        if (id == null || RelicboundMod.RELICS == null) return;
+        RelicboundMod.RELICS.restoreCooldowns(id,
+                snapshot == null ? new LinkedHashMap<>() : new LinkedHashMap<>(snapshot));
+    }
+
+    private static void restoreSavedCooldowns(ServerPlayer player, SavedPlayer saved) {
+        if (player == null || saved == null) return;
+        restoreCooldowns(player.getUUID(), saved.savedCooldowns);
+    }
+
+    private static void clearTestRelicState(ServerPlayer player) {
+        if (player == null || RelicboundMod.RELICS == null) return;
+        RelicboundMod.RELICS.onPlayerDeath(player);
+        RelicboundMod.RELICS.clearUndoHistory(player.getUUID());
     }
 
     private static void teleportToSpawn(ServerPlayer player, ServerLevel level, Session session) {
@@ -1808,9 +2047,14 @@ public class RelicTestRangeManager {
     }
 
     private int allocateSlot() {
-        Set<Integer> used = new java.util.HashSet<>();
+        Set<Integer> used = new HashSet<>();
         for (Session session : sessions.values()) {
-            used.add(session.slot);
+            if (session != null && session.slot >= 0) used.add(session.slot);
+        }
+        // Crash snapshots are persisted before the player joins; an offline
+        // crashed player's slot must stay reserved until they recover.
+        for (SavedPlayer saved : pending.values()) {
+            if (saved != null && saved.slot >= 0) used.add(saved.slot);
         }
         int slot = 0;
         while (used.contains(slot)) slot++;

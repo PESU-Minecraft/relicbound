@@ -52,16 +52,16 @@
       "rear_arc_dot": -0.57,
       "attacker_facing_dot": 0.5,
       "bonus_damage": 3.5,
-      "mythic_bonus_damage": 4.5,
+      "mythic_bonus_damage": 4.0,
       "primed_millis": 1500
     },
     "blink": {
       "cast_ticks": 4,
       "target_range": 9.0,
-      "mythic_target_range": 10.5,
+      "mythic_target_range": 10.0,
       "cone_radians": 1.2,
       "forward_range": 6.5,
-      "mythic_forward_range": 8.0,
+      "mythic_forward_range": 7.5,
       "behind_offset": 1.3,
       "grim_exemption_millis": 350,
       "cast_interrupt_mute_millis": 3000,
@@ -124,14 +124,13 @@
       "push_strength": 1.2,
       "push_lift": 0.35,
       "fire_ticks": 40,
-      "shield_damage_multiplier": 0.5,
-      "fissure_length": 7
+      "shield_damage_multiplier": 0.5
     },
     "cinder": {
       "hit_gate_millis": 400,
       "expiry_millis": 6000,
       "base_hits": 3,
-      "mythic_base_hits": 2,
+      "mythic_base_hits": 3,
       "fuse_blast_ticks": 6,
       "charge_gate": 0.95,
       "detonation_icd_millis": 1200,
@@ -306,6 +305,7 @@
     },
     "sunspire": {
       "cooldown_seconds": 18,
+      "mythic_cooldown_seconds": 18,
       "windup_ticks": 6,
       "cast_range": 4.0,
       "arm_ticks": 0,
@@ -425,6 +425,9 @@
     "updraft": {
       "velocity": 0.9,
       "slow_falling_ticks": 100
+    },
+    "zephyr": {
+      "mace_bonus_multiplier": 0.75
     }
   },
   "forgeheart": {

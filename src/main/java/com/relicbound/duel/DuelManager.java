@@ -4,6 +4,7 @@ import com.relicbound.RelicboundMod;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.RelicUidIdentity;
+import com.relicbound.util.SessionLock;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -32,7 +33,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -55,6 +58,10 @@ public final class DuelManager {
 
     private static final long SNAPSHOT_TTL_MILLIS = 10 * 60 * 1000L;
     private static final long REQUEST_TTL_MILLIS = 60 * 1000L;
+    /** Minimum completed duels required on both sides before item wagering. */
+    public static final int WAGER_MIN_MATCHES = 5;
+    /** Horizontal spacing between concurrent kit-edit chambers. */
+    private static final int KIT_EDIT_CHAMBER_STRIDE_X = 24;
 
     /** Dimension used by tournament parkour; also hosts the kit-edit chamber. */
     public static final String KIT_EDIT_DIMENSION_ID = "relicbound:parkour";
@@ -90,6 +97,8 @@ public final class DuelManager {
     private final Map<UUID, SpectateSession> spectating = new HashMap<>();
     private final Map<String, DuelMatch.PostMatchSnapshot> snapshots = new HashMap<>();
     private final Set<String> builtKitEditChambers = new HashSet<>();
+    /** Pre-chamber Overworld blocks for the fallback kit-edit location. */
+    private final Map<String, Map<BlockPos, BlockState>> fallbackChamberSnapshots = new HashMap<>();
     private boolean started;
     private long lastStatsSave;
 
@@ -106,8 +115,8 @@ public final class DuelManager {
         snapshots.clear();
         requests.clear();
         spectating.clear();
-        guis.clearSessions();
         builtKitEditChambers.clear();
+        fallbackChamberSnapshots.clear();
         kits.load(server);
         layouts.load(server);
         if (RelicboundMod.CONFIG != null) {
@@ -116,6 +125,7 @@ public final class DuelManager {
         }
         stats.load(server);
         vault.load(server);
+        guis.clearSessions(server);
         arenas.load(server);
         queues.load(server);
         vault.restoreAllOnlineOnBoot(server);
@@ -135,11 +145,13 @@ public final class DuelManager {
         }
         matches.clear();
         fighterMatch.clear();
-        for (UUID id : new ArrayList<>(kitEdits.keySet())) {
-            ServerPlayer player = server.getPlayerList().getPlayer(id);
+        for (Map.Entry<UUID, KitEditSession> entry : new ArrayList<>(kitEdits.entrySet())) {
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
             if (player != null) restoreFromEdit(player);
+            releaseKitEditChamber(server, entry.getValue());
         }
         kitEdits.clear();
+        fallbackChamberSnapshots.clear();
         spectating.clear();
         requests.clear();
         snapshots.clear();
@@ -185,10 +197,11 @@ public final class DuelManager {
         UUID id = player.getUUID();
         DuelMatch match = fighterMatch.get(id);
         if (match != null) match.forfeit(player);
-        kitEdits.remove(id);
+        KitEditSession editSession = kitEdits.remove(id);
+        if (editSession != null) releaseKitEditChamber(server, editSession);
         SpectateSession spectatorSession = spectating.remove(id);
         if (spectatorSession != null) spectatorSession.match.removeSpectator(player);
-        guis.cancelAllFor(id);
+        guis.onPlayerDisconnect(id);
         queues.removePlayer(server, id);
         parties.onPlayerDisconnect(server, id);
         requests.remove(id);
@@ -202,23 +215,73 @@ public final class DuelManager {
     // Combat / event / world hooks (Wave 2)
     // ==================================================================
 
+    /**
+     * Party friendly-fire guard. Applies to every damage source, including
+     * arrows, tridents, splash potions and TNT (resolved to their owner below).
+     */
+    public boolean allowDamage(ServerPlayer victim, ServerPlayer attacker) {
+        if (victim == null || attacker == null) return true;
+        UUID victimId = victim.getUUID();
+        UUID attackerId = attacker.getUUID();
+        if (victimId.equals(attackerId)) return true;
+        if (parties.areTeammates(victimId, attackerId)
+                && !parties.isFriendlyFireEnabled(victimId)) {
+            return false;
+        }
+        return true;
+    }
+
+    private static ServerPlayer resolveDamageAttacker(DamageSource source) {
+        if (source == null) return null;
+        if (source.getEntity() instanceof ServerPlayer player) return player;
+        if (source.getDirectEntity() instanceof ServerPlayer player) return player;
+        if (source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.Projectile projectile
+                && projectile.getOwner() instanceof ServerPlayer player) {
+            return player;
+        }
+        if (source.getEntity() instanceof net.minecraft.world.entity.projectile.Projectile projectile
+                && projectile.getOwner() instanceof ServerPlayer player) {
+            return player;
+        }
+        if (source.getDirectEntity() instanceof net.minecraft.world.entity.item.PrimedTnt tnt
+                && tnt.getOwner() instanceof ServerPlayer player) {
+            return player;
+        }
+        if (source.getEntity() instanceof net.minecraft.world.entity.item.PrimedTnt tnt
+                && tnt.getOwner() instanceof ServerPlayer player) {
+            return player;
+        }
+        if (source.getDirectEntity() instanceof net.minecraft.world.entity.AreaEffectCloud cloud
+                && cloud.getOwner() instanceof ServerPlayer player) {
+            return player;
+        }
+        if (source.getEntity() instanceof net.minecraft.world.entity.AreaEffectCloud cloud
+                && cloud.getOwner() instanceof ServerPlayer player) {
+            return player;
+        }
+        return null;
+    }
+
     public boolean allowDamage(LivingEntity victim, DamageSource source, float amount) {
         if (!(victim instanceof ServerPlayer player)) return true;
         UUID id = player.getUUID();
         if (kitEdits.containsKey(id) || guis.isInBetting(id)) return false;
         if (spectating.containsKey(id)) return false;
+        ServerPlayer damageAttacker = resolveDamageAttacker(source);
+        if (damageAttacker != null && !damageAttacker.getUUID().equals(id)) {
+            if (!allowDamage(player, damageAttacker)) return false;
+        }
         DuelMatch match = fighterMatch.get(id);
         if (match != null) {
-            if (source.getEntity() instanceof ServerPlayer attacker
-                    && !match.contains(attacker.getUUID())) {
+            if (damageAttacker != null && !match.contains(damageAttacker.getUUID())) {
                 return false; // no outside interference
             }
             return match.allowDamage(player, source, amount);
         }
-        if (source.getEntity() instanceof ServerPlayer attacker
-                && (fighterMatch.containsKey(attacker.getUUID())
-                || kitEdits.containsKey(attacker.getUUID())
-                || guis.isInBetting(attacker.getUUID()))) {
+        if (damageAttacker != null
+                && (fighterMatch.containsKey(damageAttacker.getUUID())
+                || kitEdits.containsKey(damageAttacker.getUUID())
+                || guis.isInBetting(damageAttacker.getUUID()))) {
             return false; // duel/editor participants cannot hit the crowd
         }
         return true;
@@ -248,11 +311,8 @@ public final class DuelManager {
         if (victim != null && fighterMatch.containsKey(victim.getUUID())) {
             return InteractionResult.FAIL; // crowd cannot jump into a duel
         }
-        if (victim != null) {
-            DuelPartyManager.DuelParty party = parties.getParty(id);
-            if (party != null && party.members.contains(victim.getUUID()) && !party.friendlyFire) {
-                return InteractionResult.FAIL;
-            }
+        if (victim != null && !allowDamage(victim, attacker)) {
+            return InteractionResult.FAIL;
         }
         return InteractionResult.PASS;
     }
@@ -317,7 +377,7 @@ public final class DuelManager {
         if (fighter != null && fighter.eliminated) return false;
         DuelKit kit = match.kit();
         if (kit == null || !kit.allowBuilding) return false;
-        return arenas.isBlockModificationAllowed(player, pos);
+        return arenas.isBlockModificationAllowed(player, pos, match);
     }
 
     public void onBlockBroken(ServerPlayer player, BlockPos pos, BlockState state) {
@@ -330,8 +390,22 @@ public final class DuelManager {
     }
 
     public void onBlockPlaced(ServerPlayer player, BlockPos pos) {
+        if (pos == null) return;
         DuelArenaSlot slot = arenas.findSlotContaining(pos);
-        if (slot != null) slot.recordPlaced(pos);
+        if (slot == null) return;
+        slot.recordPlaced(pos);
+        // Bucket fluid placements can also touch the clicked cell itself when
+        // the target is replaceable; record both positions so rollback clears
+        // any water/lava source block even in world-bound arenas.
+        if (player != null && player.level() instanceof ServerLevel level) {
+            BlockState state = level.getBlockState(pos);
+            if (!state.getFluidState().isEmpty()) {
+                for (net.minecraft.core.Direction dir : net.minecraft.core.Direction.values()) {
+                    BlockPos neighbor = pos.relative(dir);
+                    if (slot.containsBlock(neighbor)) slot.recordPlaced(neighbor);
+                }
+            }
+        }
     }
 
     public boolean shouldProtectExplosionBlock(net.minecraft.server.level.ServerLevel level, Vec3 center, BlockPos pos) {
@@ -430,6 +504,21 @@ public final class DuelManager {
             ItemStack held = player.getItemInHand(hand);
             if (match.blocksCombat() && held.is(net.minecraft.world.item.Items.ENDER_PEARL)) {
                 return InteractionResult.FAIL;
+            }
+        }
+        if (match != null && !match.blocksCombat()) {
+            // Bucket use does not route through the BlockItem placement hook;
+            // record the aimed block so fluid placements are rolled back too.
+            ItemStack bucket = player.getItemInHand(hand);
+            if (bucket.is(net.minecraft.world.item.Items.WATER_BUCKET)
+                    || bucket.is(net.minecraft.world.item.Items.LAVA_BUCKET)) {
+                var hit = player.pick(5.0, 0.0f, false);
+                if (hit instanceof net.minecraft.world.phys.BlockHitResult blockHit) {
+                    BlockPos clicked = blockHit.getBlockPos();
+                    BlockPos target = player.level().getBlockState(clicked).canBeReplaced()
+                            ? clicked : clicked.relative(blockHit.getDirection());
+                    if (arenas.findSlotContaining(target) != null) onBlockPlaced(player, target);
+                }
             }
         }
         if ((match != null || kitEdits.containsKey(player.getUUID())
@@ -577,16 +666,38 @@ public final class DuelManager {
             if (slot != null) arenas.releaseSlot(server, slot);
             return null;
         }
-        for (ServerPlayer player : teamA) {
-            if (!canStartMatch(player)) {
+        Set<UUID> seen = new HashSet<>();
+        for (List<ServerPlayer> team : List.of(teamA, teamB)) {
+            for (ServerPlayer player : team) {
+                if (player == null || player.getUUID() == null || !seen.add(player.getUUID())) {
+                    // Duplicate participants (e.g. /duels start @s @s) are invalid.
+                    arenas.releaseSlot(server, slot);
+                    return null;
+                }
+                if (!canStartMatch(player)) {
+                    arenas.releaseSlot(server, slot);
+                    return null;
+                }
+            }
+        }
+        boolean ownInv = DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId);
+        DuelKit resolvedKit = ownInv ? null : kits.getKit(kitId);
+        if (ownInv && RelicboundMod.CONFIG != null && !RelicboundMod.CONFIG.duelOwnInventoryEnabled) {
+            arenas.releaseSlot(server, slot);
+            return null;
+        }
+        if (!ownInv) {
+            if (resolvedKit == null) {
                 arenas.releaseSlot(server, slot);
                 return null;
             }
-        }
-        for (ServerPlayer player : teamB) {
-            if (!canStartMatch(player)) {
-                arenas.releaseSlot(server, slot);
-                return null;
+            for (List<ServerPlayer> team : List.of(teamA, teamB)) {
+                for (ServerPlayer player : team) {
+                    if (!hasKitPermission(player, resolvedKit)) {
+                        arenas.releaseSlot(server, slot);
+                        return null;
+                    }
+                }
             }
         }
         DuelMatch match = null;
@@ -611,12 +722,13 @@ public final class DuelManager {
         }
     }
 
-    private boolean canStartMatch(ServerPlayer player) {
-        if (player == null || player.isRemoved()) return false;
+    boolean canStartMatch(ServerPlayer player) {
+        if (player == null || player.isRemoved() || player.isDeadOrDying()) return false;
         if (!isEnabled()) return false;
         if (isInActiveDuelOrEdit(player.getUUID())) return false;
         if (RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID())) return false;
-        return !vault.isVaulted(player.getUUID());
+        if (vault.isVaulted(player.getUUID())) return false;
+        return SessionLock.canEnterExclusiveSession(player, false, "a duel") == null;
     }
 
     public DuelMatch beginWagerMatch(MinecraftServer server, String wagerMatchId, String kitId,
@@ -719,8 +831,14 @@ public final class DuelManager {
 
     public void sendDuelRequest(ServerPlayer sender, UUID targetId, String kitId,
                                 String arenaId, boolean bo3, boolean betting) {
+        if (sender == null) return;
         MinecraftServer server = sender.level().getServer();
         if (server == null) return;
+        if (sender.isDeadOrDying()) {
+            sender.sendSystemMessage(Component.literal("[Duel] You cannot duel while dead or dying.")
+                    .withStyle(ChatFormatting.RED));
+            return;
+        }
         if (!isEnabled()) {
             sender.sendSystemMessage(Component.literal("[Duel] Duels are disabled on this server.")
                     .withStyle(ChatFormatting.RED));
@@ -750,6 +868,11 @@ public final class DuelManager {
                     .withStyle(ChatFormatting.RED));
             return;
         }
+        if (target.isDeadOrDying()) {
+            sender.sendSystemMessage(Component.literal("[Duel] That player is dead or dying.")
+                    .withStyle(ChatFormatting.RED));
+            return;
+        }
         if (isInActiveDuelOrEdit(sender.getUUID()) || isInActiveDuelOrEdit(target.getUUID())) {
             sender.sendSystemMessage(Component.literal("[Duel] One of you is already busy.")
                     .withStyle(ChatFormatting.RED));
@@ -772,12 +895,30 @@ public final class DuelManager {
                     .withStyle(ChatFormatting.RED));
             return;
         }
+        if (betting && (!meetsWagerRequirement(sender.getUUID())
+                || !meetsWagerRequirement(target.getUUID()))) {
+            sender.sendSystemMessage(Component.literal(
+                    "[Duel] Both players need at least " + WAGER_MIN_MATCHES
+                            + " completed duels before item betting is enabled.")
+                    .withStyle(ChatFormatting.RED));
+            return;
+        }
         if (!DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId)) {
             DuelKit kit = kits.getKit(kitId);
-            if (kit == null || !hasKitPermission(sender, kit)) {
-                sender.sendSystemMessage(Component.literal("[Duel] You cannot use that kit.")
+            if (kit == null || !hasKitPermission(sender, kit)
+                    || !hasKitPermission(target, kit)) {
+                sender.sendSystemMessage(Component.literal("[Duel] One of you cannot use that kit.")
                         .withStyle(ChatFormatting.RED));
                 return;
+            }
+            if (arenaId != null && !arenaId.isBlank()) {
+                DuelArenaSpec arena = arenas.getArena(arenaId);
+                if (arena == null || !kit.isArenaAllowed(arena.id)) {
+                    sender.sendSystemMessage(Component.literal(
+                            "[Duel] That kit cannot be used in the selected arena.")
+                            .withStyle(ChatFormatting.RED));
+                    return;
+                }
             }
         }
         DuelRequest request = new DuelRequest(sender, target, kitId, arenaId, bo3, betting);
@@ -812,6 +953,12 @@ public final class DuelManager {
     }
 
     public boolean acceptDuel(MinecraftServer server, ServerPlayer target, String senderNameOrNull) {
+        if (server == null || target == null) return false;
+        if (target.isDeadOrDying()) {
+            target.sendSystemMessage(Component.literal("[Duel] You cannot duel while dead or dying.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         DuelRequest request = requests.get(target.getUUID());
         if (request == null || System.currentTimeMillis() - request.createdAt > REQUEST_TTL_MILLIS) {
             target.sendSystemMessage(Component.literal("[Duel] No pending duel request.")
@@ -832,10 +979,28 @@ public final class DuelManager {
             return false;
         }
         requests.remove(target.getUUID());
+        if (sender.isDeadOrDying()) {
+            target.sendSystemMessage(Component.literal("[Duel] The challenger is dead or dying.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (isInActiveDuelOrEdit(sender.getUUID()) || isInActiveDuelOrEdit(target.getUUID())
                 || vault.isVaulted(sender.getUUID()) || vault.isVaulted(target.getUUID())) {
             target.sendSystemMessage(Component.literal("[Duel] One of you is already busy.")
                     .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        String targetDeny = SessionLock.canEnterExclusiveSession(target, false, "a duel");
+        if (targetDeny != null) {
+            target.sendSystemMessage(Component.literal("[Duel] " + targetDeny)
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        String senderDeny = SessionLock.canEnterExclusiveSession(sender, false, "a duel");
+        if (senderDeny != null) {
+            String msg = "[Duel] " + senderDeny;
+            target.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.RED));
+            sender.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.RED));
             return false;
         }
         if (RelicboundMod.TOURNAMENTS.isParticipant(sender.getUUID())
@@ -843,6 +1008,27 @@ public final class DuelManager {
             target.sendSystemMessage(Component.literal(
                     "[Duel] One of you is in a tournament.").withStyle(ChatFormatting.RED));
             return false;
+        }
+        boolean ownInventory = DuelKitRegistry.OWN_INVENTORY_ID.equals(request.kitId);
+        if (ownInventory && RelicboundMod.CONFIG != null
+                && !RelicboundMod.CONFIG.duelOwnInventoryEnabled) {
+            target.sendSystemMessage(Component.literal("[Duel] Own-inventory duels are disabled.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        DuelKit kit = null;
+        if (!ownInventory) {
+            kit = kits.getKit(request.kitId);
+            if (kit == null) {
+                target.sendSystemMessage(Component.literal("[Duel] That kit no longer exists.")
+                        .withStyle(ChatFormatting.RED));
+                return false;
+            }
+            if (!hasKitPermission(sender, kit) || !hasKitPermission(target, kit)) {
+                target.sendSystemMessage(Component.literal("[Duel] One of you cannot use that kit.")
+                        .withStyle(ChatFormatting.RED));
+                return false;
+            }
         }
         if (request.betting && RelicboundMod.CONFIG != null
                 && !RelicboundMod.CONFIG.duelItemBettingEnabled) {
@@ -856,12 +1042,18 @@ public final class DuelManager {
                     .withStyle(ChatFormatting.RED));
             return false;
         }
+        if (request.betting && (!meetsWagerRequirement(sender.getUUID())
+                || !meetsWagerRequirement(target.getUUID()))) {
+            target.sendSystemMessage(Component.literal(
+                    "[Duel] Both players need at least " + WAGER_MIN_MATCHES
+                            + " completed duels before item betting is enabled.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (request.betting) {
             guis.openBettingGui(this, sender, target, request.kitId, request.arenaId, request.bo3);
             return true;
         }
-        DuelKit kit = DuelKitRegistry.OWN_INVENTORY_ID.equals(request.kitId)
-                ? null : kits.getKitOrDefault(request.kitId);
         DuelArenaSlot slot = arenas.allocateSlot(server, request.arenaId, kit);
         if (slot == null) {
             target.sendSystemMessage(Component.literal("[Duel] No arena is available right now.")
@@ -927,7 +1119,8 @@ public final class DuelManager {
     public void forfeit(MinecraftServer server, ServerPlayer player) {
         if (kitEdits.containsKey(player.getUUID())) {
             restoreFromEdit(player);
-            kitEdits.remove(player.getUUID());
+            KitEditSession session = kitEdits.remove(player.getUUID());
+            releaseKitEditChamber(server, session);
             guis.cancelAllFor(player.getUUID());
             player.sendSystemMessage(Component.literal(
                     "[Duel] Left the kit editor; your inventory was restored.")
@@ -988,6 +1181,12 @@ public final class DuelManager {
     }
 
     public boolean canJoinQueue(ServerPlayer player, String kitId, int teamSize) {
+        if (player == null) return false;
+        if (player.isDeadOrDying()) {
+            player.sendSystemMessage(Component.literal("[Duel] You cannot queue while dead or dying.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (!isEnabled()) {
             player.sendSystemMessage(Component.literal("[Duel] Duels are disabled on this server.")
                     .withStyle(ChatFormatting.RED));
@@ -1003,6 +1202,12 @@ public final class DuelManager {
                     .withStyle(ChatFormatting.RED));
             return false;
         }
+        String sessionDenial = SessionLock.canEnterExclusiveSession(player, false, "the duel queue");
+        if (sessionDenial != null) {
+            player.sendSystemMessage(Component.literal("[Duel] " + sessionDenial)
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId)
                 && RelicboundMod.CONFIG != null
                 && !RelicboundMod.CONFIG.duelOwnInventoryEnabled) {
@@ -1011,7 +1216,7 @@ public final class DuelManager {
             return false;
         }
         if (!DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId)) {
-            DuelKit kit = kits.getKitOrDefault(kitId);
+            DuelKit kit = kits.getKit(kitId);
             if (kit == null) {
                 player.sendSystemMessage(Component.literal("[Duel] That queue's kit is missing.")
                         .withStyle(ChatFormatting.RED));
@@ -1027,25 +1232,112 @@ public final class DuelManager {
     }
 
     public boolean canJoinQueueSilently(ServerPlayer player, String kitId) {
+        if (player == null || player.isDeadOrDying() || player.isRemoved()) return false;
         if (!isEnabled()) return false;
         if (RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID())) return false;
         if (isInActiveDuelOrEdit(player.getUUID()) || vault.isVaulted(player.getUUID())) return false;
+        if (SessionLock.canEnterExclusiveSession(player, false, "the duel queue") != null) return false;
         if (DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId)
                 && RelicboundMod.CONFIG != null
                 && !RelicboundMod.CONFIG.duelOwnInventoryEnabled) return false;
         if (DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId)) return true;
-        DuelKit kit = kits.getKitOrDefault(kitId);
+        DuelKit kit = kits.getKit(kitId);
         return kit != null && hasKitPermission(player, kit);
     }
 
-    private static boolean hasKitPermission(ServerPlayer player, DuelKit kit) {
+    /** True when the player has completed enough duels to wager items. */
+    public boolean meetsWagerRequirement(UUID playerId) {
+        if (playerId == null) return false;
+        DuelStatsStore.PlayerStats statsRecord = stats.getStats(playerId);
+        return statsRecord != null && statsRecord.totalMatches() >= WAGER_MIN_MATCHES;
+    }
+
+    static boolean hasKitPermission(ServerPlayer player, DuelKit kit) {
+        if (player == null || kit == null) return false;
         String permission = kit.usePermission;
         if (permission == null || permission.isBlank()) return true;
         if (permission.contains("admin")) {
             return player.permissions().hasPermission(
-                    net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
+                    net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER)
+                    || player.level().getServer() != null
+                    && player.level().getServer().getPlayerList().isOp(player.nameAndId());
         }
-        return true;
+        // Non-admin nodes must be checked through an installed permissions
+        // provider (LuckPerms or Fabric Permissions API) via reflection. When
+        // no provider confirms the node, deny rather than silently allowing it.
+        Boolean checked = checkPermissionNode(player, permission);
+        return checked != null && checked;
+    }
+
+    private static Boolean checkPermissionNode(ServerPlayer player, String node) {
+        // 1) LuckPerms, if present.
+        try {
+            Class<?> providerClass = Class.forName("net.luckperms.api.LuckPermsProvider");
+            Object luckPerms = providerClass.getMethod("get").invoke(null);
+            if (luckPerms != null) {
+                Object userManager = luckPerms.getClass().getMethod("getUserManager")
+                        .invoke(luckPerms);
+                Object futureOrUser = userManager.getClass()
+                        .getMethod("getUser", UUID.class)
+                        .invoke(userManager, player.getUUID());
+                Object user = unwrapLuckPermsUser(futureOrUser);
+                if (user != null) {
+                    Object cachedData = user.getClass().getMethod("getCachedData").invoke(user);
+                    Object permissionData = cachedData.getClass()
+                            .getMethod("getPermissionData").invoke(cachedData);
+                    Object tristate = permissionData.getClass()
+                            .getMethod("checkPermission", String.class)
+                            .invoke(permissionData, node);
+                    if (tristate != null) {
+                        Method asBoolean = tristate.getClass().getMethod("asBoolean");
+                        Object result = asBoolean.invoke(tristate);
+                        if (result instanceof Boolean b) return b;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // LuckPerms not installed or API version differs.
+        }
+        // 2) Fabric Permissions API via the player's PermissionContextOwner.
+        try {
+            Identifier id = Identifier.tryParse(
+                    node.contains(":") ? node : "relicbound:" + node);
+            if (id != null) {
+                Class<?> ownerClass = Class.forName(
+                        "net.fabricmc.fabric.api.permission.v1.PermissionContextOwner");
+                Method check = ownerClass.getMethod("checkPermission",
+                        Identifier.class, boolean.class);
+                if (ownerClass.isInstance(player)) {
+                    Object result = check.invoke(player, id, false);
+                    if (result instanceof Boolean b) return b;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Fabric Permissions API unavailable.
+        }
+        return null;
+    }
+
+    private static Object unwrapLuckPermsUser(Object futureOrUser) {
+        if (futureOrUser == null) return null;
+        if (futureOrUser instanceof java.util.Optional<?> optional) {
+            return optional.orElse(null);
+        }
+        if (futureOrUser instanceof java.util.concurrent.CompletableFuture<?> future) {
+            Object value = future.getNow(null);
+            if (value instanceof java.util.Optional<?> optional) return optional.orElse(null);
+            return value;
+        }
+        if (futureOrUser instanceof java.util.concurrent.Future<?> future) {
+            try {
+                Object value = future.get(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (value instanceof java.util.Optional<?> optional) return optional.orElse(null);
+                return value;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return futureOrUser;
     }
 
     public boolean partyInvite(MinecraftServer server, ServerPlayer leader, String targetName) {
@@ -1059,7 +1351,13 @@ public final class DuelManager {
     }
 
     public boolean partyLeave(MinecraftServer server, ServerPlayer player) {
-        return parties.leave(server, player);
+        boolean left = parties.leave(server, player);
+        if (left && player != null) {
+            // Leaving a party must also remove the player from any queue they
+            // were in so their old party/team queue never strands.
+            queues.leaveQueue(server, player, null);
+        }
+        return left;
     }
 
     public boolean partyKick(MinecraftServer server, ServerPlayer leader, String targetName) {
@@ -1092,6 +1390,12 @@ public final class DuelManager {
     }
 
     public boolean spectate(MinecraftServer server, ServerPlayer player, String targetNameOrNull) {
+        if (player == null) return false;
+        if (player.isDeadOrDying()) {
+            player.sendSystemMessage(Component.literal("[Duel] You cannot spectate while dead or dying.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID())) {
             player.sendSystemMessage(Component.literal(
                     "[Duel] Finish your tournament before spectating.").withStyle(ChatFormatting.RED));
@@ -1103,6 +1407,12 @@ public final class DuelManager {
         }
         if (isInActiveDuelOrEdit(player.getUUID()) || vault.isVaulted(player.getUUID())) {
             player.sendSystemMessage(Component.literal("[Duel] You cannot spectate right now.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        String denial = SessionLock.canEnterExclusiveSession(player, false, "spectating a duel");
+        if (denial != null) {
+            player.sendSystemMessage(Component.literal("[Duel] " + denial)
                     .withStyle(ChatFormatting.RED));
             return false;
         }
@@ -1186,16 +1496,27 @@ public final class DuelManager {
         final Vec3 anchor;
         final int baseY;
         final long startedAtTick;
-        KitEditSession(String kitId, List<ItemStack> base, Vec3 anchor, int baseY, long startedAtTick) {
+        final int chamberIndex;
+        final int offsetX;
+        KitEditSession(String kitId, List<ItemStack> base, Vec3 anchor, int baseY,
+                       long startedAtTick, int chamberIndex, int offsetX) {
             this.kitId = kitId;
             this.base = base;
             this.anchor = anchor;
             this.baseY = baseY;
             this.startedAtTick = startedAtTick;
+            this.chamberIndex = chamberIndex;
+            this.offsetX = offsetX;
         }
     }
 
     public boolean startKitEdit(MinecraftServer server, ServerPlayer player, String kitId) {
+        if (server == null || player == null) return false;
+        if (player.isDeadOrDying()) {
+            player.sendSystemMessage(Component.literal("[Duel] You cannot edit a kit while dead or dying.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
         if (!isEnabled()) {
             player.sendSystemMessage(Component.literal("[Duel] Duels are disabled on this server.")
                     .withStyle(ChatFormatting.RED));
@@ -1222,7 +1543,13 @@ public final class DuelManager {
                     .withStyle(ChatFormatting.RED));
             return false;
         }
-        DuelKit kit = kits.getKitOrDefault(kitId);
+        String denial = SessionLock.canEnterExclusiveSession(player, false, "the kit editor");
+        if (denial != null) {
+            player.sendSystemMessage(Component.literal("[Duel] " + denial)
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        DuelKit kit = kits.getKit(kitId);
         if (kit == null || !hasKitPermission(player, kit)) {
             player.sendSystemMessage(Component.literal("[Duel] Unknown kit: " + kitId)
                     .withStyle(ChatFormatting.RED));
@@ -1234,7 +1561,15 @@ public final class DuelManager {
             return false;
         }
         KitEditDestination destination = resolveKitEditDestination(server);
-        ensureKitEditVoidChamber(destination.level(), destination.baseY());
+        if (destination == null) {
+            restoreVaultWithSwap(server, player);
+            player.sendSystemMessage(Component.literal("[Duel] Could not resolve a kit editor dimension.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        int chamberIndex = allocateKitEditChamberIndex();
+        int offsetX = chamberIndex * KIT_EDIT_CHAMBER_STRIDE_X;
+        ensureKitEditVoidChamber(destination.level(), destination.baseY(), offsetX);
         UUID playerId = player.getUUID();
         ItemStack[] rawKit = kits.resolveKitItems(server, kit);
         List<ItemStack> base = new ArrayList<>(DuelKit.SLOT_COUNT);
@@ -1249,8 +1584,9 @@ public final class DuelManager {
             player.inventoryMenu.sendAllDataToRemote();
             player.containerMenu.sendAllDataToRemote();
             kitEdits.put(playerId, new KitEditSession(kit.id, base,
-                    new Vec3(KIT_EDIT_CENTER_X, destination.baseY() + 1.0, KIT_EDIT_CENTER_Z),
-                    destination.baseY(), server.getTickCount()));
+                    new Vec3(kitEditCenterX(offsetX), destination.baseY() + 1.0,
+                            KIT_EDIT_CENTER_Z),
+                    destination.baseY(), server.getTickCount(), chamberIndex, offsetX));
         } finally {
             ProgressionGuard.endInventorySwap(playerId);
         }
@@ -1261,11 +1597,21 @@ public final class DuelManager {
         player.removeAllEffects();
         player.clearFire();
         player.setRemainingFireTicks(0);
-        teleportToKitEditChamber(player, destination);
+        teleportToKitEditChamber(player, destination, offsetX);
         player.sendSystemMessage(Component.literal(
                 "[Duel] Kit editor: rearrange items, then /kit save (or /kit cancel to exit, /kit reset to reset).")
                 .withStyle(ChatFormatting.AQUA));
         return true;
+    }
+
+    private int allocateKitEditChamberIndex() {
+        Set<Integer> used = new HashSet<>();
+        for (KitEditSession session : kitEdits.values()) {
+            if (session != null) used.add(session.chamberIndex);
+        }
+        int index = 0;
+        while (used.contains(index)) index++;
+        return index;
     }
 
     public boolean saveKitEdit(MinecraftServer server, ServerPlayer player) {
@@ -1293,6 +1639,7 @@ public final class DuelManager {
         }
         layouts.saveLayout(server, player.getUUID(), session.kitId, permutation);
         kitEdits.remove(player.getUUID());
+        releaseKitEditChamber(server, session);
         restoreVaultWithSwap(server, player);
         player.sendSystemMessage(Component.literal("[Duel] Kit layout saved.").withStyle(ChatFormatting.GREEN));
         return true;
@@ -1309,6 +1656,7 @@ public final class DuelManager {
         layouts.resetLayout(server, player.getUUID(), kitId);
         if (session != null) {
             forgetKitEditSession(kitEdits, player.getUUID());
+            releaseKitEditChamber(server, session);
             guis.cancelAllFor(player.getUUID());
             restoreFromEdit(player);
         }
@@ -1320,12 +1668,14 @@ public final class DuelManager {
     /** Leaves the kit editor without saving and restores the vaulted inventory. */
     public boolean cancelKitEdit(MinecraftServer server, ServerPlayer player) {
         if (player == null) return false;
-        if (!kitEdits.containsKey(player.getUUID())) {
+        KitEditSession session = kitEdits.get(player.getUUID());
+        if (session == null) {
             player.sendSystemMessage(Component.literal("[Duel] You are not editing a kit.")
                     .withStyle(ChatFormatting.RED));
             return false;
         }
         forgetKitEditSession(kitEdits, player.getUUID());
+        releaseKitEditChamber(server, session);
         guis.cancelAllFor(player.getUUID());
         restoreFromEdit(player);
         player.sendSystemMessage(Component.literal(
@@ -1380,16 +1730,18 @@ public final class DuelManager {
         for (UUID id : new ArrayList<>(kitEdits.keySet())) {
             ServerPlayer player = server.getPlayerList().getPlayer(id);
             if (player == null) {
-                kitEdits.remove(id);
+                KitEditSession removed = kitEdits.remove(id);
+                releaseKitEditChamber(server, removed);
                 continue;
             }
             KitEditSession session = kitEdits.get(id);
             if (session == null) continue;
             int baseY = destination == null ? session.baseY : destination.baseY();
             boolean wrongLevel = destination != null && player.level() != destination.level();
-            if (wrongLevel || !isInsideKitEditChamber(player.getX(), player.getY(), player.getZ(), baseY)) {
+            if (wrongLevel || !isInsideKitEditChamber(player.getX(), player.getY(), player.getZ(),
+                    baseY, session.offsetX)) {
                 if (destination != null) {
-                    teleportToKitEditChamber(player, destination);
+                    teleportToKitEditChamber(player, destination, session.offsetX);
                 } else {
                     GrimExemption.grant(player);
                     player.teleportTo((ServerLevel) player.level(), session.anchor.x, session.anchor.y,
@@ -1417,7 +1769,7 @@ public final class DuelManager {
             // then keeps the chamber completely clean.
             int elapsedTicks = (int) Math.max(0L, now - session.startedAtTick);
             List<ItemStack> currentInventory = snapshotInventory(player);
-            AABB box = kitEditChamberBox(baseY);
+            AABB box = kitEditChamberBox(baseY, session.offsetX);
             for (ItemEntity item : player.level().getEntitiesOfClass(ItemEntity.class, box)) {
                 // Never touch a stack another editor owns; its own session loop
                 // is responsible for recovery or cleanup.
@@ -1464,59 +1816,135 @@ public final class DuelManager {
      * so the shell is above normal terrain.</p>
      */
     public void ensureKitEditVoidChamber(ServerLevel level) {
-        ensureKitEditVoidChamber(level, KIT_EDIT_CHAMBER_BASE_Y);
+        ensureKitEditVoidChamber(level, KIT_EDIT_CHAMBER_BASE_Y, 0);
     }
 
     public void ensureKitEditVoidChamber(ServerLevel level, int baseY) {
+        ensureKitEditVoidChamber(level, baseY, 0);
+    }
+
+    public void ensureKitEditVoidChamber(ServerLevel level, int baseY, int offsetX) {
         if (level == null) return;
-        String cacheKey = level.dimension().identifier() + "@" + baseY;
+        String cacheKey = chamberCacheKey(level, baseY, offsetX);
         if (!builtKitEditChambers.add(cacheKey)) {
             return;
+        }
+        if (!isKitEditDimension(level)) {
+            // Overworld fallback: snapshot the real world blocks before the
+            // temporary chamber overwrites them so they can be restored on exit.
+            String snapshotKey = chamberSnapshotKey(level, baseY, offsetX);
+            if (!fallbackChamberSnapshots.containsKey(snapshotKey)) {
+                Map<BlockPos, BlockState> snapshot = new LinkedHashMap<>();
+                for (int x = KIT_EDIT_MIN_XZ + offsetX; x <= KIT_EDIT_MAX_XZ + offsetX; x++) {
+                    for (int z = KIT_EDIT_MIN_XZ; z <= KIT_EDIT_MAX_XZ; z++) {
+                        for (int y = baseY; y <= baseY + KIT_EDIT_WALL_HEIGHT; y++) {
+                            BlockPos pos = new BlockPos(x, y, z);
+                            snapshot.put(pos, level.getBlockState(pos));
+                        }
+                    }
+                }
+                fallbackChamberSnapshots.put(snapshotKey, snapshot);
+            }
         }
         BlockState floor = Blocks.SMOOTH_QUARTZ.defaultBlockState();
         BlockState cornerMarker = Blocks.SEA_LANTERN.defaultBlockState();
         BlockState wall = Blocks.BARRIER.defaultBlockState();
         BlockState air = Blocks.AIR.defaultBlockState();
-        for (int x = KIT_EDIT_MIN_XZ; x <= KIT_EDIT_MAX_XZ; x++) {
+        int minX = KIT_EDIT_MIN_XZ + offsetX;
+        int maxX = KIT_EDIT_MAX_XZ + offsetX;
+        for (int x = minX; x <= maxX; x++) {
+            int localX = x - offsetX;
             for (int z = KIT_EDIT_MIN_XZ; z <= KIT_EDIT_MAX_XZ; z++) {
-                boolean corner = (x == KIT_EDIT_MIN_XZ || x == KIT_EDIT_MAX_XZ)
+                boolean corner = (localX == KIT_EDIT_MIN_XZ || localX == KIT_EDIT_MAX_XZ)
                         && (z == KIT_EDIT_MIN_XZ || z == KIT_EDIT_MAX_XZ);
                 level.setBlock(new BlockPos(x, baseY, z), corner ? cornerMarker : floor, 2);
                 for (int y = baseY + 1; y <= baseY + KIT_EDIT_WALL_HEIGHT; y++) {
-                    boolean perimeter = x == KIT_EDIT_MIN_XZ || x == KIT_EDIT_MAX_XZ
+                    boolean perimeter = localX == KIT_EDIT_MIN_XZ || localX == KIT_EDIT_MAX_XZ
                             || z == KIT_EDIT_MIN_XZ || z == KIT_EDIT_MAX_XZ;
                     boolean roof = y == baseY + KIT_EDIT_WALL_HEIGHT;
                     level.setBlock(new BlockPos(x, y, z), perimeter || roof ? wall : air, 2);
                 }
             }
         }
-        clearKitEditChamberItems(level, baseY);
+        clearKitEditChamberItems(level, baseY, offsetX);
     }
 
-    private static void clearKitEditChamberItems(ServerLevel level, int baseY) {
+    private static boolean isKitEditDimension(ServerLevel level) {
+        return level != null && KIT_EDIT_DIMENSION_ID.equals(
+                level.dimension().identifier().toString());
+    }
+
+    private static String chamberCacheKey(ServerLevel level, int baseY, int offsetX) {
+        return level.dimension().identifier() + "@" + baseY + "@" + offsetX;
+    }
+
+    private static String chamberSnapshotKey(ServerLevel level, int baseY, int offsetX) {
+        return level.dimension().identifier() + "@" + baseY + "@" + offsetX;
+    }
+
+    private void releaseKitEditChamber(MinecraftServer server, KitEditSession session) {
+        if (server == null || session == null) return;
+        KitEditDestination destination = resolveKitEditDestination(server);
+        if (destination == null) return;
+        String snapshotKey = chamberSnapshotKey(destination.level(), destination.baseY(),
+                session.offsetX);
+        Map<BlockPos, BlockState> snapshot = fallbackChamberSnapshots.remove(snapshotKey);
+        if (snapshot == null) return;
+        ServerLevel level = destination.level();
+        List<Map.Entry<BlockPos, BlockState>> entries = new ArrayList<>(snapshot.entrySet());
+        entries.sort(Comparator.comparingInt(
+                (Map.Entry<BlockPos, BlockState> e) -> e.getKey().getY()).reversed());
+        for (Map.Entry<BlockPos, BlockState> entry : entries) {
+            BlockState state = entry.getValue();
+            level.setBlock(entry.getKey(), state == null ? Blocks.AIR.defaultBlockState() : state, 2);
+        }
+        clearKitEditChamberItems(level, destination.baseY(), session.offsetX);
+        builtKitEditChambers.remove(chamberCacheKey(level, destination.baseY(), session.offsetX));
+    }
+
+    private static void clearKitEditChamberItems(ServerLevel level, int baseY, int offsetX) {
         if (level == null) return;
-        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, kitEditChamberBox(baseY))) {
+        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class,
+                kitEditChamberBox(baseY, offsetX))) {
             item.discard();
         }
     }
 
     private static AABB kitEditChamberBox(int baseY) {
-        return new AABB(KIT_EDIT_INNER_MIN_XZ - 1.0, baseY + 0.5, KIT_EDIT_INNER_MIN_XZ - 1.0,
-                KIT_EDIT_INNER_MAX_XZ + 1.0, baseY + KIT_EDIT_WALL_HEIGHT + 0.5,
+        return kitEditChamberBox(baseY, 0);
+    }
+
+    private static AABB kitEditChamberBox(int baseY, int offsetX) {
+        return new AABB(KIT_EDIT_INNER_MIN_XZ - 1.0 + offsetX, baseY + 0.5,
+                KIT_EDIT_INNER_MIN_XZ - 1.0,
+                KIT_EDIT_INNER_MAX_XZ + 1.0 + offsetX, baseY + KIT_EDIT_WALL_HEIGHT + 0.5,
                 KIT_EDIT_INNER_MAX_XZ + 1.0);
     }
 
+    private static double kitEditCenterX(int offsetX) {
+        return KIT_EDIT_CENTER_X + offsetX;
+    }
+
     private static void teleportToKitEditChamber(ServerPlayer player, KitEditDestination destination) {
+        teleportToKitEditChamber(player, destination, 0);
+    }
+
+    private static void teleportToKitEditChamber(ServerPlayer player, KitEditDestination destination,
+                                                 int offsetX) {
         if (player == null || destination == null) return;
         GrimExemption.grant(player);
-        player.teleportTo(destination.level(), KIT_EDIT_CENTER_X, destination.baseY() + 1.0,
+        player.teleportTo(destination.level(), kitEditCenterX(offsetX), destination.baseY() + 1.0,
                 KIT_EDIT_CENTER_Z, Set.of(), player.getYRot(), player.getXRot(), false);
         player.resetFallDistance();
     }
 
     /** Pure chamber-bound predicate (unit-tested without a server). */
     static boolean isInsideKitEditChamber(double x, double y, double z, int baseY) {
-        return x >= KIT_EDIT_INNER_MIN_XZ && x <= KIT_EDIT_INNER_MAX_XZ
+        return isInsideKitEditChamber(x, y, z, baseY, 0);
+    }
+
+    static boolean isInsideKitEditChamber(double x, double y, double z, int baseY, int offsetX) {
+        return x >= KIT_EDIT_INNER_MIN_XZ + offsetX && x <= KIT_EDIT_INNER_MAX_XZ + offsetX
                 && y >= baseY + 0.5 && y <= baseY + KIT_EDIT_WALL_HEIGHT
                 && z >= KIT_EDIT_INNER_MIN_XZ && z <= KIT_EDIT_INNER_MAX_XZ;
     }
@@ -1544,11 +1972,16 @@ public final class DuelManager {
         stats.getOrCreate(subject.getUUID(), subject.getName().getString());
         viewer.sendSystemMessage(Component.literal("=== Duel Stats: " + subject.getName().getString() + " ===")
                 .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+        viewer.sendSystemMessage(Component.literal(" • Overall: "
+                        + stats.getGlobalRating(subject.getUUID()) + " Elo")
+                .withStyle(ChatFormatting.AQUA));
         List<String> kitIds = new ArrayList<>(availableKitIds());
         kitIds.add(DuelKitRegistry.OWN_INVENTORY_ID);
         for (String kitId : kitIds) {
             int rating = stats.getRating(subject.getUUID(), kitId);
-            viewer.sendSystemMessage(Component.literal(" • " + prettify(kitId) + ": " + rating + " Elo")
+            String placement = stats.placementBadge(subject.getUUID(), kitId);
+            viewer.sendSystemMessage(Component.literal(" • " + prettify(kitId) + ": " + rating + " Elo"
+                            + (placement == null ? "" : " — " + placement))
                     .withStyle(ChatFormatting.AQUA));
         }
         DuelStatsStore.PlayerStats record = stats.getStats(subject.getUUID());
@@ -1924,9 +2357,12 @@ public final class DuelManager {
 
     /** Admin `/duels reload`: refuse while a match is live to avoid data races. */
     public boolean reload(MinecraftServer server) {
-        if (server == null || hasActiveMatches() || !kitEdits.isEmpty() || !spectating.isEmpty()) {
+        if (server == null || hasActiveMatches() || !kitEdits.isEmpty() || !spectating.isEmpty()
+                || queues.hasQueuedPlayers() || guis.hasActiveBetting()) {
             return false;
         }
+        // Flush pending stats before reloading them so no recent match is lost.
+        stats.saveNow(server);
         kits.load(server);
         layouts.load(server);
         stats.load(server);
@@ -1961,19 +2397,24 @@ public final class DuelManager {
             DuelVault.escrowWagerState(state, "selftest", a.toString(), List.of("item-a"),
                     b.toString(), List.of("item-b"));
             List<String> won = DuelVault.payoutWagerState(state, "selftest", a);
-            boolean payoutOk = won.size() == 2
-                    && DuelVault.pendingPayoutsFor(state, a).size() == 2
+            boolean payoutOk = won.equals(List.of("item-a", "item-b"))
+                    && DuelVault.pendingPayoutsFor(state, a).equals(List.of("item-a", "item-b"))
+                    && DuelVault.pendingPayoutsFor(state, b).isEmpty()
                     && state.escrows.isEmpty();
             List<String> delivered = DuelVault.takePendingPayouts(state, a);
-            boolean cleared = delivered.size() == 2
+            boolean cleared = delivered.equals(List.of("item-a", "item-b"))
                     && DuelVault.takePendingPayouts(state, a).isEmpty();
 
             DuelVault.WagerState refundState = new DuelVault.WagerState();
             DuelVault.escrowWagerState(refundState, "refund", a.toString(), List.of("x"),
                     b.toString(), List.of("y"));
             boolean refundOk = DuelVault.refundWagerState(refundState, "refund")
-                    && DuelVault.pendingPayoutsFor(refundState, a).size() == 1
-                    && DuelVault.pendingPayoutsFor(refundState, b).size() == 1;
+                    && refundState.escrows.isEmpty()
+                    && DuelVault.pendingPayoutsFor(refundState, a).equals(List.of("x"))
+                    && DuelVault.pendingPayoutsFor(refundState, b).equals(List.of("y"))
+                    && !DuelVault.refundWagerState(refundState, "refund")
+                    && DuelVault.pendingPayoutsFor(refundState, a).equals(List.of("x"))
+                    && DuelVault.pendingPayoutsFor(refundState, b).equals(List.of("y"));
 
             boolean ok = kitCount >= 10 && hasCoreKits && arenaSpecsOk && payoutOk && cleared && refundOk;
             return (ok ? "PASS" : "FAIL") + " duel kits=" + kitCount

@@ -94,7 +94,6 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             Map.entry("slam.push_lift", 0.35),
             Map.entry("slam.fire_ticks", 40.0),
             Map.entry("slam.shield_damage_multiplier", 0.5),
-            Map.entry("slam.fissure_length", 7.0),
 
             Map.entry("cinder.hit_gate_millis", 400.0),
             Map.entry("cinder.expiry_millis", 6000.0),
@@ -130,6 +129,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
     private final RelicWeaponContext ctx;
 
     private final Map<BrandKey, CinderState> cinder = new HashMap<>();
+    private final Map<UUID, PendingCinder> pendingCinders = new HashMap<>();
     private final Map<BrandKey, Long> lastCinderHit = new HashMap<>();
     private final Map<BrandKey, FuseState> fuses = new HashMap<>();
     private final Map<UUID, Long> lastDetonationMillis = new HashMap<>();
@@ -147,6 +147,9 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
     }
 
     private record CinderState(int stacks, long expiryMillis) {
+    }
+
+    private record PendingCinder(UUID victim, boolean mythic, long expiresTick) {
     }
 
     private record FuseState(ServerLevel level, UUID attacker, UUID victim,
@@ -333,12 +336,35 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
     public boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic) {
         if (sp == null || sl == null || victim == null || !victim.isAlive()) return false;
         if (!isBlackhand(sp.getMainHandItem())) return false;
-        if (ctx.isFriendly(sp, victim)) return false;
+        if (!ctx.isAttackableTarget(sp, victim)) return false;
         if (sp.getAttackStrengthScale(0.5f) < (float) tuned("cinder.charge_gate", false)) return false;
         // Shields facing the swing stop the Brand from taking hold.
         if (ctx.isTargetBlockingFrom(victim, sp.position())) return false;
-        applyCinder(sp, sl, victim, mythic, true);
-        return false;
+        BrandKey key = new BrandKey(sp.getUUID(), victim.getUUID());
+        if (fuses.containsKey(key)) return false;
+        long nowMs = System.currentTimeMillis();
+        long gate = (long) tuned("cinder.hit_gate_millis", false);
+        long last = lastCinderHit.getOrDefault(key, 0L);
+        if (last > 0L && nowMs - last < gate) return false;
+        // Pre-swing only records the token and lets RelicManager mark the
+        // shared 8-tick gate; Cinder mutation happens on confirmed damage.
+        long expiresTick = ctx.serverTick(sl) + 5L;
+        pendingCinders.put(sp.getUUID(), new PendingCinder(victim.getUUID(), mythic, expiresTick));
+        return true;
+    }
+
+    @Override
+    public void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                    ItemStack weapon, boolean mythic, float dealtAmount,
+                                    RelicWeaponContext context) {
+        if (attacker == null || level == null || victim == null) return;
+        PendingCinder pending = pendingCinders.remove(attacker.getUUID());
+        if (pending == null || !pending.victim().equals(victim.getUUID())) return;
+        if (ctx.serverTick(level) > pending.expiresTick()) return;
+        if (!isBlackhand(attacker.getMainHandItem())) return;
+        if (!ctx.isAttackableTarget(attacker, victim)) return;
+        if (ctx.isTargetBlockingFrom(victim, attacker.position())) return;
+        applyCinder(attacker, level, victim, pending.mythic(), true);
     }
 
     @Override
@@ -360,6 +386,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
         long nowMillis = System.currentTimeMillis();
         long nowTick = server.getTickCount();
         cinder.entrySet().removeIf(e -> nowMillis > e.getValue().expiryMillis());
+        pendingCinders.entrySet().removeIf(e -> nowTick > e.getValue().expiresTick());
         lastCinderHit.entrySet().removeIf(e -> nowMillis - e.getValue() > 60_000L);
         long detonationIcd = (long) tuned("cinder.detonation_icd_millis", false);
         long staleMillis = Math.max(60_000L, detonationIcd * 8L);
@@ -403,30 +430,41 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
         cinder.keySet().removeIf(k -> k.victim().equals(killedId) || k.attacker().equals(killedId));
         lastCinderHit.keySet().removeIf(k -> k.victim().equals(killedId) || k.attacker().equals(killedId));
         fuses.keySet().removeIf(k -> k.victim().equals(killedId) || k.attacker().equals(killedId));
+        pendingCinders.entrySet().removeIf(e -> e.getValue().victim().equals(killedId)
+                || e.getKey().equals(killedId));
         lastDetonationMillis.remove(killedId);
     }
 
     @Override
-    public void cleanupOnDeath(UUID uuid) {
+    public void cleanupPlayer(UUID uuid) {
         if (uuid == null) return;
         cinder.keySet().removeIf(k -> k.attacker().equals(uuid) || k.victim().equals(uuid));
         lastCinderHit.keySet().removeIf(k -> k.attacker().equals(uuid) || k.victim().equals(uuid));
         fuses.keySet().removeIf(k -> k.attacker().equals(uuid) || k.victim().equals(uuid));
+        pendingCinders.remove(uuid);
+        pendingCinders.entrySet().removeIf(e -> e.getValue().victim().equals(uuid));
         lastDetonationMillis.remove(uuid);
         vaults.remove(uuid);
+        ctx.clearDisplacementIfOwner(uuid, "vault");
         vaultFallImmunity.remove(uuid);
         fissures.removeIf(f -> f.owner.equals(uuid));
         slagPools.removeIf(p -> p.owner.equals(uuid));
     }
 
     @Override
+    public void cleanupOnDeath(UUID uuid) {
+        cleanupPlayer(uuid);
+    }
+
+    @Override
     public void cleanupOnDisconnect(UUID uuid) {
-        cleanupOnDeath(uuid);
+        cleanupPlayer(uuid);
     }
 
     @Override
     public void cleanupAll(MinecraftServer server) {
         cinder.clear();
+        pendingCinders.clear();
         lastCinderHit.clear();
         fuses.clear();
         lastDetonationMillis.clear();
@@ -458,7 +496,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
         VaultState v = vaults.remove(sp.getUUID());
         if (v == null) return;
         // Never strip fall immunity early while airborne; it expires naturally.
-        ctx.cleanupDisplacement(sp.getUUID());
+        ctx.clearDisplacementIfOwner(sp.getUUID(), "vault");
         double configured = tuned("vault.updraft_refund_fraction", false);
         double refund = cancelRefundFraction(v.phase, configured);
         if (refund > 0.0) {
@@ -581,7 +619,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             Entity victimEntity = fuse.level().getEntity(fuse.victim());
             if (!(victimEntity instanceof LivingEntity victim) || !victim.isAlive()) continue;
             ServerPlayer attacker = server.getPlayerList().getPlayer(fuse.attacker());
-            if (attacker == null) continue;
+            if (attacker == null || attacker.isSpectator()) continue;
             detonateCinder(attacker, fuse.level(), victim, fuse.mythic());
             if (fuse.mythic()) {
                 spawnSlagPool(attacker, fuse.level(), victim);
@@ -602,7 +640,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
         Vec3 centerEye = center.getEyePosition();
 
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !ctx.isFriendly(sp, e))) {
+                e -> ctx.isAttackableTarget(sp, e))) {
             if (!seen.add(e.getUUID())) continue;
             double dist = horizontalDistance(center.position(), e.position());
             if (dist > radius) continue;
@@ -693,6 +731,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             p.nextPulseTick = nowTick + p.pulseInterval;
 
             ServerPlayer owner = server.getPlayerList().getPlayer(p.owner);
+            if (owner != null && (owner.isDeadOrDying() || owner.isSpectator())) continue;
             float damage = (float) tuned("cinder.slag_damage", false);
             int slownessTicks = tunedI("cinder.slag_slowness_ticks", false);
             Vec3 poolEye = p.center.add(0.0, 0.5, 0.0);
@@ -700,8 +739,12 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                     p.center.x - p.radius, p.center.y - 0.5, p.center.z - p.radius,
                     p.center.x + p.radius, p.center.y + 2.0, p.center.z + p.radius);
             Set<UUID> hit = new HashSet<>();
+            ServerPlayer slagOwner = owner;
             for (LivingEntity e : p.level.getEntitiesOfClass(LivingEntity.class, box,
-                    e -> e.isAlive() && !isFriendlyToOwner(owner, p.owner, p.ownerTeamName, e))) {
+                    e -> e.isAlive()
+                            && (slagOwner != null
+                                ? ctx.isAttackableTarget(slagOwner, e)
+                                : !isFriendlyToOwner(null, p.owner, p.ownerTeamName, e)))) {
                 if (!hit.add(e.getUUID())) continue;
                 if (horizontalDistance(e.position(), p.center) > p.radius) continue;
                 if (!ctx.hasLineOfSight(p.level, poolEye, e.getEyePosition())) continue;
@@ -810,15 +853,22 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             if (vaults.get(id) != v) continue;
             ServerPlayer sp = server.getPlayerList().getPlayer(id);
             ServerLevel sl = sp != null && sp.level() instanceof ServerLevel level ? level : null;
-            if (sp == null || sl == null || sp.isDeadOrDying() || sp.isSpectator()
-                    || sl != v.level) {
+            if (sp == null) {
+                dropVault(id, null);
+                continue;
+            }
+            if (sl == null || sp.isDeadOrDying() || sp.isSpectator()) {
                 dropVault(id, sp);
+                continue;
+            }
+            if (sl != v.level) {
+                dropVault(id, sp);
+                refundVaultCancellation(sp, v, "Vault cancelled — dimension changed.");
                 continue;
             }
             if (!isBlackhand(sp.getMainHandItem())) {
                 dropVault(id, sp);
-                ctx.sendCombatFeedback(sp, Component.literal("Vault cancelled — weapon swapped")
-                        .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
+                refundVaultCancellation(sp, v, "Vault cancelled — weapon swapped.");
                 continue;
             }
 
@@ -831,17 +881,18 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                     telegraphVfx(sl, sp, v, nowTick);
                     continue;
                 }
-                if (!sp.onGround() || !ctx.tryDisplacement(sp, sl)) {
+                if (!sp.onGround() || !ctx.tryDisplacement(sp, sl, "vault")) {
                     dropVault(id, sp);
                     ctx.refundAbility(sp, RelicType.BLOODFANG_MACE.ability2CooldownKey, 1.0);
                     ctx.sendCombatFeedback(sp, Component.literal("Vault cancelled")
                             .withStyle(ChatFormatting.GRAY), FEEDBACK_ABILITY);
                     continue;
                 }
-                double jumpForward = tuned("vault.jump_forward", false);
-                double jumpUp = tuned("vault.jump_up", v.mythic);
-                sp.setDeltaMovement(v.horizontal.x * jumpForward, jumpUp,
-                        v.horizontal.z * jumpForward);
+                Vec3 launch = computeVaultLaunch(sp, v.landingTarget, v.mythic);
+                sp.setDeltaMovement(launch);
+                // Start the ballistic arc in the air immediately so the first
+                // tick uses air drag (matches computeVaultLaunch's simulation).
+                sp.setOnGround(false);
                 sp.hurtMarked = true;
                 sp.resetFallDistance();
                 int fireRes = tunedI("vault.fire_resistance_ticks", false);
@@ -910,9 +961,62 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
         }
     }
 
+    private void refundVaultCancellation(ServerPlayer sp, VaultState state, String message) {
+        if (sp == null || state == null) return;
+        double configured = tuned("vault.updraft_refund_fraction", false);
+        double refund = cancelRefundFraction(state.phase, configured);
+        if (refund > 0.0) {
+            ctx.refundAbility(sp, RelicType.BLOODFANG_MACE.ability2CooldownKey, refund);
+        }
+        ctx.sendCombatFeedback(sp, Component.literal(message)
+                        .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
+    }
+
+    /**
+     * Computes a discrete ballistic launch from the caster to the previewed
+     * landing target. The preview ring and the real slam therefore share one
+     * destination instead of the old fixed forward impulse drifting past it.
+     */
+    private Vec3 computeVaultLaunch(ServerPlayer sp, Vec3 landingTarget, boolean mythic) {
+        Vec3 from = sp.position();
+        double dx = landingTarget.x - from.x;
+        double dz = landingTarget.z - from.z;
+        double horizontal = Math.hypot(dx, dz);
+        double jumpUp = tuned("vault.jump_up", mythic);
+        double jumpForward = tuned("vault.jump_forward", false);
+        if (horizontal < 0.05) {
+            Vec3 horiz = horizontalLook(sp);
+            return new Vec3(horiz.x * jumpForward, jumpUp, horiz.z * jumpForward);
+        }
+        double gravity = 0.08;
+        double verticalDrag = 0.98;
+        double horizontalDrag = 0.91;
+        double targetY = landingTarget.y;
+        double y = from.y;
+        double vy = jumpUp;
+        int flightTicks = -1;
+        for (int tick = 1; tick <= 80; tick++) {
+            y += vy;
+            vy = (vy - gravity) * verticalDrag;
+            if (vy < 0.0 && y <= targetY) {
+                flightTicks = tick;
+                break;
+            }
+        }
+        if (flightTicks < 1) flightTicks = 20;
+        double horizSum = 0.0;
+        double factor = 1.0;
+        for (int tick = 0; tick < flightTicks; tick++) {
+            horizSum += factor;
+            factor *= horizontalDrag;
+        }
+        if (horizSum < 1.0E-4) horizSum = 1.0;
+        return new Vec3(dx / horizSum, jumpUp, dz / horizSum);
+    }
+
     private void dropVault(UUID id, ServerPlayer sp) {
         vaults.remove(id);
-        ctx.cleanupDisplacement(id);
+        ctx.clearDisplacementIfOwner(id, "vault");
         // Never strip fall immunity while airborne: only clear once grounded.
         if (sp != null && sp.onGround()) {
             vaultFallImmunity.remove(id);
@@ -1024,7 +1128,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
         boolean anyLanded = false;
 
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !ctx.isFriendly(sp, e))) {
+                e -> ctx.isAttackableTarget(sp, e))) {
             if (!hitThisSlam.add(e.getUUID())) continue;
             if (!withinSlamVerticalEnvelope(
                     e.getBoundingBox().minY, e.getBoundingBox().maxY,
@@ -1157,6 +1261,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             f.nextPulseTick = nowTick + f.pulseInterval;
 
             ServerPlayer owner = server.getPlayerList().getPlayer(f.owner);
+            if (owner != null && (owner.isDeadOrDying() || owner.isSpectator())) continue;
             float damage = (float) tuned("fissure.damage", false);
             int slownessTicks = tunedI("fissure.slowness_ticks", false);
             int fireTicks = Math.max(0, tunedI("fissure.fire_ticks", false));
@@ -1170,9 +1275,12 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                         1, 0.15, 0.05, 0.15, 0.0);
                 AABB box = new AABB(pos).inflate(1.15);
                 Vec3 pulseCenter = new Vec3(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+                ServerPlayer fissureOwner = owner;
                 for (LivingEntity e : f.level.getEntitiesOfClass(LivingEntity.class, box,
                         e -> e.isAlive()
-                                && !isFriendlyToOwner(owner, f.owner, f.ownerTeamName, e)
+                                && (fissureOwner != null
+                                    ? ctx.isAttackableTarget(fissureOwner, e)
+                                    : !isFriendlyToOwner(null, f.owner, f.ownerTeamName, e))
                                 && ctx.hasLineOfSight(f.level, pulseCenter, e.getEyePosition()))) {
                     if (!hitThisPulse.add(e.getUUID())) continue;
                     // Fissure pulses own their 0.5s cadence: never gate them

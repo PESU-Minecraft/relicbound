@@ -14,8 +14,8 @@
 > fallback) rendered through a cached scanline affine-textured quad rasterizer.
 > The prior wave's Relic Codex, isolated `/relics test` range, compact tooltips,
 > Unicode leaderboards and rebalanced combat weapons remain unchanged; all seven
-> combat weapons stay **Two-Handed (no offhand)**; tuning is unified and
-> byte-identical in `relicbound/relics.json` and `config/relicbound/relics.json`.
+> combat weapons stay **Two-Handed (no offhand)**; tuning is shipped in
+> `relicbound/relics.json` and overlaid by `config/relicbound/relics.json`.
 > Secret Anvil reskins (cosmetic only) and Inventory Sorting 3.0.1
 > (`fabric-permissions-api-v0 0.7.0`) remain untouched, and the Discord event
 > webhook ships disabled (`discordEventWebhookEnabled=false`, blank URL). No
@@ -89,13 +89,9 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 ## Added client overrides
 
 - `overrides/options.txt`
-  - Graphics: fancy graphics, 12 chunks render / 8 simulation, 120 FPS cap, VSync off, fancy clouds, all particles, 4× mipmaps, auto GUI scale, 1.0 entity distance.
-  - Resource packs pre-enabled in this order (bottom → top):
-    1. `Better Lanterns v1.4.0 - 26.2+26.3.zip`
-    2. `Fancy_Beds-v4.2.zip`
-    3. `FreshAnimations_v1.11.2_26.1+.zip`
-    4. `FA+All_Extensions-v1.10.2.zip`
-  - Fresh Animations Extensions is above the Fresh Animations base pack, as its author requires.
+  - Laptop-friendly graphics defaults: fancy graphics, **8 chunks render / 6 simulation**, **60 FPS cap**, VSync off, fancy clouds, all particles, 4× mipmaps, auto GUI scale, 1.0 entity distance.
+  - Four resource packs ship with the pack: `Better Lanterns v1.4.0 - 26.2+26.3.zip`, `Fancy_Beds-v4.2.zip`, `FreshAnimations_v1.11.2_26.1+.zip`, and `FA+All_Extensions-v1.10.2.zip`. The default `resourcePacks` list pre-enables **Better Lanterns + Fancy Beds** (bottom → top) and leaves **Fresh Animations / FA+All Extensions disabled** by default for laptop FPS (enable them in Resource Packs if desired; FA Extensions goes above the base Fresh Animations pack).
+  - Non-colliding keybind defaults pinned in `options.txt`: Relic ability stays `R` (Iris shader reload moves to `F12`), Quest Book stays `J`, Xaero World Map stays `M` (voice mute moves to `F10`), Xaero waypoint/enlarge stay `B`/`Z`, Traveler's Backpack moves to `F7` inventory / `F9` cycle, Tom's Simple Storage terminal to `F8`, Zoomify stays `C` (Trade Cycling moves to `,`), Inventory Sorter sort/config move to `=` / `;`, OPAC party screen moves to `Home`, and save-toolbar activator moves to `[`.
 - `overrides/servers.dat`
   - One entry: name **"PESU MC S4 (PLACEHOLDER - set address)"**, address **`play.example.invalid`**.
   - **No real server address exists anywhere in the repository.** `run/server.properties` has an empty `server-ip` and only the default MOTD. Replace this placeholder before distribution.
@@ -108,21 +104,21 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** `python3 pack/verify_pack.py` → **86/86 passed, 0 failed** against `modrinth.index.json` (all sha1, sha512 and byte sizes match; 0 dead URLs, 0 mismatches; see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` and `unzip -tq pack/PESU-MC-S4-26.2.mrpack` → **No errors detected**. Both archives are byte-identical.
-- **Pack archive:** sha256 `7a348d4164b7f6d1526986c80d7fcac3773943690a4d3f826410fbe235484bb7`, sha512 `07a39671dacd6958127252c1dae9fceb442cfed0e76c41f27c6c997f1e115fba48115c01c7875ae4b8a63121af15f3497180332a2256f4298ebd60fca0ad3916`, size `1,894,923` bytes. `overrides/servers.dat` starts `0a 00` and contains `play.example.invalid`; no Chunky/Carpet/playtest-bridge entries and no title-screen logo resource pack.
-- **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` (all five shipped copies share the same SHA-256):
-  - sha1 `eaede060a21ed6224d21aa5568ab82af83877d8f`
-  - sha256 `a8abcd31170b8cf8e7f847add7a78ac2c7756332ced53f497f29793ae8347241`
-  - sha512 `c81e9f37350610c9820bf3a26cafe1f98338ba401594fd06c62b86b4166afff14aa240b415e15f8fa77b582d8567ef79acda2f2be2d1ec277853cd4b33e2f6b0`
-  - size `1972772` bytes
+- **Pack archive:** sha256 `258ecc48daeff440199f32d9a50c42bd06893962347dd383c60e3e0e70475f02`, sha512 `eab11e4971ed47db3a52ae6b404c3f43aeb93c114f11cf3db1002badbaffb62c45a4d075f248d628363ba170c2c2ca008c452aa9f9e899c90e04638dec5bb3c9`, size `1,998,417` bytes. `overrides/servers.dat` starts `0a 00` and contains `play.example.invalid`; no Chunky/Carpet/playtest-bridge entries and no title-screen logo resource pack.
+- **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` (all four copies — build, dist, mrpack override and server/mods — share the same SHA-256):
+  - sha1 `7857c5b0972c9afcde43885aabab270a7a8a30d2`
+  - sha256 `82f6f29aa84676dfa8fb3dd9945da16811472164d0172f76fbace28d385874dd`
+  - sha512 `beb188c76284be3590eb2fa08ad9f1eff79643f3c295f4745ec0af286eac6bb8718e6f324a673afaa1a006226015323d6cdfbdec9c87ebf7ce4cc0800faf9e00`
+  - size `2077988` bytes
 - **Manifests / whitelist:** `server/mods-manifest.tsv` and `server/client-allowlist-sha256.tsv` carry the new Relicbound hashes; `sh server/sync-mods.sh` reports **88/88 OK** and `"Server mods are complete."` The recursive JiJ scan still finds max `fabric-permissions-api-v0` **0.7.0** (Inventory Sorting 3.0.1 untouched).
-- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (224,601,467 bytes, sha256 `6938abcfc3e0a3773964e5de6cc0eac4fb442c92312ee20e4ed28eb13ae61e52`) with **78** flat `.jar` entries (77 Modrinth mods + Relicbound), matching `server/client-allowlist-sha256.tsv` 1-to-1; `unzip -tq` passes.
-- **Test gates:** `python3 tools/validate_assets.py` → 54 JSON + 33 PNG, **0 errors, 0 warnings**; `./gradlew clean build` → **313 JUnit tests, 0 failures, 0 errors, 0 skipped** (including new `ArchitectPreviewMathTest` winding/affine/silhouette checks); `./gradlew runGameTest` → **all 35 required GameTests passed**; 0 Relicbound mixin apply errors/warnings, 0 `dimension_type` errors, 0 Better Combat JSON load errors.
-- **ModCheck:** the pack ships the Option A handshake (`strictWhitelistMode=false` + `requireCoreJarIntegrity=true` + `requiredCoreModIds` + expanded `blockedModIds` + `[ModCheck] AUDIT` logging). `allowedModIds` (158) and `allowedJarHashes` (78, 1-to-1 with the client allowlist) remain for the optional exact-pack `strictWhitelistMode=true` toggle. `discordEventWebhookEnabled=false` and `discordEventWebhookUrl=""` in `server/config/relicbound.json`.
-- **Polish pass:** added first-join onboarding cards, `/relic leaderboard` and guide UX, Mythic holder-change webhook hooks (inactive by default), Boss Raid 50%/25% telegraph phases + live boss damage/MVP tracking, and flat-web secret bow-reskin geometry with decoupled arrow pullback (validated by `tools/validate_assets.py`).
+- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (335,963,020 bytes, sha256 `39f5b8ccfcd2a582af2c6785b459f076a50e2e68773e4f91779bfd378c070506`) with **78** flat `.jar` entries (77 Modrinth client-compatible mods including `AmbientSounds_FABRIC_v6.3.6_mc26.2.jar` (env.client=optional, env.server=unsupported) + Relicbound override); `unzip -tq` passes.
+- **Test gates:** `python3 tools/validate_assets.py` → 54 JSON + 33 PNG, **0 errors, 0 warnings**; `./gradlew clean build` → **350 JUnit tests, 0 failures, 0 errors, 0 skipped** (including new `ArchitectPreviewMathTest` winding/affine/silhouette checks); `./gradlew runGameTest` → **all 37 required GameTests passed**; 0 Relicbound mixin apply errors/warnings, 0 `dimension_type` errors, 0 Better Combat JSON load errors.
+- **ModCheck:** the pack ships the Option A handshake (`strictWhitelistMode=false` + `requireCoreJarIntegrity=true` + `requiredCoreModIds` + expanded `blockedModIds` + `[ModCheck] AUDIT` logging). `allowedModIds` (159) and `allowedJarHashes` (78, 1-to-1 with the client allowlist) remain for the optional exact-pack `strictWhitelistMode=true` toggle. `discordEventWebhookEnabled=false` and `discordEventWebhookUrl=""` in `server/config/relicbound.json`.
+- **Polish pass:** added first-join onboarding cards, `/relics leaderboard` and guide UX, Mythic holder-change webhook hooks (inactive by default), Boss Raid 50%/25% telegraph phases + live boss damage/MVP tracking, and flat-web secret bow-reskin geometry with decoupled arrow pullback (validated by `tools/validate_assets.py`).
 - Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.
 
 ## Remaining manual steps
 
 1. **Server address:** replace `play.example.invalid` in `overrides/servers.dat` (or ask A1/organizers for the real address) and repack.
 2. **Future code changes:** copy `build/libs/relicbound-1.0.0.jar` to `overrides/mods/relicbound-1.0.0.jar`, refresh the hashes in `dist/pack-verification.json`, `server/mods-manifest.tsv`, `server/client-allowlist-sha256.tsv` and `server/config/relicbound.json`, then rezip.
-3. **Resource-pack/order and shader check in-game:** options pre-enable the three packs above; shaders are installed but none is selected so the first launch is safe on low-end GPUs.
+3. **Resource-pack/order and shader check in-game:** options pre-enable two of the four resource packs above (Fresh Animations and FA+All Extensions stay disabled by default); shaders are installed but none is selected so the first launch is safe on low-end GPUs.

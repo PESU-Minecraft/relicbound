@@ -88,7 +88,8 @@ LEVEL_NAME=$(sed -n 's/^level-name=//p' "$BASE/server.properties" 2>/dev/null | 
 set --
 for item in "$LEVEL_NAME" config server.properties whitelist.json ops.json \
             banned-ips.json banned-players.json usercache.json eula.txt \
-            mods-manifest.tsv; do
+            mods-manifest.tsv \
+            EasyAuth/easyauth.db mods/luckperms/luckperms-h2-v2.mv.db; do
     if [ -e "$BASE/$item" ]; then
         set -- "$@" "$item"
     fi

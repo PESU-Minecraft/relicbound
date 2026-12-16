@@ -28,7 +28,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * handled before this point and is never affected.</p>
  */
 @Pseudo
-@Mixin(targets = "io.github.retrooper.packetevents.util.PacketEventsImplHelper", remap = false)
+@Mixin(targets = "com.github.retrooper.packetevents.util.PacketEventsImplHelper", remap = false)
 public class PacketEventsInventoryReencodeGuardMixin {
     @Redirect(
             method = "handleClientBoundPacket(Ljava/lang/Object;Lcom/github/retrooper/packetevents/protocol/player/User;Ljava/lang/Object;Ljava/lang/Object;ZLcom/github/retrooper/packetevents/protocol/ConnectionState;Z)Lcom/github/retrooper/packetevents/event/PacketSendEvent;",

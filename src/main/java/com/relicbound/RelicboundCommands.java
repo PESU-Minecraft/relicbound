@@ -3,6 +3,8 @@ import com.relicbound.util.JsonSaveQueue;
 import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.WaystoneGuard;
 import com.relicbound.util.GrimExemption;
+import com.relicbound.util.ProgressionGuard;
+import com.relicbound.util.SessionLock;
 import com.relicbound.util.RelicTuning;
 import com.relicbound.relic.RelicType;
 import com.relicbound.relic.RelicManager;
@@ -56,11 +58,7 @@ public class RelicboundCommands {
                 .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
                 .then(testRangeSubcommand())
                 .then(Commands.literal("welcome").executes(RelicboundCommands::relicWelcome))
-                .then(Commands.literal("info")
-                        .then(Commands.argument("id", StringArgumentType.word())
-                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                        relicCommandIds(), builder))
-                                .executes(RelicboundCommands::relicInfo)))
+                .then(relicInfoSubcommand())
                 .then(Commands.literal("leaderboard")
                         .executes(ctx -> showLeaderboard(ctx, "all"))
                         .then(Commands.argument("board", StringArgumentType.word())
@@ -103,6 +101,7 @@ public class RelicboundCommands {
                         }))
                 .then(Commands.literal("submit").executes(ctx -> {
                     ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    if (denyIfSessionItemBlocked(p)) return 0;
                     return RelicboundMod.EVENTS.trySubmitScavenger(ctx.getSource().getServer(), p) ? 1 : 0;
                 }))
                 .then(Commands.literal("unlockrelics")
@@ -114,8 +113,20 @@ public class RelicboundCommands {
                             return 1;
                         }))
                 .then(Commands.literal("stop")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
                         .executes(ctx -> {
+                            if (!hasGamemasterPermission(ctx.getSource())) {
+                                ServerPlayer sp = ctx.getSource().getPlayer();
+                                if (sp != null && RelicboundMod.TOURNAMENTS.isPreviewing(sp.getUUID())) {
+                                    RelicboundMod.TOURNAMENTS.cancelImmediate(ctx.getSource().getServer());
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                                    "[Relicbound] Left parkour preview — inventory restored.")
+                                            .withStyle(ChatFormatting.YELLOW), true);
+                                    return 1;
+                                }
+                                ctx.getSource().sendFailure(Component.literal(
+                                        "Only server operators can stop events or tournaments."));
+                                return 0;
+                            }
                             RelicboundMod.EVENTS.finishCurrentEvent(ctx.getSource().getServer(), false);
                             RelicboundMod.TOURNAMENTS.cancel(ctx.getSource().getServer());
                             ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Stopped active event/tournament.").withStyle(ChatFormatting.YELLOW), true);
@@ -179,18 +190,7 @@ public class RelicboundCommands {
                                             .withStyle(ChatFormatting.AQUA), false);
                                     return 1;
                                 })))
-                .then(Commands.literal("parkour")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> previewParkour(ctx, null))
-                        .then(Commands.argument("course", StringArgumentType.word())
-                                .suggests((ctx, builder) -> {
-                                    for (String id : ParkourCourse.availableIds()) {
-                                        builder.suggest(id);
-                                    }
-                                    return builder.buildFuture();
-                                })
-                                .executes(ctx -> previewParkour(ctx,
-                                        StringArgumentType.getString(ctx, "course")))))
+                .then(parkourSubcommand())
                 .then(Commands.literal("selftest")
                         .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
                         .executes(ctx -> {
@@ -217,12 +217,12 @@ public class RelicboundCommands {
                                 legacyParkourOk = structureId != null
                                         && server.getStructureManager().get(structureId).isPresent();
                             }
-                            boolean parkourOk = !RelicboundMod.CONFIG.useStructureParkour
-                                    || !parkourCourses.isEmpty() || legacyParkourOk;
                             long preloadedCourses = parkourCourses.stream()
                                     .filter(ParkourCourse::preloaded).count();
                             boolean parkourDimLoaded = server.getLevel(
                                     com.relicbound.tournament.TournamentManager.PARKOUR_DIMENSION) != null;
+                            boolean parkourCoursesOk = !parkourCourses.isEmpty() || legacyParkourOk;
+                            boolean parkourOk = parkourDimLoaded && parkourCoursesOk;
                             results.add((parkourOk ? "PASS" : "FAIL")
                                     + " parkour default (" + parkourCourses.size()
                                     + " course(s) loaded, " + preloadedCourses + " preloaded, "
@@ -232,7 +232,20 @@ public class RelicboundCommands {
                             var relic = RelicboundMod.RELICS.createRelicStack(RelicType.DAWNBREAKER);
                             String uid = RelicboundMod.RELICS.getRelicUid(relic);
                             results.add((uid != null && !uid.isEmpty() ? "PASS" : "FAIL") + " relic instance UID");
-                            results.add("PASS quest book loaded (" + RelicboundMod.QUESTS.questCount() + " quests)");
+                            int questCount = RelicboundMod.QUESTS.questCount();
+                            results.add((questCount > 0 ? "PASS" : "FAIL")
+                                    + " quest book loaded (" + questCount + " quests)");
+                            // Tournament structureSelfTest emits SKIP for missing
+                            // mandatory infrastructure (parkour dimension / courses)
+                            // as well as optional-mod skips. Only "not installed"
+                            // lines are genuinely optional; everything else is a
+                            // hard failure for selftest purposes.
+                            for (int i = 0; i < results.size(); i++) {
+                                String r = results.get(i);
+                                if (r != null && r.startsWith("SKIP") && !r.contains("not installed")) {
+                                    results.set(i, "FAIL " + r.substring("SKIP".length()).trim());
+                                }
+                            }
                             ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Self-test results:")
                                     .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), false);
                             for (String result : results) {
@@ -242,7 +255,9 @@ public class RelicboundCommands {
                                 ctx.getSource().sendSuccess(() -> Component.literal(" - " + result).withStyle(color), false);
                             }
                             long failures = results.stream().filter(r -> r.startsWith("FAIL")).count();
-                            long skipped = results.stream().filter(r -> r.startsWith("SKIP")).count();
+                            long skipped = results.stream()
+                                    .filter(r -> r.startsWith("SKIP") && r.contains("not installed"))
+                                    .count();
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                             (failures == 0 ? "[Relicbound] Self-test PASSED" : "[Relicbound] Self-test FAILED (" + failures + ")")
                                                     + (skipped > 0 ? " — " + skipped + " skipped (optional mod not installed)" : ""))
@@ -313,7 +328,9 @@ public class RelicboundCommands {
         // /relics
         dispatcher.register(Commands.literal("relics")
                 .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
+                .then(relicInfoSubcommand())
                 .then(testRangeSubcommand())
+                .then(parkourSubcommand())
                 .executes(ctx -> {
                     boolean personal = RelicboundMod.CONFIG.personalRelics;
                     ctx.getSource().sendSuccess(() -> Component.literal(personal
@@ -357,7 +374,7 @@ public class RelicboundCommands {
                 .then(Commands.literal("craft")
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                            if (denyIfKitEdit(sp)) return 0;
+                            if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
                             int have = RelicboundMod.RELICS.countPlayerShards(sp);
                             int cost = RelicboundMod.CONFIG.relicShardCraftCost;
                             sp.sendSystemMessage(Component.literal("=== Forge a Relic ===")
@@ -394,7 +411,7 @@ public class RelicboundCommands {
                                 })
                                 .executes(ctx -> {
                                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                                    if (denyIfKitEdit(sp)) return 0;
+                                    if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
                                     String craftId = StringArgumentType.getString(ctx, "relic_id");
                                     if (craftId.equalsIgnoreCase("totem") || craftId.equalsIgnoreCase("boss_summon_totem")) {
                                         int cost = RelicboundMod.CONFIG.bossTotemShardCost;
@@ -435,7 +452,7 @@ public class RelicboundCommands {
                                                 .map(t -> t.commandId()).toArray(String[]::new), b))
                                 .executes(ctx -> {
                                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                                    if (denyIfKitEdit(sp)) return 0;
+                                    if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
                                     RelicType rt = RelicType.byId(StringArgumentType.getString(ctx, "relic_id"));
                                     if (rt == null) {
                                         ctx.getSource().sendFailure(Component.literal("Unknown relic id. Use /relics to list them."));
@@ -531,6 +548,13 @@ public class RelicboundCommands {
                                 QuestManager.getEyeIds().toArray(String[]::new), b))
                         .executes(ctx -> {
                             ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (SessionLock.isProtectedTemporaryInventory(sp)
+                                    || ProgressionGuard.shouldSuppressProgression(sp)) {
+                                sp.sendSystemMessage(Component.literal(
+                                                "[Eye Hint] Finish or leave your current session before unlocking hints.")
+                                        .withStyle(ChatFormatting.RED), false);
+                                return 0;
+                            }
                             String eyeId = StringArgumentType.getString(ctx, "eye_id");
                             return RelicboundMod.QUESTS.unlockEyeHint(
                                     ctx.getSource().getServer(), sp, eyeId) ? 1 : 0;
@@ -710,15 +734,10 @@ public class RelicboundCommands {
         // duel spectate path unreachable for non-OP players. "spec" cannot
         // collide, and /duel spectate below is the discoverable alias.
         dispatcher.register(Commands.literal("spec")
-                .executes(ctx -> {
-                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                    return RelicboundMod.DUELS.spectate(ctx.getSource().getServer(), sp, null) ? 1 : 0;
-                })
+                .executes(ctx -> specCommand(ctx, null))
                 .then(Commands.argument("player", EntityArgument.player()).executes(ctx -> {
-                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
                     ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
-                    return RelicboundMod.DUELS.spectate(ctx.getSource().getServer(), sp,
-                            target.getName().getString()) ? 1 : 0;
+                    return specCommand(ctx, target.getName().getString());
                 })));
 
         // /duels (admin)
@@ -743,6 +762,13 @@ public class RelicboundCommands {
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(kitIds(), b))
                                 .executes(ctx -> {
                                     ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                                    String denial = SessionLock.canEnterExclusiveSession(
+                                            sp, false, "the kit editor");
+                                    if (denial != null) {
+                                        sp.sendSystemMessage(Component.literal("[Duel] " + denial)
+                                                .withStyle(ChatFormatting.RED));
+                                        return 0;
+                                    }
                                     return RelicboundMod.DUELS.startKitEdit(sp,
                                             StringArgumentType.getString(ctx, "name")) ? 1 : 0;
                                 })))
@@ -760,6 +786,14 @@ public class RelicboundCommands {
                                 .suggests((ctx, b) -> SharedSuggestionProvider.suggest(kitIds(), b))
                                 .then(Commands.argument("player", EntityArgument.player()).executes(ctx -> {
                                     ServerPlayer target = EntityArgument.getPlayer(ctx, "player");
+                                    String denial = SessionLock.canEnterExclusiveSession(
+                                            target, false, "the kit editor");
+                                    if (denial != null) {
+                                        ctx.getSource().sendFailure(Component.literal(
+                                                "[Duel] " + target.getName().getString() + ": " + denial)
+                                                .withStyle(ChatFormatting.RED));
+                                        return 0;
+                                    }
                                     return RelicboundMod.DUELS.startKitEdit(target,
                                             StringArgumentType.getString(ctx, "kit")) ? 1 : 0;
                                 }))))
@@ -1058,6 +1092,15 @@ public class RelicboundCommands {
     // ==================================================================
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+    relicInfoSubcommand() {
+        return Commands.literal("info")
+                .then(Commands.argument("id", StringArgumentType.greedyString())
+                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                relicCommandIds(), builder))
+                        .executes(RelicboundCommands::relicInfo));
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
     testRangeSubcommand() {
         return Commands.literal("test")
                 .executes(RelicboundCommands::testRangeEnterOrSelector)
@@ -1123,6 +1166,12 @@ public class RelicboundCommands {
                 && RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())) {
             source.sendFailure(Component.literal(
                     "[Test Range] Finish your tournament before entering the test range.")
+                    .withStyle(ChatFormatting.RED));
+            return false;
+        }
+        String denial = SessionLock.canEnterExclusiveSession(sp, false, "test range");
+        if (denial != null) {
+            source.sendFailure(Component.literal("[Test Range] " + denial)
                     .withStyle(ChatFormatting.RED));
             return false;
         }
@@ -1287,7 +1336,7 @@ public class RelicboundCommands {
 
     private static int relicInfo(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx) {
         CommandSourceStack source = ctx.getSource();
-        String rawId = StringArgumentType.getString(ctx, "id");
+        String rawId = StringArgumentType.getString(ctx, "id").trim();
         RelicType rt = RelicType.byId(rawId);
         if (rt == null) {
             source.sendFailure(Component.literal("Unknown relic id. Try: "
@@ -1856,13 +1905,84 @@ public class RelicboundCommands {
         }
     }
 
+    private static boolean hasGamemasterPermission(CommandSourceStack source) {
+        return source != null && source.permissions().hasPermission(
+                net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER);
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+    parkourSubcommand() {
+        return Commands.literal("parkour")
+                .executes(ctx -> {
+                    if (!hasGamemasterPermission(ctx.getSource())) {
+                        ctx.getSource().sendFailure(Component.literal(
+                                "Only server operators can preview parkour courses. "
+                                        + "Use /relic parkour practice to play.")
+                                .withStyle(ChatFormatting.RED));
+                        return 0;
+                    }
+                    return previewParkour(ctx, null);
+                })
+                .then(Commands.literal("practice")
+                        .executes(ctx -> practiceParkour(ctx, null))
+                        .then(Commands.argument("course", StringArgumentType.word())
+                                .suggests((ctx, builder) -> {
+                                    for (String id : ParkourCourse.availableIds()) {
+                                        builder.suggest(id);
+                                    }
+                                    return builder.buildFuture();
+                                })
+                                .executes(ctx -> practiceParkour(ctx,
+                                        StringArgumentType.getString(ctx, "course")))))
+                .then(Commands.argument("course", StringArgumentType.word())
+                        .requires(RelicboundCommands::hasGamemasterPermission)
+                        .suggests((ctx, builder) -> {
+                            for (String id : ParkourCourse.availableIds()) {
+                                builder.suggest(id);
+                            }
+                            return builder.buildFuture();
+                        })
+                        .executes(ctx -> previewParkour(ctx,
+                                StringArgumentType.getString(ctx, "course"))));
+    }
+
+    private static int practiceParkour(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx,
+                                       String courseId)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer sp = ctx.getSource().getPlayerOrException();
+        String denial = SessionLock.canEnterExclusiveSession(sp, false, "parkour practice");
+        if (denial != null) {
+            sp.sendSystemMessage(Component.literal("[Parkour] " + denial)
+                    .withStyle(ChatFormatting.RED), true);
+            return 0;
+        }
+        boolean started = RelicboundMod.TOURNAMENTS.startParkourPractice(
+                ctx.getSource().getServer(), sp, courseId);
+        if (!started) return 0;
+        return 1;
+    }
+
     /** Shared /relic parkour executor for the random and explicit-course forms. */
     private static int previewParkour(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx,
                                       String courseId) {
-        ServerPlayer previewPlayer = ctx.getSource().getPlayer();
-        if (previewPlayer != null && denyIfInTestRange(ctx.getSource(), previewPlayer,
-                "preview parkour")) {
+        if (!hasGamemasterPermission(ctx.getSource())) {
+            ctx.getSource().sendFailure(Component.literal(
+                    "Only server operators can preview parkour courses.")
+                    .withStyle(ChatFormatting.RED));
             return 0;
+        }
+        ServerPlayer previewPlayer = ctx.getSource().getPlayer();
+        if (previewPlayer != null) {
+            if (denyIfInTestRange(ctx.getSource(), previewPlayer, "preview parkour")) {
+                return 0;
+            }
+            String denial = SessionLock.canEnterExclusiveSession(
+                    previewPlayer, false, "parkour preview");
+            if (denial != null) {
+                previewPlayer.sendSystemMessage(Component.literal("[Parkour] " + denial)
+                        .withStyle(ChatFormatting.RED));
+                return 0;
+            }
         }
         String placed = RelicboundMod.TOURNAMENTS.previewParkourCourse(
                 ctx.getSource().getServer(), courseId);
@@ -2027,6 +2147,24 @@ public class RelicboundCommands {
         return 1;
     }
 
+    private static int specCommand(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx,
+                                   String targetName)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer sp = ctx.getSource().getPlayerOrException();
+        if (RelicboundMod.DUELS.isSpectating(sp.getUUID())) {
+            // Leaving spectate mode must remain possible even though spectating
+            // is itself a SessionLock exclusive session.
+            return RelicboundMod.DUELS.spectate(ctx.getSource().getServer(), sp, null) ? 1 : 0;
+        }
+        String denial = SessionLock.canEnterExclusiveSession(sp, false, "spectating a duel");
+        if (denial != null) {
+            sp.sendSystemMessage(Component.literal("[Duel] " + denial)
+                    .withStyle(ChatFormatting.RED));
+            return 0;
+        }
+        return RelicboundMod.DUELS.spectate(ctx.getSource().getServer(), sp, targetName) ? 1 : 0;
+    }
+
     private static boolean denyIfInTestRange(CommandSourceStack source, ServerPlayer player,
                                              String action) {
         if (player != null && RelicboundMod.TEST_RANGE != null
@@ -2058,6 +2196,19 @@ public class RelicboundCommands {
             return true;
         }
         return false;
+    }
+
+    /** Blocks item-granting commands while the player has a temporary/vaulted inventory. */
+    private static boolean denyIfSessionItemBlocked(ServerPlayer player) {
+        if (player == null) return false;
+        if (!SessionLock.isProtectedTemporaryInventory(player)
+                && !ProgressionGuard.shouldSuppressProgression(player)) {
+            return false;
+        }
+        player.sendSystemMessage(Component.literal(
+                        "[Relics] Finish or leave your current session before claiming or crafting items.")
+                .withStyle(ChatFormatting.RED));
+        return true;
     }
 
     private static int partyList(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx)
@@ -2107,6 +2258,25 @@ public class RelicboundCommands {
         MinecraftServer server = ctx.getSource().getServer();
         ServerPlayer p1 = EntityArgument.getPlayer(ctx, "p1");
         ServerPlayer p2 = EntityArgument.getPlayer(ctx, "p2");
+        if (p1.getUUID().equals(p2.getUUID())) {
+            ctx.getSource().sendFailure(Component.literal(
+                    "[Duels] Pick two different players."));
+            return 0;
+        }
+        String denial1 = SessionLock.canEnterExclusiveSession(p1, false, "a duel");
+        if (denial1 != null) {
+            ctx.getSource().sendFailure(Component.literal(
+                    "[Duels] " + p1.getName().getString() + ": " + denial1)
+                    .withStyle(ChatFormatting.RED));
+            return 0;
+        }
+        String denial2 = SessionLock.canEnterExclusiveSession(p2, false, "a duel");
+        if (denial2 != null) {
+            ctx.getSource().sendFailure(Component.literal(
+                    "[Duels] " + p2.getName().getString() + ": " + denial2)
+                    .withStyle(ChatFormatting.RED));
+            return 0;
+        }
         String kitId = kitArg == null || kitArg.isBlank() ? "sword" : DuelKit.normalizeId(kitArg);
         DuelKit kit = DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId)
                 ? null : RelicboundMod.DUELS.kits.getKit(kitId);

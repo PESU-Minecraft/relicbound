@@ -1,11 +1,32 @@
 // Sparse Structures — config/sparsestructures.json5
-// Requires a restart to apply. spreadFactor 2 = all structure sets are half as
-// common as vanilla; 1 = vanilla density; 0 = disable all structures.
+// Requires a restart to apply.
+//
+// SparseStructures matches `structure` against either the structure_set id or
+// any structure id listed inside that set. If a structure id is used, the
+// factor applies to every structure in the set that contains it.
+// factor 2 = half as common as vanilla; 1 = vanilla density; 0 = disable.
 {
   spreadFactor: 2,
   idBasedSalt: true,
   customSpreadFactors: [
-    // Example: keep the mansion at its modded default density.
-    { structure: "minecraft:mansion", factor: 2 }
+    // Woodland mansion stays at vanilla density (End Remastered eye source).
+    { structure: "minecraft:mansion", factor: 1 },
+
+    // End Remastered eye-source structures: keep these at vanilla density so
+    // the global spreadFactor 2 does not starve eye progression.
+    { structure: "minecraft:desert_pyramid", factor: 1 },
+    { structure: "minecraft:jungle_pyramid", factor: 1 },
+    { structure: "minecraft:pillager_outpost", factor: 1 },
+    { structure: "minecraft:mineshaft", factor: 1 },
+    { structure: "minecraft:igloo", factor: 1 },
+    { structure: "minecraft:fortress", factor: 1 },
+    { structure: "minecraft:bastion_remnant", factor: 1 },
+    { structure: "minecraft:monument", factor: 1 },
+    { structure: "minecraft:ancient_city", factor: 1 },
+    { structure: "minecraft:ruined_portal", factor: 1 },
+    { structure: "minecraft:shipwreck", factor: 1 },
+    { structure: "minecraft:buried_treasure", factor: 1 },
+    { structure: "minecraft:stronghold", factor: 1 },
+    { structure: "minecraft:swamp_hut", factor: 1 }
   ]
 }

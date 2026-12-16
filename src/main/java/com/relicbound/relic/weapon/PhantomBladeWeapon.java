@@ -40,7 +40,7 @@ import java.util.UUID;
 /**
  * Phantom Blade: a streamlined ambush assassin.
  *
- * <p>Shadow Strike adds a single consolidated +3.5 (+4.5 Mythic) bonus inside
+ * <p>Shadow Strike adds a single consolidated +3.5 (+4.0 Mythic) bonus inside
  * {@link #modifyOutgoingMeleeDamage} when hitting from behind (pitch-immune 2D
  * yaw) or while post-blink primed (1500ms). Shadow Blink has a crisp 4-tick
  * windup, broad angular-cone targeting, a 4s Shadow Marker Snapback with safe
@@ -61,7 +61,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
     private static final int FEEDBACK_ERROR = 3;
 
     static final float BASE_SHADOW_STRIKE_BONUS = 3.5f;
-    static final float MYTHIC_SHADOW_STRIKE_BONUS = 4.5f;
+    static final float MYTHIC_SHADOW_STRIKE_BONUS = 4.0f;
     static final int BASE_FLOURISH_TICKS = 50;
     static final int MYTHIC_FLOURISH_TICKS = 70;
     static final double BASE_FLOURISH_REFUND = 0.4;
@@ -74,6 +74,8 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
     private final Map<UUID, Long> primedBackstab = new HashMap<>();
     /** Caster UUID -> in-flight 4-tick Blink telegraph. */
     private final Map<UUID, BlinkCastState> blinkCasts = new HashMap<>();
+    /** Pre-swing verified Shadow Strike token (full-charge + 8-tick gate). */
+    private final Map<UUID, PendingShadowStrike> pendingShadowStrikes = new HashMap<>();
     /** Owner UUID -> visible Shadow Marker. */
     private final Map<UUID, ShadowMarker> shadowMarkers = new HashMap<>();
     /** Owner UUID -> 2-tick Snapback recast. */
@@ -83,6 +85,10 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
 
     public PhantomBladeWeapon(RelicWeaponContext ctx) {
         this.ctx = ctx;
+    }
+
+    private record PendingShadowStrike(UUID victimId, long expiresTick,
+                                       boolean primed, boolean behind, boolean mythic) {
     }
 
     private static final class BlinkCastState {
@@ -226,9 +232,25 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
 
     @Override
     public boolean onMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim, boolean mythic) {
-        // Shadow Strike is folded into modifyOutgoingMeleeDamage so the primary
-        // swing emits exactly one hurt packet and one knockback.
-        return false;
+        if (sp == null || sl == null || victim == null || !ctx.isAttackableTarget(sp, victim)) {
+            pendingShadowStrikes.remove(sp == null ? null : sp.getUUID());
+            return false;
+        }
+        UUID id = sp.getUUID();
+        long nowMs = System.currentTimeMillis();
+        boolean primed = isPrimedActive(primedBackstab.getOrDefault(id, 0L), nowMs);
+        boolean behind = isBehind2D(victim, sp);
+        if (!primed && !behind) {
+            pendingShadowStrikes.remove(id);
+            return false;
+        }
+        // This callback runs before Player.attack() resets the attack-strength
+        // ticker, and RelicManager has already verified the shared 8-tick gate.
+        long expiresTick = ctx.serverTick(sl) + 2L;
+        pendingShadowStrikes.put(id,
+                new PendingShadowStrike(victim.getUUID(), expiresTick, primed, behind, mythic));
+        // Report the passive as triggered so the shared 8-tick gate is marked.
+        return true;
     }
 
     @Override
@@ -237,32 +259,52 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
         if (attacker == null || victim == null || sl == null || baseAmount <= 0.0f) {
             return baseAmount;
         }
-        long now = System.currentTimeMillis();
-        UUID id = attacker.getUUID();
-        boolean primed = isPrimedActive(primedBackstab.getOrDefault(id, 0L), now);
-        boolean behind = isBehind2D(victim, attacker);
-        if (!primed && !behind) {
+        PendingShadowStrike pending = pendingShadowStrikes.get(attacker.getUUID());
+        if (pending == null || !pending.victimId().equals(victim.getUUID())) {
             return baseAmount;
         }
-        if (primed) {
-            primedBackstab.remove(id);
+        if (ctx.serverTick(sl) > pending.expiresTick()) {
+            return baseAmount;
         }
-        float bonus = shadowStrikeBonus(mythic);
+        if (!pending.primed() && !pending.behind()) {
+            return baseAmount;
+        }
+        float bonus = shadowStrikeBonus(pending.mythic() || mythic);
         if (bonus <= 0.0f) {
             return baseAmount;
         }
-        ctx.recordAbilityHit(attacker, victim, AbilityKillKind.PHANTOM_BACKSTAB);
-        sl.sendParticles(ParticleTypes.SMOKE,
-                victim.getX(), victim.getY() + 1.0, victim.getZ(), 12, 0.3, 0.45, 0.3, 0.04);
-        sl.sendParticles(ParticleTypes.CRIT,
-                victim.getX(), victim.getY() + 1.0, victim.getZ(), 6, 0.25, 0.4, 0.25, 0.1);
-        sl.playSound(null, victim.blockPosition(), SoundEvents.PLAYER_ATTACK_CRIT,
-                SoundSource.PLAYERS, 0.9f, 1.2f);
-        ctx.sendCombatFeedback(attacker, Component.literal(prefix(mythic)
-                        + "Shadow Strike! +" + formatOne(bonus))
-                .withStyle(mythic ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.DARK_PURPLE),
-                FEEDBACK_PROC);
+        // Pure damage calculation: consumption and VFX happen on the
+        // confirmed hit callback so cancelled swings cannot burn the ambush.
         return baseAmount + bonus;
+    }
+
+    @Override
+    public void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                    ItemStack weapon, boolean mythic, float dealtAmount,
+                                    RelicWeaponContext context) {
+        if (attacker == null || level == null || victim == null) return;
+        PendingShadowStrike pending = pendingShadowStrikes.remove(attacker.getUUID());
+        if (pending == null) return;
+        if (!pending.victimId().equals(victim.getUUID())) return;
+        if (ctx.serverTick(level) > pending.expiresTick()) return;
+        if (!pending.primed() && !pending.behind()) return;
+        if (pending.primed()) {
+            primedBackstab.remove(attacker.getUUID());
+        }
+        float bonus = shadowStrikeBonus(pending.mythic() || mythic);
+        if (bonus <= 0.0f) return;
+        ctx.recordAbilityHit(attacker, victim, AbilityKillKind.PHANTOM_BACKSTAB);
+        level.sendParticles(ParticleTypes.SMOKE,
+                victim.getX(), victim.getY() + 1.0, victim.getZ(), 12, 0.3, 0.45, 0.3, 0.04);
+        level.sendParticles(ParticleTypes.CRIT,
+                victim.getX(), victim.getY() + 1.0, victim.getZ(), 6, 0.25, 0.4, 0.25, 0.1);
+        level.playSound(null, victim.blockPosition(), SoundEvents.PLAYER_ATTACK_CRIT,
+                SoundSource.PLAYERS, 0.9f, 1.2f);
+        ctx.sendCombatFeedback(attacker, Component.literal(prefix(pending.mythic() || mythic)
+                        + "Shadow Strike! +" + formatOne(bonus))
+                .withStyle((pending.mythic() || mythic)
+                        ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.DARK_PURPLE),
+                FEEDBACK_PROC);
     }
 
     @Override
@@ -273,7 +315,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
         boolean hostile = isHostileDamage(victim, source, amount);
         if (shouldCancelBlinkOnDamage(casting, hostile)) {
             blinkCasts.remove(victim.getUUID());
-            ctx.cleanupDisplacement(victim.getUUID());
+            ctx.clearDisplacementIfOwner(victim.getUUID(), "phantom");
             long configured = tuneI("blink.cast_interrupt_mute_millis", 3000, 3000, cast.mythic);
             long muteMillis = blinkInterruptMuteMillis(true, true, configured);
             ctx.muteAbility(victim, BLINK_MUTE_KEY, muteMillis);
@@ -383,9 +425,10 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
     }
 
     @Override
-    public void cleanupOnDeath(UUID uuid) {
+    public void cleanupPlayer(UUID uuid) {
         if (uuid == null) return;
         primedBackstab.remove(uuid);
+        pendingShadowStrikes.remove(uuid);
         blinkCasts.remove(uuid);
         snapbacks.remove(uuid);
         ShadowMarker marker = shadowMarkers.remove(uuid);
@@ -396,8 +439,13 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
     }
 
     @Override
+    public void cleanupOnDeath(UUID uuid) {
+        cleanupPlayer(uuid);
+    }
+
+    @Override
     public void cleanupOnDisconnect(UUID uuid) {
-        cleanupOnDeath(uuid);
+        cleanupPlayer(uuid);
     }
 
     @Override
@@ -407,6 +455,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
         }
         shadowMarkers.clear();
         primedBackstab.clear();
+        pendingShadowStrikes.clear();
         blinkCasts.clear();
         snapbacks.clear();
         judgementCuts.clear();
@@ -416,7 +465,9 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
     @Override
     public void tick(MinecraftServer server) {
         long nowMs = System.currentTimeMillis();
+        long nowTick = server.getTickCount();
         primedBackstab.entrySet().removeIf(e -> e.getValue() <= nowMs);
+        pendingShadowStrikes.entrySet().removeIf(e -> nowTick > e.getValue().expiresTick());
         tickBlinkCasts(server);
         tickSnapbacks(server);
         tickShadowMarkers(server);
@@ -467,7 +518,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
                     .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
             return;
         }
-        if (!ctx.tryDisplacement(sp, sl)) {
+        if (!ctx.tryDisplacement(sp, sl, "phantom")) {
             ctx.refundAbility(sp, key, 1.0);
             ctx.sendCombatFeedback(sp, Component.literal(prefix(mythic) + "Displacement locked.")
                     .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
@@ -545,14 +596,28 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
             if (blinkCasts.get(id) != cast) continue;
             ServerPlayer sp = cast.level.getServer() == null ? null
                     : cast.level.getServer().getPlayerList().getPlayer(id);
-            if (sp == null || sp.isDeadOrDying() || sp.isSpectator() || sp.level() != cast.level) {
+            if (sp == null) {
                 blinkCasts.remove(id);
-                ctx.cleanupDisplacement(id);
+                ctx.clearDisplacementIfOwner(id, "phantom");
+                continue;
+            }
+            if (sp.isDeadOrDying() || sp.isSpectator()) {
+                blinkCasts.remove(id);
+                ctx.clearDisplacementIfOwner(id, "phantom");
+                continue;
+            }
+            if (sp.level() != cast.level) {
+                blinkCasts.remove(id);
+                ctx.clearDisplacementIfOwner(id, "phantom");
+                ctx.refundAbility(sp, RelicType.PHANTOM_BLADE.ability2CooldownKey, 1.0);
+                ctx.sendCombatFeedback(sp, Component.literal(prefix(cast.mythic)
+                                + "Blink cancelled — dimension changed.")
+                        .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
                 continue;
             }
             if (ctx.heldRelic(sp) != RelicType.PHANTOM_BLADE) {
                 blinkCasts.remove(id);
-                ctx.cleanupDisplacement(id);
+                ctx.clearDisplacementIfOwner(id, "phantom");
                 ctx.refundAbility(sp, RelicType.PHANTOM_BLADE.ability2CooldownKey, 1.0);
                 ctx.sendCombatFeedback(sp, Component.literal(prefix(cast.mythic)
                                 + "Blink cancelled — weapon swapped.")
@@ -588,21 +653,21 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
         double offset = tuneD("blink.behind_offset", 1.3, 1.3, cast.mythic);
         Vec3 dest = findBehindSpot(sp, sl, target, offset);
         if (dest == null) {
-            ctx.cleanupDisplacement(sp.getUUID());
+            ctx.clearDisplacementIfOwner(sp.getUUID(), "phantom");
             ctx.refundAbility(sp, RelicType.PHANTOM_BLADE.ability2CooldownKey, 1.0);
             ctx.sendCombatFeedback(sp, Component.literal(prefix(cast.mythic) + "No safe blink spot.")
                     .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
             return;
         }
         if (shouldRefuseBlinkForSanctuary(ctx.isInsideHostileSanctuary(sp, sl, dest))) {
-            ctx.cleanupDisplacement(sp.getUUID());
+            ctx.clearDisplacementIfOwner(sp.getUUID(), "phantom");
             refuseSanctuary(sp, cast.mythic);
             return;
         }
 
         float yaw = yawToward(dest, target.position());
         ctx.grantGrimExemption(sp, tuneI("blink.grim_exemption_millis", 350, 350, cast.mythic));
-        ctx.markDisplacement(sp, sl);
+        ctx.markDisplacement(sp, sl, "phantom");
         ctx.teleport(sp, sl, dest, yaw, 0.0f);
         spawnBlinkParticles(sl, cast.castOrigin, dest);
         sl.playSound(null, sp.blockPosition(), com.relicbound.util.RelicboundSounds.PHANTOM_BLINK,
@@ -625,19 +690,19 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
             dest = forwardBlinkSpot(sp, sl, forwardRange);
         }
         if (dest == null) {
-            ctx.cleanupDisplacement(sp.getUUID());
+            ctx.clearDisplacementIfOwner(sp.getUUID(), "phantom");
             ctx.refundAbility(sp, RelicType.PHANTOM_BLADE.ability2CooldownKey, 1.0);
             ctx.sendCombatFeedback(sp, Component.literal(prefix(cast.mythic) + "No safe blink path.")
                     .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
             return;
         }
         if (shouldRefuseBlinkForSanctuary(ctx.isInsideHostileSanctuary(sp, sl, dest))) {
-            ctx.cleanupDisplacement(sp.getUUID());
+            ctx.clearDisplacementIfOwner(sp.getUUID(), "phantom");
             refuseSanctuary(sp, cast.mythic);
             return;
         }
         ctx.grantGrimExemption(sp, tuneI("blink.grim_exemption_millis", 350, 350, cast.mythic));
-        ctx.markDisplacement(sp, sl);
+        ctx.markDisplacement(sp, sl, "phantom");
         ctx.teleport(sp, sl, dest, cast.casterYaw, cast.casterPitch);
         spawnBlinkParticles(sl, cast.castOrigin, dest);
         sl.playSound(null, sp.blockPosition(), com.relicbound.util.RelicboundSounds.PHANTOM_BLINK,
@@ -737,7 +802,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
                     .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
             return;
         }
-        if (!ctx.tryDisplacement(sp, sl)) {
+        if (!ctx.tryDisplacement(sp, sl, "phantom")) {
             ctx.sendCombatFeedback(sp, Component.literal(prefix(mythic) + "Displacement locked.")
                     .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
             return;
@@ -766,7 +831,15 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
                     : state.level.getServer().getPlayerList().getPlayer(id);
             if (sp == null || sp.isDeadOrDying() || sp.isSpectator() || sp.level() != state.level) {
                 snapbacks.remove(id);
-                ctx.cleanupDisplacement(id);
+                ctx.clearDisplacementIfOwner(id, "phantom");
+                continue;
+            }
+            if (ctx.heldRelic(sp) != RelicType.PHANTOM_BLADE) {
+                snapbacks.remove(id);
+                ctx.clearDisplacementIfOwner(id, "phantom");
+                ctx.sendCombatFeedback(sp, Component.literal(prefix(state.mythic)
+                                + "Snapback cancelled — weapon swapped.")
+                        .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
                 continue;
             }
             if (--state.ticksLeft > 0) {
@@ -800,19 +873,19 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
         primedBackstab.remove(ownerId);
         Vec3 dest = findSafeSnapbackSpot(sp, sl, state.markerPos);
         if (dest == null) {
-            ctx.cleanupDisplacement(ownerId);
+            ctx.clearDisplacementIfOwner(ownerId, "phantom");
             ctx.sendCombatFeedback(sp, Component.literal(prefix(state.mythic)
                             + "Snapback blocked — no safe ground!")
                     .withStyle(ChatFormatting.GRAY), FEEDBACK_ERROR);
             return;
         }
         if (shouldRefuseBlinkForSanctuary(ctx.isInsideHostileSanctuary(sp, sl, dest))) {
-            ctx.cleanupDisplacement(ownerId);
+            ctx.clearDisplacementIfOwner(ownerId, "phantom");
             refuseSanctuary(sp, state.mythic);
             return;
         }
         ctx.grantGrimExemption(sp, tuneI("snapback.grim_exemption_millis", 350, 350, state.mythic));
-        ctx.markDisplacement(sp, sl);
+        ctx.markDisplacement(sp, sl, "phantom");
         ctx.teleport(sp, sl, dest, sp.getYRot(), sp.getXRot());
         spawnBlinkParticles(sl, state.from, dest);
         sl.playSound(null, sp.blockPosition(), com.relicbound.util.RelicboundSounds.PHANTOM_BLINK,
@@ -873,7 +946,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
         for (JudgementCut cut : snapshot) {
             if (!judgementCuts.contains(cut)) continue;
             ServerPlayer owner = server.getPlayerList().getPlayer(cut.owner);
-            if (owner == null || owner.isDeadOrDying() || owner.level() != cut.level) {
+            if (owner == null || owner.isDeadOrDying() || owner.isSpectator() || owner.level() != cut.level) {
                 judgementCuts.remove(cut);
                 continue;
             }
@@ -897,7 +970,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
                 cut.center.x + radius, cut.center.y + 2.5, cut.center.z + radius);
         boolean any = false;
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !e.getUUID().equals(cut.owner) && !ctx.isFriendly(owner, e))) {
+                e -> ctx.isAttackableTarget(owner, e))) {
             Vec3 to = e.position().subtract(cut.center);
             to = new Vec3(to.x, 0.0, to.z);
             if (to.lengthSqr() > radius * radius) continue;
@@ -946,7 +1019,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
                 continue;
             }
             ServerPlayer owner = server.getPlayerList().getPlayer(scar.owner);
-            if (owner == null || owner.isDeadOrDying() || owner.level() != scar.level) continue;
+            if (owner == null || owner.isDeadOrDying() || owner.isSpectator() || owner.level() != scar.level) continue;
 
             double width = tuneD("snapback.cut_scar_width", 1.0, 1.0, scar.mythic);
             double halfWidth = Math.max(0.1, width * 0.5);
@@ -971,7 +1044,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
             long interval = Math.max(1, tuneI("snapback.cut_scar_tick_interval", 10, 10, scar.mythic));
             float damage = (float) tuneD("snapback.cut_scar_damage", 1.0, 1.0, scar.mythic);
             for (LivingEntity e : scar.level.getEntitiesOfClass(LivingEntity.class, box,
-                    e -> e.isAlive() && !ctx.isFriendly(owner, e))) {
+                    e -> ctx.isAttackableTarget(owner, e))) {
                 if (distanceToSegment2D(e.position(), scar.from, scar.to) > halfWidth) continue;
                 if (!ctx.hasLineOfSight(scar.level, owner.getEyePosition(), e.getEyePosition())) continue;
                 Long last = scar.lastHitTick.get(e.getUUID());

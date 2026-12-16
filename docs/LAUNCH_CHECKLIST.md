@@ -41,8 +41,8 @@ Related docs:
       `java -version` reports `25.x`.
 - [ ] Dedicated non-root user:
       `sudo useradd -r -m -d /srv/minecraft -s /bin/bash minecraft`.
-- [ ] Directory layout: `/srv/minecraft/pesu-mc-s4/{world,config,mods,backups}` owned by
-      `minecraft:minecraft`.
+- [ ] Directory layout: `/srv/minecraft/pesu-mc-s4/{world,config,mods,backups,EasyAuth}` owned by
+      `minecraft:minecraft` (`mods/luckperms/` is created at runtime).
 - [ ] DNS `A`/`AAAA` record for `play.example.org` points at the host.
 - [ ] Firewall:
       - `25565/tcp` — Minecraft.
@@ -63,19 +63,21 @@ echo "eula=true" > eula.txt          # read the EULA first
 sh sync-mods.sh                      # downloads + SHA-512-verifies every manifest row
 ls mods/*.jar | wc -l                # expect 88 (Chunky 1.5.116 is one of them)
 # After world/ exists (first boot or pre-created), install the preloaded
-# relicbound:parkour dimension regions. This never writes to world/region/.
+# relicbound:parkour dimension regions. This never writes to
+# world/dimensions/minecraft/overworld/region/.
 sh install-parkour-dimension.sh world
 ```
 
 - [ ] `sync-mods.sh` ends with `Server mods are complete.`
 - [ ] `server/mods/Chunky-Fabric-1.5.116.jar` is present and SHA-512 matches the manifest.
 - [ ] `server/mods/` has **no** duplicate mod IDs (Fabric aborts on duplicates).
-- [ ] `config/relicbound.json` has `strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds` (relicbound/bettercombat/xaerominimap/xaeroworldmap/openpartiesandclaims), expanded `blockedModIds`, `parkourDurationMinutes=10`, `enforceXaeroFairPlay=true`, `useStructureBuildPlots=true`, 158 allowed IDs and the 78 client JAR hashes.
+- [ ] `server/server.properties` has `level-type=wover\:normal` so BetterEnd/BetterNether biomes generate (a `minecraft\:normal` world will not).
+- [ ] `config/relicbound.json` has `strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds` (relicbound/bettercombat/xaerominimap/xaeroworldmap/openpartiesandclaims), expanded `blockedModIds`, `parkourDurationMinutes=10`, `enforceXaeroFairPlay=true`, `useStructureBuildPlots=true`, `relicShardCraftCost=10`, `bossTotemShardCost=8`, `relicInactivityReclaimDays=10`, `relicGracePeriodHours=72`, `minPlayersForAutoEvent=5`, 158 allowed IDs and the 78 client JAR hashes.
 - [ ] **Chunky is not in the client allowlist** and not in `pack/`. Chunky is server-only.
-- [ ] `install-parkour-dimension.sh` installed `r.0.-1.mca`, `r.0.0.mca`, `r.1.1.mca`, `r.1.2.mca` under `world/dimensions/relicbound/parkour/region/`; `world/region/` is untouched.
+- [ ] `install-parkour-dimension.sh` installed `r.0.-1.mca`, `r.0.0.mca`, `r.1.1.mca`, `r.1.2.mca` under `world/dimensions/relicbound/parkour/region/`; `world/dimensions/minecraft/overworld/region/` is untouched.
 - [ ] The parkour dimension is mob-free (no saved `entities/*.mca` mobs) and races use the full Line/Spiral courses with the **10:00** timer.
 - [ ] `python3 pack/export_client_mods_zip.py` wrote `dist/PESU-MC-S4-26.2-client-mods.zip`; `unzip -tq` passes and it contains **78** `.jar` files flat at the zip root (Lunar/manual Fabric installs).
-- [ ] `relic selftest` reports `[Relicbound] Self-test PASSED` and confirms `relicbound:parkour` plus the `line` and `spiral` courses are present.
+- [ ] `/relics selftest` (legacy alias `/relic selftest`) reports `[Relicbound] Self-test PASSED` and confirms `relicbound:parkour` plus the `line` and `spiral` courses are present.
 
 ### 1.3 Mode B `server.properties`
 
@@ -94,10 +96,13 @@ server-port=25565
 view-distance=10
 simulation-distance=10
 pause-when-empty-seconds=60
+level-type=wover\:normal
 ```
 
 - [ ] Keep both `white-list=true` **and** `enforce-whitelist=true`. With Mojang auth off,
       the whitelist is the only admission gate.
+- [ ] `level-type=wover\:normal` (WorldWeaver preset) is required for BetterEnd/BetterNether
+      biomes; plain `minecraft\:normal` disables them.
 - [ ] Keep `server-ip=` blank and bind all interfaces; the firewall/reverse proxy decides
       the public address. Never put a private/public IP in the committed template.
 - [ ] `max-world-size=5000` is a **radius** cap (10,000 blocks across), enough for the
@@ -116,9 +121,9 @@ op <admin>
 
 - [ ] Every admitted cracked/SKLauncher username is in `whitelist.json`.
 - [ ] `ops.json` contains only event leads/admins (OP level **2** — the
-      `COMMANDS_GAMEMASTER` tier that `/relic`, `/relics`, `/duels` and
-      `/tourney` require; level 4 only for the owner). See the LuckPerms note
-      in §1.5.
+      `COMMANDS_GAMEMASTER` tier that `/relics` (legacy alias `/relic`),
+      `/duels` and `/tourney` require; level 4 only for the owner). See the
+      LuckPerms note in §1.5.
 - [ ] Test `whitelist reload` and a removed player is kicked.
 - [ ] Keep `whitelist.json`/`ops.json` in backups; they are small and critical.
 
@@ -132,9 +137,9 @@ for Mode B. Verify the values (do not invent new keys — EasyAuth ignores unkno
 premium-auto-login = false
 offline-by-default = false
 floodgate-auto-login = false
-session-timeout = 86400
+session-timeout = 0
 max-login-tries = 5
-kick-timeout = 60
+kick-timeout = 120
 reset-login-attempts-timeout = 120
 hide-player-coords = false      # set true only after world-spawn is verified
 vanish-until-auth = true
@@ -160,25 +165,26 @@ ip-limit {
     notify-admins = true
     exempt-ips = ["127.0.0.1", "localhost"]
     cache-expiry-seconds = 300
-    max-concurrent-sessions-per-ip = 20
+    max-concurrent-sessions-per-ip = 60
     exempt-online-players = true
 }
 ```
 
 - [ ] `allowed-custom-packets` contains exactly `relicbound:mod_check`; all other
       pre-auth custom payloads stay blocked.
-- [ ] `ip-limit` is NAT-safe for campus/hostel Wi-Fi (100 registrations per IP / 5 min).
-      If your venue gives every player a unique public IP, tighten it to 3–5.
+- [ ] `ip-limit` is NAT-safe for campus/hostel Wi-Fi (100 registrations per IP / 5 min,
+      60 concurrent sessions per IP). If your venue gives every player a unique public IP,
+      tighten it to 3–5.
 - [ ] On a **fresh world**, verify `world-spawn` is solid ground before setting
       `hide-player-coords=true`. The S4 reference spawn is `(80, 72, -112)`; the live
       world has been verified.
-- [ ] Back up `config/EasyAuth/easyauth.db` with the world. It contains password hashes.
-      Never commit it to git.
+- [ ] Back up `EasyAuth/easyauth.db` and `mods/luckperms/luckperms-h2-v2.mv.db` with the
+      world. They contain password hashes and permissions data. Never commit them to git.
 
 ### 1.6 LuckPerms groups
 
-Start the server once so LuckPerms creates its storage, then paste
-`server/config/luckperms/setup-groups.txt` into the console, in order. It defines:
+Start the server once so LuckPerms creates its storage under **`mods/luckperms/`**, then
+paste `server/config/luckperms/setup-groups.txt` into the console, in order. It defines:
 
 | Group | Purpose | Key nodes |
 | --- | --- | --- |
@@ -190,7 +196,7 @@ Start the server once so LuckPerms creates its storage, then paste
       `lp group admin permission list` look correct.
 - [ ] Assign players: `lp user <name> parent set default`.
 - [ ] Assign staff: `lp user <name> parent add mod` (and `admin` for leads).
-- [ ] **Also op staff at level 2** for `/relic`, `/relics`, `/tourney`, and other
+- [ ] **Also op staff at level 2** for `/relics` (legacy alias `/relic`), `/tourney`, and other
       vanilla command-level commands (`COMMANDS_GAMEMASTER`). LuckPerms string
       nodes cannot raise MC 26.2 command levels. Use `deop` when a moderator
       leaves the team.
@@ -338,7 +344,7 @@ PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 30 3 * * *  minecraft rsync -a --delete /srv/minecraft/pesu-mc-s4/backups/ backup@backup.example.org:/srv/backups/pesu-mc-s4/
 ```
 
-- [ ] `backups/backup.log` shows a new archive each hour.
+- [ ] `backups/backup.log` shows a new archive each hour (includes world, `config/`, `EasyAuth/easyauth.db`, and `mods/luckperms/`).
 - [ ] `KEEP=48` keeps 48 hourly archives; adjust for disk.
 - [ ] One restore has been tested into a scratch directory.
 - [ ] Off-host copy works (rsync/S3/restic). A backup on the same disk is not disaster recovery.
@@ -381,13 +387,13 @@ grep -rniE 'discord\.com/api/webhooks|discord\.gg/|botToken|webhook|apiKey|token
 ### T-15 minutes
 
 - [ ] Staff client joins with the exact `.mrpack`; `/register` + `/login` works.
-- [ ] Wrong password 6× triggers the EasyAuth cool-down.
+- [ ] Wrong password 6× triggers the 120-second EasyAuth cool-down.
 - [ ] A whitelisted alt can join; a non-whitelisted name cannot.
 - [ ] `/duel`, `/queue`, `/party`, `/kit list`, `/kit edit <kit>`, `/kit cancel`,
       `/kit reset`, `/spec`, `/tourney join`, `/quests`, `/sit` and Simple Voice
       Chat work for a normal player.
 - [ ] `/grim alerts` shows a test flag if staff deliberately trigger one.
-- [ ] `/relic status` works; events are not already running unless intended.
+- [ ] `/relics status` works; events are not already running unless intended.
 
 ### Launch
 
@@ -447,17 +453,18 @@ minutes; keep the server log (`journalctl`) and `/spark` open in a second termin
       once; Lunar user joins through the official `dist/PESU-MC-S4-26.2-client-mods.zip` with
       no `Mod not in server whitelist` / `Modified or unapproved mod JAR` error (expected
       `[ModCheck] AUDIT` is fine for non-core mods).
-- [ ] Low-end laptop joins at view/simulation distance 10, reports playable FPS, and can open
-      **`J`** (Quest Book), **`M`** (Xaero map/claims), **`V`** (voice menu), **`R`** and
-      **`Shift+R`** (relic abilities).
-- [ ] `/relic guide` lists the controls; `/relic info <name>` works for an example weapon
-      (e.g. `/relic info Phantom Blade`); `/relic leaderboard` renders without errors;
-      `/duel` opens the safe practice menu and one 2-round practice duel completes with
-      inventories restored.
+- [ ] Low-end laptop joins with the pack defaults (8-chunk render / 6-chunk simulation /
+      60 FPS, Fresh Animations off), reports playable FPS, and can open **`J`** (Quest Book),
+      **`M`** (Xaero map/claims), **`V`** (voice menu), **`R`** and **`Shift+R`** (relic
+      abilities), plus the remapped keys (`Home` party, `F8` Tom's Storage, `=` sort).
+- [ ] `/relics guide` lists the controls; `/relics info phantom_blade` works for an example
+      weapon (legacy alias `/relic info phantom_blade` also works); `/relics leaderboard`
+      renders without errors; `/duel` opens the safe practice menu and one 2-round practice
+      duel completes with inventories restored.
 - [ ] Backups ran within the last hour; `server/config/relicbound.json` still has
       `discordEventWebhookEnabled=false` and blank URL unless you are deliberately testing the
       opt-in webhook on the live host.
-- [ ] Staff ops have `/grim alerts` on and `/spark` available; `/relic selftest` reports
+- [ ] Staff ops have `/grim alerts` on and `/spark` available; `/relics selftest` reports
       `[Relicbound] Self-test PASSED` including the `relicbound:parkour` `line` and `spiral`
       courses.
 
@@ -465,7 +472,7 @@ minutes; keep the server log (`journalctl`) and `/spark` open in a second termin
 
 Run the events **back-to-back** with 5–10 players so state transitions and cleanup overlap:
 
-1. **Boss Raid (5–11 min)** — `/relic start boss_raid` (and optionally a Mythic raid if time
+1. **Boss Raid (5–11 min)** — `/relics start boss_raid` (and optionally a Mythic raid if time
    allows):
    - [ ] Boss spawns at announced coords; boss bar/title/sound fire.
    - [ ] **Phase 1 at ≤50% HP:** chat warning `⚠ Mythic Boss gathers destructive energy — move
@@ -476,24 +483,24 @@ Run the events **back-to-back** with 5–10 players so state transitions and cle
          every 8t; every 12s a 4.5b ground hazard blast shows a 20t warning ring first and
          damages players who stay inside.
    - [ ] On kill: top-3 damage and **MVP** are announced; killer/assisters receive rewards and
-         quest credit; `bossKills`/`bossMvps` increment and appear on `/relic leaderboard`.
+         quest credit; `bossKills`/`bossMvps` increment and appear on `/relics leaderboard`.
          If the opt-in Discord event webhook is enabled for this test, verify the defeat post
          includes the MVP name (otherwise confirm no outbound request was sent).
-2. **Tournament (11–17 min)** — `/relic start tourney_pvp` or `tourney_bracket`:
+2. **Tournament (11–17 min)** — `/relics start tourney_pvp` or `tourney_bracket`:
    - [ ] Signup countdown, `/tourney join`, arena paste, and 5-second freeze countdown work.
    - [ ] PvP elimination/forfeit restores exact pre-match inventories, XP, effects and position
          (including worn backpack contents); winner is rewarded and `topTournamentWins` /
-         `/relic leaderboard` increments.
+         `/relics leaderboard` increments.
    - [ ] With webhook enabled, `Tournament started` and `Tournament winner` posts arrive with
          the mode/metric; otherwise no network traffic.
-3. **Parkour (17–21 min)** — `/relic start tourney_parkour`:
+3. **Parkour (17–21 min)** — `/relics start tourney_parkour`:
    - [ ] Both **Parkour Line** and **Tryzz's Parkour Spiral** load from
          `relicbound:parkour` with the 10:00 timer (run one, or preview the other with
-         `/relic parkour line|spiral` after stopping).
+         `/relics parkour line|spiral` after stopping).
    - [ ] Checkpoints save, void/lava/magma/red-concrete resets return to the last checkpoint,
          elytra/glider is blocked, finish pad completes the race, and the time appears on
-         `/relic leaderboard` via `topParkourBestSeconds`.
-4. **Build Challenge (21–25 min)** — `/relic start tourney_build`:
+         `/relics leaderboard` via `topParkourBestSeconds`.
+4. **Build Challenge (21–25 min)** — `/relics start tourney_build`:
    - [ ] Each builder gets a protected plot; other players cannot edit it; explosions are
          suppressed; build timer ends into voting (`/tourney vote <player> <1-5>`); scores
          choose the winner and the plot volume + arena marker are cleaned up after return.
@@ -510,7 +517,7 @@ Run the events **back-to-back** with 5–10 players so state transitions and cle
       (Phantom Blink/Whisperwind zip/Zephyr dash). No false kicks or auto-bans; false flags get
       logged with timestamp/client/network notes and tuning deferred to `punishments.yml`
       review.
-- [ ] Confirm `/relic stop` ends any active event/tournament, restores terrain (KOTH/Meteor/
+- [ ] Confirm `/relics stop` ends any active event/tournament, restores terrain (KOTH/Meteor/
       arena/build plots), returns previewers to their saved spots, and removes arena marker
       files. Re-check `whitelist list`, backups (`backups/backup.log`), disk space and that no
       leftover event entities or scoreboard teams remain.
@@ -540,7 +547,7 @@ Run the events **back-to-back** with 5–10 players so state transitions and cle
 1. Stop the service.
 2. Move the current world aside: `mv world world.broken.$(date -u +%Y%m%dT%H%M%SZ)`.
 3. Extract the chosen backup into the server directory.
-4. `chown -R minecraft:minecraft world config ...`.
+4. `chown -R minecraft:minecraft world config EasyAuth mods/luckperms ...`.
 5. Start; verify `/seed`, `worldborder get`, spawn, and a player login.
 6. Keep the broken world until you have confirmed the restore.
 
@@ -555,7 +562,7 @@ Run the events **back-to-back** with 5–10 players so state transitions and cle
 ### 4.5 EasyAuth / auth outage
 
 1. Stop the server.
-2. Restore `config/EasyAuth/` and `easyauth.db` from backup.
+2. Restore `config/EasyAuth/`, `EasyAuth/easyauth.db`, and `mods/luckperms/` from backup.
 3. Start; test `/register`/`/login` with a staff account.
 4. Use `/easyauth` rescue commands only for a locked-out admin; never bypass the gate for
    everyone.

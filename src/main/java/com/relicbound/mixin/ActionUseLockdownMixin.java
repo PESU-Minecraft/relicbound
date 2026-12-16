@@ -1,5 +1,6 @@
 package com.relicbound.mixin;
 
+import com.relicbound.RelicboundMod;
 import com.relicbound.util.ProgressionGuard;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -20,7 +21,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * <p>This is the server-authoritative backstop for splash potions, ender
  * pearls, food and any other right-click item: even if the client predicts a
  * slot decrement, {@link ServerPlayerGameMode} refuses before the stack is
- * consumed and immediately resyncs the whole inventory back to the client.</p>
+ * consumed and immediately resyncs the whole inventory back to the client.
+ * Relics with a weapon-action wind-up (Soul Piercer) also lock item/block use
+ * for the wind-up window so right-clicking food, shields, pearls or blocks
+ * cannot slip through mid-cast.</p>
  */
 @Mixin(ServerPlayerGameMode.class)
 public class ActionUseLockdownMixin {
@@ -34,7 +38,7 @@ public class ActionUseLockdownMixin {
     private void relicbound$blockUseItem(ServerPlayer player, Level level, ItemStack stack,
                                          InteractionHand hand,
                                          CallbackInfoReturnable<InteractionResult> callbackInfo) {
-        if (ProgressionGuard.isActionLocked(player)) {
+        if (isUseLocked(player)) {
             ProgressionGuard.syncInventory(player);
             callbackInfo.setReturnValue(InteractionResult.FAIL);
         }
@@ -50,9 +54,15 @@ public class ActionUseLockdownMixin {
     private void relicbound$blockUseItemOn(ServerPlayer player, Level level, ItemStack stack,
                                            InteractionHand hand, BlockHitResult hit,
                                            CallbackInfoReturnable<InteractionResult> callbackInfo) {
-        if (ProgressionGuard.isActionLocked(player)) {
+        if (isUseLocked(player)) {
             ProgressionGuard.syncInventory(player);
             callbackInfo.setReturnValue(InteractionResult.FAIL);
         }
+    }
+
+    private static boolean isUseLocked(ServerPlayer player) {
+        return ProgressionGuard.isActionLocked(player)
+                || (RelicboundMod.RELICS != null
+                    && RelicboundMod.RELICS.isWeaponActionLocked(player));
     }
 }

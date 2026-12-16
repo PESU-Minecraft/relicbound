@@ -1,7 +1,11 @@
 package com.relicbound.util;
 
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 
 import java.lang.reflect.Method;
 import java.util.UUID;
@@ -19,11 +23,16 @@ import java.util.UUID;
  * xaero.pac.common.server.api.OpenPACServerAPI
  *     public static OpenPACServerAPI get(MinecraftServer)
  *     public IPartyManagerAPI getPartyManager()
+ *     public IServerClaimsManagerAPI getServerClaimsManager()
+ *     public IChunkProtectionAPI getChunkProtection()
  * xaero.pac.common.server.parties.party.api.IPartyManagerAPI
  *     public IServerPartyAPI getPartyByMember(UUID)
  * xaero.pac.common.server.parties.party.api.IServerPartyAPI
  *     public UUID getId()
  *     public boolean isAlly(UUID)
+ * xaero.pac.common.server.claims.protection.api.IChunkProtectionAPI
+ *     public boolean onEntityPlaceBlock(BlockState, Entity, ServerLevel, BlockPos)
+ *     public boolean hasChunkAccess(Entity, Identifier, int, int)
  * </pre></p>
  */
 public final class OpacPartyCompat {
@@ -37,6 +46,14 @@ public final class OpacPartyCompat {
     private static Method getPartyByMember;
     private static Method partyGetId;
     private static Method partyIsAlly;
+
+    private static volatile boolean protectionBindAttempted;
+    private static volatile boolean protectionBound;
+    private static Method getChunkProtection;
+    private static Method onEntityPlaceBlock;
+    private static Method hasChunkAccess;
+    private static Method getServerClaimsManager;
+    private static Method claimsGet;
 
     private OpacPartyCompat() {
     }
@@ -75,6 +92,77 @@ public final class OpacPartyCompat {
         }
     }
 
+    /**
+     * True when the two players are in the same party, mutual allies, or the
+     * second player is standing in a claimed chunk that grants the first
+     * player claim access (OPAC trusted-member/ally access, when exposed).
+     */
+    public static boolean isTrustedOrAlly(ServerPlayer a, ServerPlayer b) {
+        if (a == null || b == null) return false;
+        if (a.getUUID().equals(b.getUUID())) return true;
+        if (!FabricLoader.getInstance().isModLoaded(MOD_ID)) return false;
+        MinecraftServer server = null;
+        try {
+            server = a.level() == null ? null : a.level().getServer();
+        } catch (Throwable ignored) {
+        }
+        if (server == null) return false;
+        if (areSameOrAllyParty(server, a.getUUID(), b.getUUID())) return true;
+        if (!protectionBind()) return false;
+        try {
+            ServerLevel level = b.level() instanceof ServerLevel sl ? sl : null;
+            if (level == null) return false;
+            Object api = apiGet.invoke(null, server);
+            if (api == null) return false;
+            Object protection = getChunkProtection.invoke(api);
+            Object claims = getServerClaimsManager.invoke(api);
+            if (protection == null || claims == null) return false;
+
+            Identifier dimension = level.dimension().identifier();
+            BlockPos pos = b.blockPosition();
+            int chunkX = pos.getX() >> 4;
+            int chunkZ = pos.getZ() >> 4;
+            Object claim = claimsGet.invoke(claims, dimension, chunkX, chunkZ);
+            if (claim == null) return false;
+            Object access = hasChunkAccess.invoke(protection, a, dimension, chunkX, chunkZ);
+            return Boolean.TRUE.equals(access);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Checks whether OPAC allows {@code player} to place/break/modify the block
+     * at {@code pos} in {@code level}.
+     *
+     * <p>Fails open only when the OPAC mod is not loaded. When it is loaded but
+     * the API cannot be bound/invoked, this fails closed (denies modification)
+     * so a broken reflection bridge can never grant claim griefing.</p>
+     */
+    public static boolean canModifyBlock(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        if (player == null || level == null || pos == null) return false;
+        if (!FabricLoader.getInstance().isModLoaded(MOD_ID)) return true;
+        if (!protectionBind()) return false;
+        try {
+            MinecraftServer server = level.getServer();
+            if (server == null && player.level() != null) server = player.level().getServer();
+            if (server == null) return false;
+            Object api = apiGet.invoke(null, server);
+            if (api == null) return false;
+            Object protection = getChunkProtection.invoke(api);
+            if (protection == null) return false;
+            // Null BlockState asks OPAC to run its generic claim block-access
+            // check without triggering block-item use restrictions. OPAC
+            // returns true when the action is protected/denied.
+            boolean denied = Boolean.TRUE.equals(
+                    onEntityPlaceBlock.invoke(protection, null, player, level, pos));
+            return !denied;
+        } catch (Throwable ignored) {
+            // OPAC is loaded, so a reflection failure must fail closed.
+            return false;
+        }
+    }
+
     /** @return true only when the OPAC API bound successfully (diagnostics). */
     public static boolean isAvailable() {
         return FabricLoader.getInstance().isModLoaded(MOD_ID) && bind();
@@ -105,5 +193,41 @@ public final class OpacPartyCompat {
             }
         }
         return bound;
+    }
+
+    private static boolean protectionBind() {
+        if (protectionBindAttempted) return protectionBound;
+        synchronized (OpacPartyCompat.class) {
+            if (protectionBindAttempted) return protectionBound;
+            protectionBindAttempted = true;
+            try {
+                ClassLoader loader = OpacPartyCompat.class.getClassLoader();
+                Class<?> api = Class.forName(API_CLASS, false, loader);
+                apiGet = api.getMethod("get", MinecraftServer.class);
+                getChunkProtection = api.getMethod("getChunkProtection");
+                getServerClaimsManager = api.getMethod("getServerClaimsManager");
+
+                Class<?> protection = Class.forName(
+                        "xaero.pac.common.server.claims.protection.api.IChunkProtectionAPI",
+                        false, loader);
+                onEntityPlaceBlock = protection.getMethod("onEntityPlaceBlock",
+                        net.minecraft.world.level.block.state.BlockState.class,
+                        net.minecraft.world.entity.Entity.class,
+                        ServerLevel.class,
+                        BlockPos.class);
+                hasChunkAccess = protection.getMethod("hasChunkAccess",
+                        net.minecraft.world.entity.Entity.class,
+                        Identifier.class, int.class, int.class);
+
+                Class<?> claims = Class.forName(
+                        "xaero.pac.common.server.claims.api.IServerClaimsManagerAPI",
+                        false, loader);
+                claimsGet = claims.getMethod("get", Identifier.class, int.class, int.class);
+                protectionBound = true;
+            } catch (Throwable t) {
+                protectionBound = false;
+            }
+        }
+        return protectionBound;
     }
 }

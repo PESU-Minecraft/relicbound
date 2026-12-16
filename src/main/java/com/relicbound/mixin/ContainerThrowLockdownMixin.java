@@ -23,9 +23,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <ul>
  *   <li>{@link ContainerInput#THROW} — the {@code Q} key over a slot calls
  *       {@code Slot.safeTake}/{@code setCarried} and then drops the stack.</li>
- *   <li>{@code slotId == -999} with {@link ContainerInput#PICKUP} — dragging
- *       the carried stack outside the window drops it (button 0 drops all,
- *       button 1 splits one).</li>
+ *   <li>{@code slotId == -999} — clicking outside the window drops the carried
+ *       stack (button 0 drops all, button 1 splits one; vanilla accepts both
+ *       {@link ContainerInput#PICKUP} and {@link ContainerInput#QUICK_MOVE}).</li>
  * </ul>
  *
  * <p>The injection sits at {@code HEAD} so the inventory is resynced and the
@@ -46,8 +46,9 @@ public class ContainerThrowLockdownMixin {
         AbstractContainerMenu menu = (AbstractContainerMenu) (Object) this;
 
         // Drops / throws are blocked inside the test range (and action locks).
-        if ((input == ContainerInput.THROW
-                || (slotId == -999 && input == ContainerInput.PICKUP))
+        // slotId == -999 covers every click outside the menu window: vanilla
+        // doClick drops the carried stack there for both PICKUP and QUICK_MOVE.
+        if ((input == ContainerInput.THROW || slotId == -999)
                 && ProgressionGuard.isDropLocked(serverPlayer)) {
             ProgressionGuard.syncInventory(serverPlayer);
             callbackInfo.cancel();

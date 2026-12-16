@@ -7,14 +7,20 @@
 #
 # Claim/party location sharing is *per-player* state, not a server-config key. OPAC
 # stores its defaults in <world>/serverconfig/openpartiesandclaims-default-player-config.toml
-# (option ids: playerConfig.parties.shareLocationWithParty and
-# playerConfig.parties.shareLocationWithMutualAllyParties). The shipped companion file
-# server/config/openpartiesandclaims-default-player-config.toml seeds those defaults
-# on a fresh world so Xaero party/ally tracking works from the first join.
+# (option ids: playerConfig.parties.shareLocationWithParty,
+# playerConfig.parties.receiveLocationsFromParty,
+# playerConfig.parties.shareLocationWithMutualAllyParties and
+# playerConfig.parties.receiveLocationsFromMutualAllyParties). The shipped companion
+# file server/defaultconfigs/openpartiesandclaims-default-player-config.toml seeds
+# those defaults on a fresh world so Xaero party/ally tracking works from first join.
 
 [serverConfig]
 defaultLanguage = "en_us"
 autosaveInterval = 10
+# LuckPerms is installed; use its permission nodes for OPAC staff modes.
+permissionSystem = "luck_perms"
+# Use OPAC's built-in party system (no FTB Teams/Argonauts installed).
+primaryPartySystem = "default"
 
 [serverConfig.parties]
 enabled = true
@@ -22,3 +28,8 @@ enabled = true
 [serverConfig.claims]
 enabled = true
 claimsSynchronization = "ALL"
+# Relicbound's parkour dimension is an event/arena space, not claimable land.
+claimableDimensionsListType = "ALL_BUT"
+claimableDimensionsList = ["relicbound:parkour"]
+# Cap player claims at 100 chunks (upstream default is 500) to limit sprawl.
+maxPlayerClaims = 100

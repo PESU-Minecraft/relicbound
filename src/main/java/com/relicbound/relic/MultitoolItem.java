@@ -14,12 +14,13 @@ import net.minecraft.world.level.block.state.BlockState;
 /**
  * Forgeheart: a deliberate compromise between a pickaxe and an axe.
  *
- * <p>Dedicated netherite tools mine at speed 9. Forgeheart mines at speed 7,
- * cannot mine shovel-only blocks at tool speed, and only deals pickaxe-level
- * melee damage. In exchange it can fell trees and auto-smelt ore drops.</p>
+ * <p>Dedicated netherite tools mine at speed 9. Forgeheart mines at speed 8.1
+ * (10% slower than netherite), cannot mine shovel-only blocks at tool speed,
+ * and only deals pickaxe-level melee damage. In exchange it can fell trees and
+ * auto-smelt ore drops.</p>
  */
 public class MultitoolItem extends Item {
-    private static final float MINING_SPEED = 7.0f;
+    private static final float MINING_SPEED = 8.1f;
 
     public MultitoolItem(Properties properties) {
         super(properties);

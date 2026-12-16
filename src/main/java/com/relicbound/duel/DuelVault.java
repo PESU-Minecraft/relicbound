@@ -117,12 +117,27 @@ public class DuelVault {
      */
     public boolean backupPlayerAndClear(MinecraftServer server, ServerPlayer player) {
         if (server == null || player == null) return false;
+        UUID uuid = player.getUUID();
+        if (pending.containsKey(uuid)) {
+            LOGGER.error("[DuelVault] Refusing to overwrite existing pending snapshot for {}",
+                    player.getName().getString());
+            return false;
+        }
         try {
+            // Closing an open crafting/container screen first returns the 2x2
+            // crafting grid and cursor stacks to the inventory so the snapshot
+            // below captures them instead of deleting them.
+            player.closeContainer();
             BackpackSupport.flushWorn(player);
             SavedPlayer saved = capture(server, player);
-            pending.put(player.getUUID(), saved);
+            if (pending.containsKey(uuid)) {
+                LOGGER.error("[DuelVault] Snapshot already exists for {}; aborting entry",
+                        player.getName().getString());
+                return false;
+            }
+            pending.put(uuid, saved);
             if (!saveSnapshots(server)) {
-                pending.remove(player.getUUID());
+                pending.remove(uuid);
                 LOGGER.error("[DuelVault] Aborting duel entry for {}: snapshot write failed",
                         player.getName().getString());
                 return false;
@@ -131,7 +146,7 @@ public class DuelVault {
             return true;
         } catch (Exception e) {
             LOGGER.error("[DuelVault] Failed to back up player {}", player.getName().getString(), e);
-            pending.remove(player.getUUID());
+            pending.remove(uuid);
             return false;
         }
     }
@@ -383,11 +398,36 @@ public class DuelVault {
         }
     }
 
+    /** Pre-lock betting GUI wager persisted while the trade-style screen is open. */
+    public static class StagedWager {
+        public String sessionId;
+        public String playerA;
+        public List<String> itemsA = new ArrayList<>();
+        public String playerB;
+        public List<String> itemsB = new ArrayList<>();
+
+        public StagedWager() {
+        }
+
+        public StagedWager(String sessionId, String playerA, List<String> itemsA,
+                           String playerB, List<String> itemsB) {
+            this.sessionId = sessionId;
+            this.playerA = playerA;
+            this.itemsA = new ArrayList<>(nonNull(itemsA));
+            this.playerB = playerB;
+            this.itemsB = new ArrayList<>(nonNull(itemsB));
+        }
+    }
+
     /** Pure, Gson-friendly wager state. */
     public static class WagerState {
-        public int version = 1;
+        public int version = 2;
         public Map<String, EscrowRecord> escrows = new LinkedHashMap<>();
         public Map<UUID, List<String>> pendingPayouts = new LinkedHashMap<>();
+        /** Betting-session wagers not yet locked into a match. */
+        public Map<String, StagedWager> staged = new LinkedHashMap<>();
+        /** Encoded stacks that could not be decoded, preserved for admins. */
+        public Map<UUID, List<String>> undecodableStacks = new LinkedHashMap<>();
     }
 
     // ---- pure state machine (unit-testable) ----
@@ -453,6 +493,38 @@ public class DuelVault {
         return converted;
     }
 
+    /**
+     * Crash recovery for pre-lock betting screens: every staged wager is
+     * returned to its original owner because neither side ever accepted a
+     * match wager. Returns the number of converted staged sessions.
+     */
+    public static int recoverStagedToPending(WagerState state) {
+        if (state == null || state.staged == null || state.staged.isEmpty()) return 0;
+        List<String> ids = new ArrayList<>(state.staged.keySet());
+        int converted = 0;
+        for (String sessionId : ids) {
+            StagedWager staged = state.staged.get(sessionId);
+            if (staged == null) {
+                state.staged.remove(sessionId);
+                continue;
+            }
+            UUID ownerA;
+            UUID ownerB;
+            try {
+                ownerA = UUID.fromString(staged.playerA);
+                ownerB = UUID.fromString(staged.playerB);
+            } catch (Exception e) {
+                LOGGER.warn("[DuelVault] Corrupt staged wager {}; preserving entry", sessionId, e);
+                continue;
+            }
+            state.staged.remove(sessionId);
+            addPending(state, ownerA, nonNull(staged.itemsA));
+            addPending(state, ownerB, nonNull(staged.itemsB));
+            converted++;
+        }
+        return converted;
+    }
+
     public static void addPending(WagerState state, UUID playerId, List<String> items) {
         if (state == null || playerId == null || items == null || items.isEmpty()) return;
         List<String> bucket = state.pendingPayouts.computeIfAbsent(playerId, ignored -> new ArrayList<>());
@@ -489,6 +561,7 @@ public class DuelVault {
     public boolean escrowWager(MinecraftServer server, String matchId, UUID playerA,
                                List<ItemStack> itemsA, UUID playerB, List<ItemStack> itemsB) {
         if (server == null || playerA == null || playerB == null) return false;
+        ensureWagerMaps();
         try {
             escrowWagerState(wagers, matchId, playerA.toString(), encodeAll(server, itemsA),
                     playerB.toString(), encodeAll(server, itemsB));
@@ -503,9 +576,82 @@ public class DuelVault {
         return true;
     }
 
+    /**
+     * Persists the current contents of an open betting GUI so a server crash
+     * during the pre-lock stage never loses deposited items.
+     */
+    public boolean saveStagedWager(MinecraftServer server, String sessionId,
+                                   UUID playerA, List<ItemStack> itemsA,
+                                   UUID playerB, List<ItemStack> itemsB) {
+        if (server == null || sessionId == null || sessionId.isBlank()
+                || playerA == null || playerB == null) {
+            return false;
+        }
+        ensureWagerMaps();
+        StagedWager staged = new StagedWager(sessionId, playerA.toString(),
+                encodeAll(server, itemsA), playerB.toString(), encodeAll(server, itemsB));
+        wagers.staged.put(sessionId, staged);
+        if (!saveWagers(server)) {
+            LOGGER.error("[DuelVault] Failed to persist staged wager {}", sessionId);
+            return false;
+        }
+        return true;
+    }
+
+    /** Removes a staged wager after a clean cancel or a successful lock-in. */
+    public boolean clearStagedWager(MinecraftServer server, String sessionId) {
+        if (server == null || sessionId == null) return false;
+        ensureWagerMaps();
+        if (wagers.staged.remove(sessionId) == null) return true;
+        return saveWagers(server);
+    }
+
+    /**
+     * Atomically converts a locked-in staging record into a match escrow. The
+     * staging removal and escrow insertion are persisted in one write so a
+     * crash can never both refund the staged items and pay out the escrow.
+     */
+    public boolean escrowStagedWager(MinecraftServer server, String sessionId, String matchId,
+                                     UUID playerA, List<ItemStack> itemsA,
+                                     UUID playerB, List<ItemStack> itemsB) {
+        if (server == null || playerA == null || playerB == null) return false;
+        ensureWagerMaps();
+        StagedWager previous = sessionId == null ? null : wagers.staged.remove(sessionId);
+        try {
+            escrowWagerState(wagers, matchId, playerA.toString(), encodeAll(server, itemsA),
+                    playerB.toString(), encodeAll(server, itemsB));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            LOGGER.warn("[DuelVault] Cannot lock staged wager {} into match {}: {}",
+                    sessionId, matchId, e.getMessage());
+            if (sessionId != null && previous != null) wagers.staged.put(sessionId, previous);
+            return false;
+        }
+        if (!saveWagers(server)) {
+            wagers.escrows.remove(matchId);
+            if (sessionId != null && previous != null) wagers.staged.put(sessionId, previous);
+            LOGGER.error("[DuelVault] Failed to persist wager lock-in for match {}", matchId);
+            return false;
+        }
+        return true;
+    }
+
+    /** Converts any in-memory staged wagers back to pending payouts. */
+    public int recoverStagedWagers(MinecraftServer server) {
+        if (wagers == null) return 0;
+        ensureWagerMaps();
+        int recovered = recoverStagedToPending(wagers);
+        if (recovered > 0) {
+            LOGGER.warn("[DuelVault] Recovered {} orphaned staged wager(s) to their owners",
+                    recovered);
+            if (server != null) saveWagers(server);
+        }
+        return recovered;
+    }
+
     /** Pays both sides' wagered items to the winner. */
     public boolean payoutWager(MinecraftServer server, String matchId, UUID winnerId) {
         if (server == null || winnerId == null) return false;
+        ensureWagerMaps();
         List<String> won = payoutWagerState(wagers, matchId, winnerId);
         if (won.isEmpty()) return false;
         if (!saveWagers(server)) return false;
@@ -516,6 +662,7 @@ public class DuelVault {
     /** Returns each player's own wagered items. */
     public boolean refundWager(MinecraftServer server, String matchId) {
         if (server == null) return false;
+        ensureWagerMaps();
         EscrowRecord record = wagers.escrows.get(matchId);
         if (record == null) return false;
         UUID ownerA;
@@ -541,30 +688,66 @@ public class DuelVault {
     public boolean deliverPendingPayouts(MinecraftServer server, ServerPlayer player) {
         if (server == null || player == null) return false;
         if (pending.containsKey(player.getUUID())) return false;
-        List<String> items = pendingPayoutsFor(wagers, player.getUUID());
+        ensureWagerMaps();
+        UUID playerId = player.getUUID();
+        List<String> items = pendingPayoutsFor(wagers, playerId);
         if (items.isEmpty()) return false;
-        ProgressionGuard.beginInventorySwap(player.getUUID());
+        ProgressionGuard.beginInventorySwap(playerId);
         try {
-            takePendingPayouts(wagers, player.getUUID());
+            List<String> undecodable = new ArrayList<>();
             int given = 0;
+            // Deliver first; only remove the pending bucket after every stack
+            // has been handed over (or safely preserved as undecodable).
             for (String encoded : items) {
                 ItemStack stack = TournamentVault.decodeItem(server, encoded);
-                if (stack.isEmpty()) continue;
+                if (stack.isEmpty()) {
+                    if (encoded != null && !encoded.isBlank()) {
+                        undecodable.add(encoded);
+                        LOGGER.error("[DuelVault] Preserving undecodable wager payout stack for {}: {}",
+                                playerId, encoded);
+                    }
+                    continue;
+                }
                 if (!player.getInventory().add(stack)) {
                     player.drop(stack, false);
                 }
                 given++;
             }
-            saveWagers(server);
+            if (undecodable.isEmpty()) {
+                wagers.pendingPayouts.remove(playerId);
+            } else {
+                // Keep the undecodable entries pending (never silently discard)
+                // and mirror them in the archival fallback list.
+                wagers.pendingPayouts.put(playerId, new ArrayList<>(undecodable));
+                List<String> fallback = wagers.undecodableStacks
+                        .computeIfAbsent(playerId, ignored -> new ArrayList<>());
+                for (String encoded : undecodable) {
+                    if (!fallback.contains(encoded)) fallback.add(encoded);
+                }
+            }
+            boolean saved = saveWagers(server);
+            if (!saved) {
+                LOGGER.error("[DuelVault] Failed to persist wager payout state for {}", playerId);
+            }
             if (given > 0) {
                 player.sendSystemMessage(Component.literal(
                         "[Duels] Wager payout delivered: " + given + " item stack(s).")
                         .withStyle(net.minecraft.ChatFormatting.GOLD));
             }
-            return true;
+            return given > 0 || !undecodable.isEmpty();
         } finally {
-            ProgressionGuard.endInventorySwap(player.getUUID());
+            ProgressionGuard.endInventorySwap(playerId);
         }
+    }
+
+    private void ensureWagerMaps() {
+        if (wagers == null) {
+            wagers = new WagerState();
+        }
+        if (wagers.escrows == null) wagers.escrows = new LinkedHashMap<>();
+        if (wagers.pendingPayouts == null) wagers.pendingPayouts = new LinkedHashMap<>();
+        if (wagers.staged == null) wagers.staged = new LinkedHashMap<>();
+        if (wagers.undecodableStacks == null) wagers.undecodableStacks = new LinkedHashMap<>();
     }
 
     public boolean hasWager(String matchId) {
@@ -601,8 +784,11 @@ public class DuelVault {
     // ------------------------------------------------------------------
 
     public boolean saveWagers(MinecraftServer server) {
+        if (server == null) return false;
+        ensureWagerMaps();
         Path file = wagerPath(server);
-        if (wagers.escrows.isEmpty() && wagers.pendingPayouts.isEmpty()) {
+        if (wagers.escrows.isEmpty() && wagers.pendingPayouts.isEmpty()
+                && wagers.staged.isEmpty() && wagers.undecodableStacks.isEmpty()) {
             JsonSaveQueue.cancel(file);
             deleteQuietly(file);
             return true;
@@ -618,8 +804,7 @@ public class DuelVault {
                 WagerState loaded = GSON.fromJson(Files.readString(file), WagerState.class);
                 if (loaded != null) {
                     wagers = loaded;
-                    if (wagers.escrows == null) wagers.escrows = new LinkedHashMap<>();
-                    if (wagers.pendingPayouts == null) wagers.pendingPayouts = new LinkedHashMap<>();
+                    ensureWagerMaps();
                 }
             } catch (Exception e) {
                 LOGGER.error("[DuelVault] Failed to load duel wagers", e);
@@ -627,10 +812,18 @@ public class DuelVault {
                 wagers = new WagerState();
             }
         }
+        ensureWagerMaps();
         int recovered = recoverEscrowsToPending(wagers);
         if (recovered > 0) {
             LOGGER.warn("[DuelVault] Refunded {} interrupted wager escrow(s) to their owners",
                     recovered);
+        }
+        int recoveredStaged = recoverStagedToPending(wagers);
+        if (recoveredStaged > 0) {
+            LOGGER.warn("[DuelVault] Refunded {} interrupted staged betting wager(s) to their owners",
+                    recoveredStaged);
+        }
+        if (recovered > 0 || recoveredStaged > 0) {
             saveWagers(server);
         }
     }

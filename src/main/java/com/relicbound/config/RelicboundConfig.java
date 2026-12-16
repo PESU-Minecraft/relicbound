@@ -18,7 +18,7 @@ public class RelicboundConfig {
     // Event scheduling
     public int minEventIntervalMinutes = 60;
     public int maxEventIntervalMinutes = 90;
-    public int minPlayersForAutoEvent = 3;
+    public int minPlayersForAutoEvent = 5;
 
     // Tier weights (Common 60 / High-Stakes 28 / Mythic 12)
     public int commonWeight = 60;
@@ -26,13 +26,15 @@ public class RelicboundConfig {
     public int mythicWeight = 12;
 
     // Relic balance guardrails
-    public int relicGracePeriodHours = 24;
-    public int relicInactivityReclaimDays = 4;
-    public int relicShardCraftCost = 16;
+    public int relicGracePeriodHours = 72;
+    public int relicInactivityReclaimDays = 10;
+    public int relicShardCraftCost = 10;
     public double highStakesRelicDropChance = 0.15;
+    /** Bonus multiplier applied to Zephyr Boots mace damage (0.1..1.0). */
+    public double zephyrMaceBonusMultiplier = 0.75;
 
     // Boss Summon Totem (Relic Shard sink)
-    public int bossTotemShardCost = 12;
+    public int bossTotemShardCost = 8;
     public int bossTotemCooldownMinutes = 10;
 
     // End Remastered boss eye drops
@@ -95,7 +97,7 @@ public class RelicboundConfig {
             "wurst", "aristois", "impact", "liquidbounce", "rusherhack",
             "chestesp", "entityesp", "playeresp", "seedcracker", "seedcrackerx",
             "bleachhack", "killaura", "triggerbot", "autoclicker", "auto-clicker",
-            "do_a_barrel_roll", "doabarrelroll"
+            "doabarrelroll"
     ));
     public java.util.List<String> allowedModIds = java.util.List.of();
     /**
@@ -287,6 +289,8 @@ public class RelicboundConfig {
         }
         if (discordEventWebhookUrl == null) {
             discordEventWebhookUrl = "";
+        } else {
+            discordEventWebhookUrl = discordEventWebhookUrl.trim();
         }
         // The old bundled "castle" map was broken and has been deleted; migrate
         // upgraded configs to the courses.json manifest instead of logging a
@@ -362,6 +366,10 @@ public class RelicboundConfig {
         relicInactivityReclaimDays = Math.max(1, relicInactivityReclaimDays);
         relicShardCraftCost = Math.max(1, relicShardCraftCost);
         highStakesRelicDropChance = clamp01(highStakesRelicDropChance);
+        if (!Double.isFinite(zephyrMaceBonusMultiplier)) {
+            zephyrMaceBonusMultiplier = def.zephyrMaceBonusMultiplier;
+        }
+        zephyrMaceBonusMultiplier = Math.max(0.1, Math.min(1.0, zephyrMaceBonusMultiplier));
         bossTotemShardCost = Math.max(1, bossTotemShardCost);
         bossTotemCooldownMinutes = Math.max(0, bossTotemCooldownMinutes);
         bossBaseHp = Math.max(1.0, bossBaseHp);

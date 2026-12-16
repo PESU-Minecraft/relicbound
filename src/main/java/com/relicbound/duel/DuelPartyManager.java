@@ -75,11 +75,21 @@ public class DuelPartyManager {
         return party != null && playerId.equals(party.leader);
     }
 
-    /** Teammates share a party and have friendly fire disabled. */
+    /**
+     * True when both players are members of the same party, regardless of the
+     * party's friendly-fire toggle. Matchmaking and ally checks must stay
+     * accurate even when friendly fire is enabled.
+     */
     public boolean areTeammates(UUID a, UUID b) {
         if (a == null || b == null) return false;
         DuelParty party = partiesByMember.get(a);
-        return party != null && party.members.contains(b) && !party.friendlyFire;
+        return party != null && party.members.contains(b);
+    }
+
+    /** True when friendly fire is allowed for this player's party. */
+    public boolean isFriendlyFireEnabled(UUID playerId) {
+        DuelParty party = getParty(playerId);
+        return party == null || party.friendlyFire;
     }
 
     public boolean acceptsInvites(UUID playerId) {

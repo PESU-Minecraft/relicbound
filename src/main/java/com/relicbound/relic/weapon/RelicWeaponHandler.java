@@ -10,6 +10,7 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.UUID;
 
@@ -49,6 +50,18 @@ public interface RelicWeaponHandler {
     default float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim,
                                             ServerLevel sl, float baseAmount, boolean mythic) {
         return baseAmount;
+    }
+
+    /**
+     * Post-damage confirmation for the original primary melee hit. Called only
+     * after the vanilla {@code hurtServer} call actually lands (never for an
+     * ability sub-hit, blocked/cancelled swing or invulnerable target). State
+     * that must not be consumed on whiffed swings (primed backstabs, Storm
+     * Charge banking, Cinder application, secondary splash) belongs here.
+     */
+    default void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                     ItemStack weapon, boolean mythic, float dealtAmount,
+                                     RelicWeaponContext ctx) {
     }
 
     /** @return true to abort the vanilla attack entirely. */
@@ -117,6 +130,10 @@ public interface RelicWeaponHandler {
     /** HUD status fragment; empty when this relic has nothing to show. */
     default String statusLine(ServerPlayer sp, boolean mythic) {
         return "";
+    }
+
+    /** Unified per-player cleanup hook; engine also clears shared state. */
+    default void cleanupPlayer(UUID playerId) {
     }
 
     default void cleanupOnDeath(UUID uuid) {

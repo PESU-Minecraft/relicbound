@@ -127,7 +127,7 @@ public class RelicboundState {
         return list;
     }
 
-    /** Repairs null collections from hand-edited or older state files. */
+    /** Repairs null collections and null entries from hand-edited or older state files. */
     public void sanitize() {
         if (relicOwners == null) relicOwners = new HashMap<>();
         if (mythicOwners == null) mythicOwners = new HashMap<>();
@@ -136,6 +136,14 @@ public class RelicboundState {
         if (bossKills == null) bossKills = new HashMap<>();
         if (bossMvps == null) bossMvps = new HashMap<>();
         if (playerNames == null) playerNames = new HashMap<>();
+
+        relicOwners.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
+        mythicOwners.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
+        bossKills.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
+        bossMvps.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
+        playerNames.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
+        reclaimedRelicUids.removeIf(Objects::isNull);
+        welcomedPlayers.removeIf(Objects::isNull);
     }
 
     /** Marks a player welcomed; returns true only the first time they join. */
@@ -264,7 +272,9 @@ public class RelicboundState {
 
     /** Immediate atomic save for lifecycle boundaries and explicit admin actions. */
     public void saveNow(MinecraftServer server) {
-        JsonSaveQueue.writeNow(getPath(server), GSON.toJson(this));
+        if (server == null) return;
+        sanitize();
+        JsonSaveQueue.writeNowChecked(getPath(server), GSON.toJson(this));
     }
 
     private static void backupCorruptState(Path path) {

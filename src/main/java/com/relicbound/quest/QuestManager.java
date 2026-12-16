@@ -5,6 +5,8 @@ import com.relicbound.util.ContentTargets;
 import com.relicbound.util.JsonSaveQueue;
 import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.QuestProgress;
+import com.relicbound.util.SessionLock;
+import com.relicbound.relic.RelicTestRangeManager;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicType;
 import com.relicbound.net.QuestSyncPayload;
@@ -16,6 +18,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -32,7 +35,10 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.BundleContents;
+import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.Level;
@@ -45,7 +51,9 @@ import java.lang.reflect.Type;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Consumer;
 
@@ -60,6 +68,12 @@ public class QuestManager {
     private static final long PLACED_BLOCK_TTL_MS = 5L * 60L * 1000L;
     private static final int PLACED_BLOCK_CAP = 4096;
     private static final long OPEN_ACTION_COOLDOWN_MS = 1000L;
+    private static final long ACTION_COOLDOWN_MS = 500L;
+    private static final int DAILY_RESET_HOUR = 4;
+    private static final int MAX_SCAN_DEPTH = 16;
+    private static final int MAX_SCAN_STACKS = 512;
+    /** Quest save schema version; used only to migrate legacy Scepter saves. */
+    private static final int QUEST_SCHEMA = 2;
 
     /** Relic Shard price to reveal one locked End Remastered Eye hint. */
     public static final int EYE_HINT_SHARD_COST = 1;
@@ -91,6 +105,7 @@ public class QuestManager {
         }
         return switch (id) {
             // Guide
+            case "g_new" -> "minecraft:written_book";
             case "g_controls" -> "minecraft:compass";
             case "g_relics" -> "relicbound:relic_shard";
             case "g_totem" -> "relicbound:boss_summon_totem";
@@ -156,22 +171,22 @@ public class QuestManager {
     public record EyeInfo(String itemId, String name, String hint) {}
 
     public static final List<EyeInfo> EYES = List.of(
-            new EyeInfo("endrem:black_eye", "Black Eye", "Buried treasure chests"),
-            new EyeInfo("endrem:cold_eye", "Cold Eye", "Igloo chests"),
-            new EyeInfo("endrem:corrupted_eye", "Corrupted Eye", "Pillager Outpost chests"),
-            new EyeInfo("endrem:lost_eye", "Lost Eye", "Mineshaft chests"),
-            new EyeInfo("endrem:nether_eye", "Nether Eye", "Nether Fortress chests"),
-            new EyeInfo("endrem:old_eye", "Old Eye", "Desert Pyramid chests"),
-            new EyeInfo("endrem:rogue_eye", "Rogue Eye", "Jungle Pyramid chests"),
-            new EyeInfo("endrem:cursed_eye", "Cursed Eye", "Bastion treasure chests"),
-            new EyeInfo("endrem:evil_eye", "Evil Eye", "Master Cleric villager trade"),
-            new EyeInfo("endrem:guardian_eye", "Guardian Eye", "Elder Guardian drop"),
-            new EyeInfo("endrem:magical_eye", "Magical Eye", "Evoker drop"),
-            new EyeInfo("endrem:wither_eye", "Wither Eye", "Wither boss drop"),
-            new EyeInfo("endrem:witch_eye", "Witch Eye", "Craft from a Witch Pupil"),
-            new EyeInfo("endrem:undead_eye", "Undead Eye", "Craft from an Undead Soul (Skeleton Horse)"),
-            new EyeInfo("endrem:exotic_eye", "Exotic Eye", "Craft from aquatic items"),
-            new EyeInfo("endrem:cryptic_eye", "Cryptic Eye", "Rare chance while enchanting")
+            new EyeInfo("endrem:black_eye", "Black Eye", "Buried treasure chests — use Explorer's Compass"),
+            new EyeInfo("endrem:cold_eye", "Cold Eye", "Igloo chests — use Explorer's Compass"),
+            new EyeInfo("endrem:corrupted_eye", "Corrupted Eye", "Pillager Outpost chests — use Explorer's Compass"),
+            new EyeInfo("endrem:lost_eye", "Lost Eye", "Mineshaft chests — use Explorer's Compass"),
+            new EyeInfo("endrem:nether_eye", "Nether Eye", "Nether Fortress chests — use Explorer's Compass"),
+            new EyeInfo("endrem:old_eye", "Old Eye", "Desert Pyramid chests — use Explorer's Compass"),
+            new EyeInfo("endrem:rogue_eye", "Rogue Eye", "Jungle Pyramid chests — use Explorer's Compass"),
+            new EyeInfo("endrem:cursed_eye", "Cursed Eye", "Bastion treasure chests — use Explorer's Compass"),
+            new EyeInfo("endrem:evil_eye", "Evil Eye", "Master Cleric villager trade — use Explorer's Compass"),
+            new EyeInfo("endrem:guardian_eye", "Guardian Eye", "Elder Guardian drop — use Explorer's Compass"),
+            new EyeInfo("endrem:magical_eye", "Magical Eye", "Evoker drop — use Explorer's Compass"),
+            new EyeInfo("endrem:wither_eye", "Wither Eye", "Wither boss drop — use Explorer's Compass"),
+            new EyeInfo("endrem:witch_eye", "Witch Eye", "Craft from a Witch Pupil — use Explorer's Compass"),
+            new EyeInfo("endrem:undead_eye", "Undead Eye", "Craft from an Undead Soul (Skeleton Horse) — use Explorer's Compass"),
+            new EyeInfo("endrem:exotic_eye", "Exotic Eye", "Craft from aquatic items — use Explorer's Compass"),
+            new EyeInfo("endrem:cryptic_eye", "Cryptic Eye", "Rare chance while enchanting — use Explorer's Compass")
     );
 
     /** Short id used in quest/unlock actions, e.g. "black_eye". */
@@ -215,6 +230,7 @@ public class QuestManager {
         public String lastDailyClaimDate = "";
         public int lastStreak3Day = 0;
         public int lastStreak7Day = 0;
+        public int schema = 0;
     }
 
     // ------------------------------------------------------------------
@@ -223,8 +239,15 @@ public class QuestManager {
 
     /** Chapter 0 guide cards: informational only, never claimable. */
     private static final List<QuestDef> GUIDE = List.of(
-            new QuestDef("g_controls", 0, "Controls",
-                    "R = Relic ability / Architect build menu  |  J = Quest Book",
+            new QuestDef("g_new", 0, "Day 1: Getting Started",
+                    "1) /register & /login  |  2) Open J Quest Book and claim rewards  |  "
+                            + "3) Mine & fight for Relic Shards  |  4) Craft Relics with /relics  |  "
+                            + "5) Join hourly events or Boss Raids",
+                    "", 0, true),
+            new QuestDef("g_controls", 0, "Controls & Server Commands",
+                    "Loadout cap: 1 Combat + 1 Utility Relic  |  R = Relic ability / Architect build menu  |  "
+                            + "Shift+R = Updraft  |  J = Quest Book  |  M = Map  |  G / Home = Party  |  "
+                            + "V = Voice  |  /relics = Relic commands  |  /register & /login = Account",
                     "", 0, true),
             new QuestDef("g_relics", 0, "Personal vs 1-of-1 Mythic Relics",
                     "Base relics are personal (everyone can earn them). Mythic relics are 1-of-1 server uniques.",
@@ -239,17 +262,17 @@ public class QuestManager {
 
     private static final List<QuestDef> BASE_QUESTS = List.of(
             // Chapter 1: Survival, Mobility & BetterNether
-            new QuestDef("c1_backpack", 1, "Pack Up", "Craft or hold a Traveler's Backpack", "4 Diamonds + 1 Relic Shard", 1),
+            new QuestDef("c1_backpack", 1, "Pack Up", "Craft or hold a Traveler's Backpack", "Traveler's Backpack + 1 Relic Shard", 1),
             new QuestDef("c1_glider", 1, "Take Flight", "Craft or hold a Hang Glider", "4 Diamonds + 1 Relic Shard", 1),
-            new QuestDef("c1_waystone", 1, "Fast Travel", "Craft or carry a Waystone", "8 Experience Bottles + 1 Relic Shard", 1),
+            new QuestDef("c1_waystone", 1, "Fast Travel", "Craft or carry a Waystone", "150 XP + 1 Relic Shard", 1),
             new QuestDef("c1_nether", 1, "Into the Flames", "Enter the Nether dimension", "2 Golden Apples + 1 Relic Shard", 1),
             new QuestDef("c1_betternether", 1, "Nether Pioneer",
-                    "Carry Cincinnasite, a Nether Ruby, or Netherite Scrap", "4 Diamonds + 1 Relic Shard", 1),
+                    "Carry Cincinnasite, a Nether Ruby, or Netherite Scrap", "4 Diamonds + 1 Relic Shard + Architect's Scepter", 1),
 
             // Chapter 2: Combat & Relicbound
             new QuestDef("c2_slay30", 2, "Monster Hunter", "Slay 30 hostile mobs", "6 Diamonds + 2 Relic Shards", 30),
             new QuestDef("c2_event", 2, "Relicbound Survivor", "Participate in a Relicbound Event or Boss Raid", "2 Golden Apples + 2 Relic Shards", 1),
-            new QuestDef("c2_tourney", 2, "Competitor", "Finish any Opt-In Tournament (win or lose)", "6 Diamonds + 1 Relic Shard + Architect's Scepter", 1),
+            new QuestDef("c2_tourney", 2, "Competitor", "Finish any Opt-In Tournament (win or lose)", "8 Diamonds + 2 Relic Shards", 1),
             new QuestDef("c2_totem", 2, "Boss Summoner", "Craft or hold a Boss Summon Totem", "6 Diamonds + 2 Relic Shards", 1),
             new QuestDef("c2_ruins", 2, "Dungeon Delver",
                     "Enter a Dungeons & Taverns, Repurposed Structures, or Moog's End structure",
@@ -266,7 +289,7 @@ public class QuestManager {
             new QuestDef("c4_relic", 4, "Relic Wielder", "Obtain any Relicbound Relic", "2 Golden Apples + 2 Relic Shards", 1),
             new QuestDef("c4_boss", 4, "Boss Slayer", "Slay or assist in a Boss Raid Zone", "8 Diamonds + 3 Relic Shards", 1),
             new QuestDef("c4_mythic", 4, "Mythic Conqueror", "Slay a Mythic Boss", "1 Enchanted Gapple + 1 Relic Token", 1),
-            new QuestDef("c4_forger", 4, "Relic Forger", "Craft or hold 2+ Relics, or any Mythic Relic", "6 Diamonds + 3 Relic Shards", 2),
+            new QuestDef("c4_forger", 4, "Relic Forger", "Craft or hold 2+ Relics, or any Mythic Relic", "6 Diamonds + 3 Relic Shards + 1 Relic Token", 2),
 
             // Chapter 5: Endgame
             new QuestDef("c5_end", 5, "Beyond the Void", "Enter The End dimension", "2 Netherite Scrap + 2 Relic Shards", 1),
@@ -293,12 +316,12 @@ public class QuestManager {
             new QuestDef("d_ironore16", 6, "Daily: Ironclad", "Mine 16 Iron or Gold ore", "3 Diamonds + 1 Relic Shard + XP", 16),
             new QuestDef("d_gem6", 6, "Daily: Gem Hunt", "Mine 6 Diamond, Emerald, or Ancient Debris", "5 Diamonds + 2 Relic Shards", 6),
             new QuestDef("d_logs48", 6, "Daily: Lumberjack", "Chop 48 natural logs", "3 Diamonds + 1 Relic Shard", 48),
-            new QuestDef("d_stone64", 6, "Daily: Stonebreaker", "Mine 64 Stone or Deepslate", "2 Diamonds + 8 XP Bottles", 64),
+            new QuestDef("d_stone64", 6, "Daily: Stonebreaker", "Mine 64 Stone or Deepslate", "2 Diamonds + 120 XP", 64),
             new QuestDef("d_crops24", 6, "Daily: Harvest Moon", "Harvest 24 crops or blocks", "3 Diamonds + 1 Relic Shard + XP", 24)
     );
 
     private static final List<QuestDef> DAILY_SURVIVAL = List.of(
-            new QuestDef("d_iron16", 6, "Daily: Prospector", "Carry 16 Iron or Gold Ingots", "2 Diamonds + 8 XP Bottles", 16),
+            new QuestDef("d_iron16", 6, "Daily: Prospector", "Carry 16 Iron or Gold Ingots", "2 Diamonds + 120 XP", 16),
             new QuestDef("d_food8", 6, "Daily: Field Rations", "Carry 8 Cooked Beef, Pork, or Golden Carrots", "3 Diamonds + 1 Relic Shard + XP", 8),
             new QuestDef("d_emerald16", 6, "Daily: Emerald Empire", "Carry 16 Emeralds", "4 Diamonds + 2 Relic Shards", 16),
             new QuestDef("d_xp20", 6, "Daily: Seasoned", "Reach XP level 20 or higher", "4 Diamonds + 1 Relic Shard", 20),
@@ -368,6 +391,7 @@ public class QuestManager {
     /** dimension + block pos -> placement timestamp, bounded by TTL and size. */
     private final Map<String, Long> recentlyPlaced = new LinkedHashMap<>();
     private final Map<UUID, Long> lastOpenRequest = new HashMap<>();
+    private final Map<UUID, Long> lastActionRequest = new HashMap<>();
     /** Last chunk-section probed for a modded structure, so we only scan on movement. */
     private final Map<UUID, String> lastContentProbe = new HashMap<>();
 
@@ -380,6 +404,7 @@ public class QuestManager {
         // and content-probe state must not leak into the next world.
         recentlyPlaced.clear();
         lastOpenRequest.clear();
+        lastActionRequest.clear();
         lastContentProbe.clear();
         cachedDailyDay = null;
         cachedDailies = List.of();
@@ -458,7 +483,11 @@ public class QuestManager {
     }
 
     private PlayerQuestData of(ServerPlayer p) {
-        PlayerQuestData d = data.computeIfAbsent(p.getUUID().toString(), k -> new PlayerQuestData());
+        PlayerQuestData d = data.computeIfAbsent(p.getUUID().toString(), k -> {
+            PlayerQuestData created = new PlayerQuestData();
+            created.schema = QUEST_SCHEMA;
+            return created;
+        });
         // Old or hand-edited saves can be missing collections entirely.
         if (d.progress == null) d.progress = new HashMap<>();
         if (d.claimed == null) d.claimed = new HashSet<>();
@@ -470,7 +499,7 @@ public class QuestManager {
 
         boolean changed = expireLapsedStreak(d);
 
-        String today = LocalDate.now().toString();
+        String today = currentDailyDate().toString();
         if (!today.equals(d.dailyDate)) {
             d.dailyDate = today;
             for (String id : DAILY_IDS) {
@@ -510,7 +539,7 @@ public class QuestManager {
         } catch (RuntimeException ignored) {
             return false;
         }
-        if (!last.isBefore(LocalDate.now().minusDays(1))) return false;
+        if (!last.isBefore(currentDailyDate().minusDays(1))) return false;
         boolean changed = false;
         if (d.dailyStreak != 0) {
             d.dailyStreak = 0;
@@ -539,8 +568,26 @@ public class QuestManager {
     // Daily rotation
     // ------------------------------------------------------------------
 
+    /**
+     * Server-local calendar day for dailies/streaks. The reset boundary is
+     * 04:00 AM rather than midnight so late-night play sessions stay on the
+     * same day.
+     */
+    public static LocalDate currentDailyDate() {
+        return LocalDateTime.now().minusHours(DAILY_RESET_HOUR).toLocalDate();
+    }
+
+    /** Human-readable countdown to the next 04:00 AM reset, e.g. "Resets in 5h 12m". */
+    public static String dailyResetCountdown() {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime nextReset = now.minusHours(DAILY_RESET_HOUR).toLocalDate()
+                .plusDays(1).atTime(DAILY_RESET_HOUR, 0);
+        long totalMinutes = Math.max(0L, Duration.between(now, nextReset).toMinutes());
+        return "Resets in " + (totalMinutes / 60) + "h " + (totalMinutes % 60) + "m";
+    }
+
     private List<QuestDef> dailyDefs() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = currentDailyDate();
         if (today.equals(cachedDailyDay) && !cachedDailies.isEmpty()) return cachedDailies;
         long seed = today.toEpochDay();
         List<QuestDef> combat = availableDaily(DAILY_COMBAT);
@@ -638,15 +685,32 @@ public class QuestManager {
     // Called every 2 seconds (40 ticks) from server tick
     public void tickPlayers(MinecraftServer server) {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            // Temporary/cloned/vaulted session inventories (test range, duels,
+            // tournaments) must never progress quests or trigger Scepter
+            // death-return handouts.
+            if (ProgressionGuard.shouldSuppressProgression(p)
+                    || SessionLock.isProtectedTemporaryInventory(p)) {
+                continue;
+            }
             PlayerQuestData d = of(p);
             if (Level.NETHER.equals(p.level().dimension())) {
                 setProgress(p, "c1_nether", 1);
                 setProgress(p, "d_nethertoday", 1);
             }
             if (Level.END.equals(p.level().dimension())) setProgress(p, "c5_end", 1);
-            // Migration: players who claimed Competitor before the Scepter became
-            // its reward still receive it once.
-            if (d.claimed.contains("c2_tourney")) grantScepter(p, d, server);
+            // Migration: the Scepter moved from Competitor to the final Chapter 1
+            // milestone (Nether Pioneer). Pre-schema saves that already claimed
+            // Competitor still receive it once; new saves do not (new claims earn
+            // the Scepter from Chapter 1).
+            boolean legacyScepterSave = d.schema < QUEST_SCHEMA;
+            if (legacyScepterSave) {
+                d.schema = QUEST_SCHEMA;
+                dirty = true;
+            }
+            if (d.claimed.contains("c1_betternether")
+                    || (legacyScepterSave && d.claimed.contains("c2_tourney"))) {
+                grantScepter(p, d, server);
+            }
             // Soulbound Scepter: return it once the player is alive again.
             if (d.scepterLostOnDeath && p.isAlive()) {
                 d.scepterLostOnDeath = false;
@@ -668,7 +732,7 @@ public class QuestManager {
 
             for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
                 ItemStack s = p.getInventory().getItem(i);
-                if (s.isEmpty()) continue;
+                if (s.isEmpty() || RelicTestRangeManager.isTestItem(s)) continue;
                 Identifier id = BuiltInRegistries.ITEM.getKey(s.getItem());
                 String ns = id.getNamespace();
                 String path = id.getPath();
@@ -683,7 +747,7 @@ public class QuestManager {
                     netherMaterial = true;
                 }
                 if (ns.equals("endrem") && path.contains("eye")) {
-                    d.seenEyes.add(id.toString());
+                    if (d.seenEyes.add(id.toString())) dirty = true;
                 }
                 RelicType relic = RelicboundMod.RELICS.getRelicType(s);
                 if (relic != null) {
@@ -709,7 +773,8 @@ public class QuestManager {
 
             // A worn Traveler's Backpack is an attachment rather than an
             // inventory stack; count it for "Pack Up" explicitly.
-            if (BackpackSupport.wornBackpack(p).is(TRAVELERS_BACKPACK_TAG)) {
+            ItemStack wornBackpack = BackpackSupport.wornBackpack(p);
+            if (!RelicTestRangeManager.isTestItem(wornBackpack) && wornBackpack.is(TRAVELERS_BACKPACK_TAG)) {
                 setProgress(p, "c1_backpack", 1);
             }
 
@@ -941,6 +1006,11 @@ public class QuestManager {
     }
 
     public void onBossDefeated(ServerPlayer player, boolean mythic) {
+        if (player == null
+                || ProgressionGuard.shouldSuppressProgression(player)
+                || SessionLock.isProtectedTemporaryInventory(player)) {
+            return;
+        }
         setProgress(player, "c2_event", 1);
         setProgress(player, "c4_boss", 1);
         setProgress(player, "d_eventtoday", 1);
@@ -974,6 +1044,11 @@ public class QuestManager {
     }
 
     public void onEventParticipated(ServerPlayer player) {
+        if (player == null
+                || ProgressionGuard.shouldSuppressProgression(player)
+                || SessionLock.isProtectedTemporaryInventory(player)) {
+            return;
+        }
         setProgress(player, "c2_event", 1);
         setProgress(player, "d_eventtoday", 1);
     }
@@ -990,18 +1065,15 @@ public class QuestManager {
     public void onPlayerPreDeath(ServerPlayer p) {
         if (p == null || ProgressionGuard.shouldSuppressProgression(p)) return;
         // Tournament participants keep their loadout via the tournament vault.
-        if (RelicboundMod.TOURNAMENTS.isParticipant(p.getUUID())) return;
+        if (RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isParticipant(p.getUUID())) return;
         if (p.level().getGameRules().get(GameRules.KEEP_INVENTORY)) return;
-        PlayerQuestData d = of(p);
-        var inv = p.getInventory();
-        boolean removed = false;
-        for (int i = 0; i < inv.getContainerSize(); i++) {
-            if (inv.getItem(i).is(RelicboundItems.ARCHITECTS_SCEPTER)) {
-                inv.setItem(i, ItemStack.EMPTY);
-                removed = true;
-            }
-        }
+        // Remove every Scepter copy anywhere the grave could reach: direct
+        // slots, cursor, worn backpack, and nested shulker/bundle/backpack
+        // containers.
+        boolean removed = stripMatchingFromPlayer(p, QuestManager::isScepterStack);
         if (!removed) return;
+        PlayerQuestData d = of(p);
         d.scepterLostOnDeath = true;
         MinecraftServer server = p.level().getServer();
         if (server != null) save(server);
@@ -1037,7 +1109,7 @@ public class QuestManager {
                         list.add(new QuestSyncPayload.QuestEntry("unlock_hint:" + shortId, q.chapter(),
                                 eye.name() + " (Hint Locked)",
                                 "Mystery location — unlock this Eye's hint for 1 Relic Shard.",
-                                "Cost: 1 Relic Shard", 1, 1, false, false, "minecraft:ender_eye"));
+                                "Cost: 1 Relic Shard", 1, 1, false, true, "minecraft:ender_eye"));
                     }
                     continue;
                 }
@@ -1060,32 +1132,39 @@ public class QuestManager {
                     progress, target, claimed, q.infoOnly(), q.iconId()
             ));
         }
-        ServerPlayNetworking.send(p, new QuestSyncPayload(open, list));
+        ServerPlayNetworking.send(p, new QuestSyncPayload(open, list, dailyResetCountdown()));
+    }
+
+    private boolean throttled(Map<UUID, Long> lastByPlayer, UUID playerId, long now, long cooldownMs) {
+        Long last = lastByPlayer.get(playerId);
+        if (last != null && now - last < cooldownMs) return true;
+        lastByPlayer.put(playerId, now);
+        if (lastByPlayer.size() > 4096) {
+            lastByPlayer.entrySet().removeIf(e -> now - e.getValue() >= cooldownMs);
+        }
+        return false;
     }
 
     public void handleAction(MinecraftServer server, ServerPlayer p, String action) {
         if (action == null) return;
-        if (p == null || ProgressionGuard.shouldSuppressProgression(p)) return;
+        if (p == null || ProgressionGuard.shouldSuppressProgression(p)
+                || SessionLock.isProtectedTemporaryInventory(p)) return;
+        long now = System.currentTimeMillis();
         if (action.equals("open")) {
             // One book-open sync per second per player: the client key can repeat.
-            long now = System.currentTimeMillis();
-            Long last = lastOpenRequest.get(p.getUUID());
-            if (last != null && now - last < OPEN_ACTION_COOLDOWN_MS) return;
-            lastOpenRequest.put(p.getUUID(), now);
-            if (lastOpenRequest.size() > 4096) {
-                lastOpenRequest.entrySet().removeIf(e -> now - e.getValue() >= OPEN_ACTION_COOLDOWN_MS);
-            }
+            if (throttled(lastOpenRequest, p.getUUID(), now, OPEN_ACTION_COOLDOWN_MS)) return;
             sync(p, true);
             return;
         }
         if (action.startsWith("unlock_hint:")) {
+            if (throttled(lastActionRequest, p.getUUID(), now, ACTION_COOLDOWN_MS)) return;
             unlockEyeHint(server, p, action.substring("unlock_hint:".length()));
             return;
         }
         if (action.startsWith("claim:")) {
+            if (throttled(lastActionRequest, p.getUUID(), now, ACTION_COOLDOWN_MS)) return;
             String id = action.substring("claim:".length());
-            claimReward(server, p, id);
-            sync(p, false);
+            if (claimReward(server, p, id)) sync(p, false);
         }
     }
 
@@ -1094,6 +1173,14 @@ public class QuestManager {
      * Relic Shards. Already-found or already-revealed hints are shown for free.
      */
     public boolean unlockEyeHint(MinecraftServer server, ServerPlayer p, String eyeId) {
+        if (p == null) return false;
+        if (SessionLock.isProtectedTemporaryInventory(p)
+                || ProgressionGuard.shouldSuppressProgression(p)) {
+            p.sendSystemMessage(Component.literal(
+                            "[Eye Hint] Finish or leave your current session before unlocking hints.")
+                    .withStyle(ChatFormatting.RED), false);
+            return false;
+        }
         EyeInfo eye = findEye(eyeId);
         if (eye == null) {
             p.sendSystemMessage(Component.literal("[Eye Hint] Unknown Eye: " + eyeId)
@@ -1102,11 +1189,34 @@ public class QuestManager {
         }
         PlayerQuestData d = of(p);
         String shortId = shortEyeId(eye);
-        if (d.seenEyes.contains(eye.itemId()) || d.unlockedHints.contains(shortId)) {
+        if (d.unlockedHints.contains(shortId)) {
             p.sendSystemMessage(Component.literal("[Eye Hint] " + eye.name() + ": " + eye.hint())
                     .withStyle(ChatFormatting.GRAY), false);
             return true;
         }
+
+        // Live recursive scan first: the 2-second tick scan can be stale,
+        // especially when an Eye is in the cursor, a backpack, or a nested
+        // container. If the player already owns it, reveal the hint free.
+        boolean alreadySeen = d.seenEyes.contains(eye.itemId());
+        Item targetEye = resolveItem(eye.itemId());
+        boolean liveOwned = !alreadySeen && targetEye != null
+                && playerHasMatching(p, stack -> stack.is(targetEye));
+        if (alreadySeen || liveOwned) {
+            boolean changed = false;
+            if (!alreadySeen) {
+                markEyeSeen(p, eye.itemId());
+                changed = true;
+            }
+            if (d.unlockedHints.add(shortId)) changed = true;
+            if (changed && server != null) save(server);
+            p.sendSystemMessage(Component.literal("[Eye Hint] " + eye.name()
+                            + " is already in your inventory — hint unlocked free: " + eye.hint())
+                    .withStyle(ChatFormatting.GOLD), false);
+            if (changed) sync(p, false);
+            return true;
+        }
+
         if (RelicboundMod.RELICS.countPlayerShards(p) < EYE_HINT_SHARD_COST
                 || !RelicboundMod.RELICS.consumePlayerShards(p, EYE_HINT_SHARD_COST)) {
             p.sendSystemMessage(Component.literal("You need 1 Relic Shard to unlock this Eye hint.")
@@ -1123,26 +1233,33 @@ public class QuestManager {
         return true;
     }
 
-    private void claimReward(MinecraftServer server, ServerPlayer p, String id) {
+    private static Item resolveItem(String itemId) {
+        if (itemId == null || itemId.isEmpty()) return null;
+        Identifier id = Identifier.tryParse(itemId);
+        if (id == null) return null;
+        return BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+    }
+
+    private boolean claimReward(MinecraftServer server, ServerPlayer p, String id) {
         if (RelicboundMod.DUELS != null && RelicboundMod.DUELS.isPickupLocked(p)) {
             p.sendSystemMessage(Component.literal(
                             "[Quests] Finish your duel, betting, or kit editor before claiming rewards!")
                     .withStyle(ChatFormatting.YELLOW), false);
-            return;
+            return false;
         }
-        if (RelicboundMod.TOURNAMENTS.isParticipant(p.getUUID())) {
+        if (RelicboundMod.TOURNAMENTS != null && RelicboundMod.TOURNAMENTS.isParticipant(p.getUUID())) {
             p.sendSystemMessage(Component.literal("Finish the tournament before claiming quest rewards!")
                     .withStyle(ChatFormatting.YELLOW), false);
-            return;
+            return false;
         }
         QuestDef def = find(id);
-        if (def == null || def.infoOnly()) return;
+        if (def == null || def.infoOnly()) return false;
         PlayerQuestData d = of(p);
-        if (d.claimed.contains(id)) return;
-        if (d.progress.getOrDefault(id, 0) < def.target) return;
+        if (d.claimed.contains(id)) return false;
+        if (d.progress.getOrDefault(id, 0) < def.target) return false;
 
-        if (id.equals("d_streak3") && d.lastStreak3Day >= d.dailyStreak) return;
-        if (id.equals("d_streak7") && d.lastStreak7Day >= d.dailyStreak) return;
+        if (id.equals("d_streak3") && d.lastStreak3Day >= d.dailyStreak) return false;
+        if (id.equals("d_streak7") && d.lastStreak7Day >= d.dailyStreak) return false;
 
         d.claimed.add(id);
         if (id.equals("d_streak3")) d.lastStreak3Day = d.dailyStreak;
@@ -1156,38 +1273,57 @@ public class QuestManager {
         saveNow(server);
 
         switch (id) {
-            case "c1_backpack", "c1_glider", "c3_eyes1" -> {
+            case "c1_backpack" -> {
+                Item backpackItem = resolveItem("travelersbackpack:standard");
+                if (backpackItem != null) {
+                    give(p, new ItemStack(backpackItem));
+                } else {
+                    // Soft dependency fallback when Traveler's Backpack is absent.
+                    give(p, new ItemStack(Items.DIAMOND, 4));
+                }
+                give(p, RelicboundMod.RELICS.createShardStack(1));
+            }
+            case "c1_glider", "c3_eyes1" -> {
                 give(p, new ItemStack(Items.DIAMOND, 4));
                 give(p, RelicboundMod.RELICS.createShardStack(1));
             }
             case "c1_waystone" -> {
-                give(p, new ItemStack(Items.EXPERIENCE_BOTTLE, 8));
+                p.giveExperiencePoints(150);
                 give(p, RelicboundMod.RELICS.createShardStack(1));
             }
             case "c1_nether" -> {
                 give(p, new ItemStack(Items.GOLDEN_APPLE, 2));
                 give(p, RelicboundMod.RELICS.createShardStack(1));
             }
-            case "c1_betternether", "c2_totem" -> {
-                give(p, new ItemStack(Items.DIAMOND, id.equals("c2_totem") ? 6 : 4));
-                give(p, RelicboundMod.RELICS.createShardStack(id.equals("c2_totem") ? 2 : 1));
+            case "c1_betternether" -> {
+                give(p, new ItemStack(Items.DIAMOND, 4));
+                give(p, RelicboundMod.RELICS.createShardStack(1));
+                grantScepter(p, d, server);
+            }
+            case "c2_totem" -> {
+                give(p, new ItemStack(Items.DIAMOND, 6));
+                give(p, RelicboundMod.RELICS.createShardStack(2));
             }
             case "c2_ruins" -> {
                 give(p, new ItemStack(Items.DIAMOND, 4));
                 give(p, RelicboundMod.RELICS.createShardStack(2));
             }
-            case "c2_slay30", "c4_forger" -> {
+            case "c2_slay30" -> {
                 give(p, new ItemStack(Items.DIAMOND, 6));
-                give(p, RelicboundMod.RELICS.createShardStack(id.equals("c2_slay30") ? 2 : 3));
+                give(p, RelicboundMod.RELICS.createShardStack(2));
+            }
+            case "c4_forger" -> {
+                give(p, new ItemStack(Items.DIAMOND, 6));
+                give(p, RelicboundMod.RELICS.createShardStack(3));
+                give(p, RelicboundMod.RELICS.createRelicTokenStack(1));
             }
             case "c2_event", "c4_relic" -> {
                 give(p, new ItemStack(Items.GOLDEN_APPLE, 2));
                 give(p, RelicboundMod.RELICS.createShardStack(2));
             }
             case "c2_tourney" -> {
-                give(p, new ItemStack(Items.DIAMOND, 6));
-                give(p, RelicboundMod.RELICS.createShardStack(1));
-                grantScepter(p, d, server);
+                give(p, new ItemStack(Items.DIAMOND, 8));
+                give(p, RelicboundMod.RELICS.createShardStack(2));
             }
             case "c3_eyes4", "c5_end" -> {
                 give(p, new ItemStack(Items.NETHERITE_SCRAP, 2));
@@ -1249,11 +1385,11 @@ public class QuestManager {
             }
             case "d_stone64" -> {
                 give(p, new ItemStack(Items.DIAMOND, 2));
-                give(p, new ItemStack(Items.EXPERIENCE_BOTTLE, 8));
+                p.giveExperiencePoints(120);
             }
             case "d_iron16" -> {
                 give(p, new ItemStack(Items.DIAMOND, 2));
-                give(p, new ItemStack(Items.EXPERIENCE_BOTTLE, 8));
+                p.giveExperiencePoints(120);
             }
             case "d_eventtoday" -> {
                 give(p, new ItemStack(Items.DIAMOND, 4));
@@ -1282,6 +1418,7 @@ public class QuestManager {
 
         p.level().playSound(null, p.blockPosition(), SoundEvents.EXPERIENCE_ORB_PICKUP, SoundSource.PLAYERS, 1.0f, 1.2f);
         p.sendSystemMessage(Component.literal("[Quests] Claimed reward for: " + def.title + "!").withStyle(ChatFormatting.GOLD), false);
+        return true;
     }
 
     /**
@@ -1289,9 +1426,9 @@ public class QuestManager {
      * new calendar day. Subsequent claims on the same day are no-ops.
      */
     private void registerDailyClaim(PlayerQuestData d) {
-        String today = LocalDate.now().toString();
+        String today = currentDailyDate().toString();
         if (today.equals(d.lastDailyClaimDate)) return;
-        String yesterday = LocalDate.now().minusDays(1).toString();
+        String yesterday = currentDailyDate().minusDays(1).toString();
         if (yesterday.equals(d.lastDailyClaimDate)) {
             d.dailyStreak = Math.max(1, d.dailyStreak) + 1;
         } else {
@@ -1344,8 +1481,9 @@ public class QuestManager {
     }
 
     /**
-     * The Architect's Scepter is a quest unlock (Competitor), not a forgeable
-     * relic. Grants it once per player and records the flag for old saves.
+     * The Architect's Scepter is a Chapter 1 quest unlock (final milestone,
+     * Nether Pioneer), not a forgeable relic. Grants it once per player and
+     * records the flag for old saves (including legacy Competitor claims).
      */
     private void grantScepter(ServerPlayer p, PlayerQuestData d, MinecraftServer server) {
         if (d.scepterGranted) return;
@@ -1361,10 +1499,173 @@ public class QuestManager {
     }
 
     private static boolean hasScepter(ServerPlayer p) {
-        for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
-            if (p.getInventory().getItem(i).is(RelicboundItems.ARCHITECTS_SCEPTER)) return true;
+        return playerHasMatching(p, QuestManager::isScepterStack);
+    }
+
+    private static boolean isScepterStack(ItemStack stack) {
+        return stack != null && !stack.isEmpty()
+                && RelicboundItems.ARCHITECTS_SCEPTER != null
+                && stack.is(RelicboundItems.ARCHITECTS_SCEPTER);
+    }
+
+    private interface StackMatcher {
+        boolean matches(ItemStack stack);
+    }
+
+    private static boolean playerHasMatching(ServerPlayer p, StackMatcher matcher) {
+        if (p == null) return false;
+        int[] visited = {0};
+        var inv = p.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            if (containsMatching(inv.getItem(i), matcher, 0, visited)) return true;
+        }
+        if (p.containerMenu != null
+                && containsMatching(p.containerMenu.getCarried(), matcher, 0, visited)) {
+            return true;
+        }
+        ItemStack worn = BackpackSupport.wornBackpack(p);
+        if (containsMatching(worn, matcher, 0, visited)) return true;
+        boolean[] found = {false};
+        BackpackSupport.scanWorn(p, stack -> {
+            if (containsMatching(stack, matcher, 0, visited)) found[0] = true;
+            return BackpackSupport.KEEP;
+        });
+        return found[0];
+    }
+
+    private static boolean containsMatching(ItemStack stack, StackMatcher matcher, int depth, int[] visited) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (RelicTestRangeManager.isTestItem(stack)) return false;
+        if (visited[0] >= MAX_SCAN_STACKS) return false;
+        visited[0]++;
+        if (matcher.matches(stack)) return true;
+        if (depth >= MAX_SCAN_DEPTH) return false;
+
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            for (ItemStack inner : container.nonEmptyItemCopyStream().toList()) {
+                if (containsMatching(inner, matcher, depth + 1, visited)) return true;
+            }
+        }
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            for (ItemStack inner : bundle.itemCopyStream().toList()) {
+                if (containsMatching(inner, matcher, depth + 1, visited)) return true;
+            }
+        }
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            for (ItemStack inner : slot.items()) {
+                if (containsMatching(inner, matcher, depth + 1, visited)) return true;
+            }
         }
         return false;
+    }
+
+    private static boolean stripMatchingFromPlayer(ServerPlayer p, StackMatcher matcher) {
+        if (p == null) return false;
+        int[] visited = {0};
+        boolean removed = false;
+
+        var inv = p.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack.isEmpty()) continue;
+            int result = removeMatchingStacks(stack, matcher, 0, visited);
+            if ((result & BackpackSupport.REMOVE) != 0) {
+                inv.setItem(i, ItemStack.EMPTY);
+                removed = true;
+            } else if ((result & BackpackSupport.CHANGED) != 0) {
+                inv.setItem(i, stack);
+                removed = true;
+            }
+        }
+
+        if (p.containerMenu != null) {
+            ItemStack carried = p.containerMenu.getCarried();
+            int result = removeMatchingStacks(carried, matcher, 0, visited);
+            if ((result & BackpackSupport.REMOVE) != 0) {
+                p.containerMenu.setCarried(ItemStack.EMPTY);
+                removed = true;
+            } else if ((result & BackpackSupport.CHANGED) != 0) {
+                p.containerMenu.setCarried(carried);
+                removed = true;
+            }
+        }
+
+        boolean[] removedInBackpack = {false};
+        BackpackSupport.scanWorn(p, stack -> {
+            int result = removeMatchingStacks(stack, matcher, 0, visited);
+            if ((result & BackpackSupport.REMOVE) != 0) {
+                removedInBackpack[0] = true;
+                return BackpackSupport.REMOVE;
+            }
+            if ((result & BackpackSupport.CHANGED) != 0) {
+                removedInBackpack[0] = true;
+                return BackpackSupport.CHANGED;
+            }
+            return BackpackSupport.KEEP;
+        });
+        return removed || removedInBackpack[0];
+    }
+
+    /**
+     * Recursively strips matches from a stack and its nested containers.
+     * Returns {@link BackpackSupport#REMOVE} when the root stack matched,
+     * {@link BackpackSupport#CHANGED} when a nested container was rewritten.
+     */
+    private static int removeMatchingStacks(ItemStack stack, StackMatcher matcher, int depth, int[] visited) {
+        if (stack == null || stack.isEmpty()) return 0;
+        if (visited[0] >= MAX_SCAN_STACKS) return 0;
+        visited[0]++;
+        if (matcher.matches(stack)) return BackpackSupport.REMOVE;
+        if (depth >= MAX_SCAN_DEPTH) return 0;
+
+        int result = 0;
+        ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+        if (container != null) {
+            List<ItemStack> items = new ArrayList<>(container.allItemsCopyStream().toList());
+            if (stripMatchingList(items, matcher, depth + 1, visited, true)) {
+                stack.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(items));
+                result |= BackpackSupport.CHANGED;
+            }
+        }
+        BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            List<ItemStack> items = new ArrayList<>(bundle.itemCopyStream().toList());
+            if (stripMatchingList(items, matcher, depth + 1, visited, false)) {
+                stack.set(DataComponents.BUNDLE_CONTENTS, new BundleContents(
+                        items.stream().map(ItemStackTemplate::fromNonEmptyStack).toList()));
+                result |= BackpackSupport.CHANGED;
+            }
+        }
+        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
+            List<ItemStack> items = new ArrayList<>(slot.items());
+            if (stripMatchingList(items, matcher, depth + 1, visited, true)) {
+                BackpackSupport.write(stack, slot, items);
+                result |= BackpackSupport.CHANGED;
+            }
+        }
+        return result;
+    }
+
+    private static boolean stripMatchingList(List<ItemStack> items, StackMatcher matcher, int depth,
+                                             int[] visited, boolean slotBased) {
+        boolean changed = false;
+        ListIterator<ItemStack> it = items.listIterator();
+        while (it.hasNext()) {
+            int result = removeMatchingStacks(it.next(), matcher, depth, visited);
+            if ((result & BackpackSupport.REMOVE) != 0) {
+                if (slotBased) {
+                    it.set(ItemStack.EMPTY);
+                } else {
+                    it.remove();
+                }
+                changed = true;
+            } else if ((result & BackpackSupport.CHANGED) != 0) {
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private QuestDef find(String id) {

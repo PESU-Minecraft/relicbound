@@ -37,10 +37,11 @@ public final class DiscordEventWebhook {
     /** True only when explicitly enabled AND a non-blank https webhook URL is configured. */
     public static boolean isActive() {
         try {
-            return RelicboundMod.CONFIG != null
-                    && RelicboundMod.CONFIG.discordEventWebhookEnabled
-                    && RelicboundMod.CONFIG.discordEventWebhookUrl != null
-                    && RelicboundMod.CONFIG.discordEventWebhookUrl.startsWith("https://");
+            if (RelicboundMod.CONFIG == null || !RelicboundMod.CONFIG.discordEventWebhookEnabled) {
+                return false;
+            }
+            String url = RelicboundMod.CONFIG.discordEventWebhookUrl;
+            return url != null && url.trim().startsWith("https://");
         } catch (Throwable ignored) {
             return false;
         }
@@ -59,10 +60,35 @@ public final class DiscordEventWebhook {
         postMessage("**Boss defeated:** " + safe(bossName) + " — MVP: " + safe(mvpName) + "!");
     }
 
+    private static volatile boolean lastBloodMoonWasMythic = false;
+
     public static void postBloodMoon(boolean started) {
+        if (started) {
+            boolean mythic = RelicboundMod.EVENTS != null
+                    && RelicboundMod.EVENTS.getActiveEvent()
+                    == com.relicbound.event.EventManager.EventKind.MYTHIC_BLOOD_MOON;
+            lastBloodMoonWasMythic = mythic;
+            postBloodMoon(started, mythic);
+        } else {
+            postBloodMoon(started, lastBloodMoonWasMythic);
+            lastBloodMoonWasMythic = false;
+        }
+    }
+
+    public static void postBloodMoon(boolean started, boolean mythic) {
+        if (mythic) {
+            postMythicBloodMoon(started);
+            return;
+        }
         postMessage(started
                 ? "**Blood Moon** has risen! Hostile mobs are enraged and drop double loot."
                 : "**Blood Moon** has ended. The night is calm again.");
+    }
+
+    public static void postMythicBloodMoon(boolean started) {
+        postMessage(started
+                ? "**MYTHIC BLOOD MOON** has risen! Mobs are hyper-enraged (Strength II + Speed II) and loot rewards are boosted."
+                : "**MYTHIC BLOOD MOON** has ended. The night is calm again.");
     }
 
     public static void postTournamentStart(String kind, String detail) {

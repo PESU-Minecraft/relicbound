@@ -8,7 +8,9 @@ import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.logging.Level;
@@ -27,8 +29,11 @@ import java.util.logging.Logger;
  * re-encode of {@code SET_SLOT}/{@code WINDOW_ITEMS} can write AIR over the real
  * hotbar weapon.</p>
  *
- * <p>{@code AbstractFabricPlatformInventory.convert} is the single
- * player-context choke point for that conversion. When a non-empty native stack
+ * <p>{@code AbstractFabricPlatformInventory.convert} is the single-item
+ * player-context choke point for that conversion, and
+ * {@code readContents()} performs the same raw
+ * {@code IFabricConversionUtil.fromFabricItemStack} call in a loop for the
+ * full inventory. Both paths are guarded: when a non-empty native stack
  * converts to an empty PacketEvents stack, this mixin (a) logs the exact shape
  * once and (b) schedules a clean vanilla full-state sync on the server thread,
  * so the client always receives the server's authoritative (modded) item. The
@@ -54,7 +59,34 @@ public class GrimItemConversionGuardMixin {
     @Inject(method = "convert", at = @At("RETURN"), require = 0, remap = false)
     private void relicbound$guardModdedConversion(Object nativeStack,
                                                    CallbackInfoReturnable<Object> callbackInfo) {
-        Object converted = callbackInfo.getReturnValue();
+        relicbound$handleConvertedStack(nativeStack, callbackInfo.getReturnValue());
+    }
+
+    /**
+     * {@code readContents()} bypasses {@code convert(Object)} and calls
+     * {@code IFabricConversionUtil.fromFabricItemStack} directly per slot.
+     * Redirect that call so every slot goes through the same corruption check
+     * before the full inventory array is handed back to GrimAC.
+     */
+    @Redirect(
+            method = "readContents",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lac/grim/grimac/platform/fabric/utils/convert/IFabricConversionUtil;fromFabricItemStack(Ljava/lang/Object;)Lcom/github/retrooper/packetevents/protocol/item/ItemStack;"
+            ),
+            require = 0,
+            remap = false
+    )
+    @Coerce
+    private Object relicbound$guardReadContentsConversion(@Coerce Object conversionUtil,
+                                                           @Coerce Object nativeStack) {
+        Object converted = GrimPacketEventsGuardRules.invokeFabricItemStackConversion(
+                conversionUtil, nativeStack);
+        relicbound$handleConvertedStack(nativeStack, converted);
+        return converted;
+    }
+
+    private void relicbound$handleConvertedStack(Object nativeStack, Object converted) {
         boolean nativeEmpty = GrimPacketEventsGuardRules.isStackEmpty(nativeStack);
         boolean convertedEmpty = GrimPacketEventsGuardRules.isStackEmpty(converted);
         if (!GrimPacketEventsGuardRules.isCorruptEmptyConversion(nativeEmpty, convertedEmpty)) {

@@ -19,6 +19,7 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.particles.PowerParticleOption;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -47,6 +48,7 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -60,6 +62,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 
 /**
  * Soulreaper Bow: full-draw Soul Marks, shooter-owned point-blank Soul Repulse,
@@ -158,15 +162,23 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     }
 
     private static int piercerCooldownSeconds(boolean mythic) {
-        int fallback = (int) Math.round(mythic
-                ? DEFAULT_MYTHIC_PIERCER_COOLDOWN : DEFAULT_PIERCER_COOLDOWN);
-        int configured = (int) Math.round(tune("piercer.cooldown_seconds", mythic, fallback));
-        return Math.max(1, configured);
+        double fallback = mythic ? DEFAULT_MYTHIC_PIERCER_COOLDOWN : DEFAULT_PIERCER_COOLDOWN;
+        double configured = fallback;
+        try {
+            if (mythic && SOULREAPER.has("piercer.mythic_cooldown_seconds")) {
+                configured = SOULREAPER.d("piercer.mythic_cooldown_seconds");
+            } else if (SOULREAPER.has("piercer.cooldown_seconds")) {
+                configured = SOULREAPER.d("piercer.cooldown_seconds");
+            }
+        } catch (RuntimeException ignored) {
+            configured = fallback;
+        }
+        return Math.max(1, (int) Math.round(configured));
     }
 
     private static int markMaxStacks(boolean mythic) {
-        // Simplified mark rule: exactly one mark stack per target.
-        return (int) Math.round(DEFAULT_MARK_MAX_STACKS);
+        double fallback = mythic ? DEFAULT_MYTHIC_MARK_MAX_STACKS : DEFAULT_MARK_MAX_STACKS;
+        return Math.max(1, (int) Math.round(tune("mark.max_stacks", mythic, fallback)));
     }
 
     private static long markDurationMs(boolean mythic) {
@@ -551,6 +563,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         final Vec3 start;
         final Vec3 velocity;
         final boolean crit;
+        final double baseDamage;
+        final int knockback;
+        final int fireTicks;
         final boolean mythic;
         final boolean seele;
         final int marksToApply;
@@ -560,6 +575,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
         PendingArrow(UUID owner, ServerLevel level, ItemStack pickupStack, ItemStack weaponStack,
                      Vec3 start, Vec3 velocity, boolean crit,
+                     double baseDamage, int knockback, int fireTicks,
                      boolean mythic, boolean seele,
                      int marksToApply, boolean detonateAllowed, int pierceRemaining,
                      UUID excludedVictim) {
@@ -570,6 +586,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             this.start = start;
             this.velocity = velocity;
             this.crit = crit;
+            this.baseDamage = baseDamage;
+            this.knockback = knockback;
+            this.fireTicks = fireTicks;
             this.mythic = mythic;
             this.seele = seele;
             this.marksToApply = marksToApply;
@@ -593,15 +612,17 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         final ServerPlayer player;
         final ServerLevel level;
         final UUID owner;
+        final ItemStack bowStack;
         final boolean mythic;
         final boolean ginrei;
         final long startTick;
 
-        PiercerWindup(ServerPlayer player, ServerLevel level, boolean mythic,
-                      boolean ginrei, long startTick) {
+        PiercerWindup(ServerPlayer player, ServerLevel level, ItemStack bowStack,
+                      boolean mythic, boolean ginrei, long startTick) {
             this.player = player;
             this.level = level;
             this.owner = player.getUUID();
+            this.bowStack = bowStack.copy();
             this.mythic = mythic;
             this.ginrei = ginrei;
             this.startTick = startTick;
@@ -729,10 +750,15 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
 
     @Override
     public void onPlayerDamaged(ServerPlayer victim, ServerLevel sl, DamageSource source, float amount) {
-        if (victim == null || sl == null) return;
-        Entity direct = source == null ? null : source.getDirectEntity();
-        boolean meleeHit = direct instanceof LivingEntity attacker && attacker != victim
-                && attacker.distanceTo(victim) <= 6.0;
+        if (victim == null || sl == null || source == null || amount <= 0.0f) return;
+        Entity direct = source.getDirectEntity();
+        LivingEntity attacker = direct instanceof LivingEntity living && living != victim
+                ? living : null;
+        boolean blocked = attacker != null && victim.isBlocking()
+                && ctx.isTargetBlockingFrom(victim, attacker.position());
+        if (blocked) return;
+        if (attacker != null && ctx.isFriendly(victim, attacker)) return;
+        boolean meleeHit = attacker != null && attacker.distanceTo(victim) <= 6.0;
         PiercerWindup windup = windups.get(victim.getUUID());
         if (windup != null && (meleeHit || amount >= windupCancelDamage())) {
             windups.remove(victim.getUUID());
@@ -740,7 +766,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         }
 
         if (!holdsSoulreaperBow(victim)) return;
-        if (!(direct instanceof LivingEntity attacker) || attacker == victim) return;
+        if (attacker == null) return;
         if (attacker.distanceTo(victim) > repulseTriggerRange()) return;
         if (!ctx.canUseRelic(victim)) return;
         triggerSoulRepulse(victim, sl);
@@ -807,7 +833,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         SoulreaperBowItem.clearAll();
     }
 
-    private void cleanupPlayer(UUID uuid) {
+    @Override
+    public void cleanupPlayer(UUID uuid) {
         if (uuid == null) return;
         PiercerWindup windup = windups.remove(uuid);
         if (windup != null) {
@@ -871,7 +898,10 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         }
         if (!ctx.canUseRelic(shooter)) return;
         if (ctx.isFriendly(shooter, victim)) return;
-        ServerLevel sl = (ServerLevel) shooter.level();
+        ServerLevel sl = victim.level() instanceof ServerLevel victimLevel
+                ? victimLevel
+                : (arrow.level() instanceof ServerLevel arrowLevel ? arrowLevel : null);
+        if (sl == null) return;
         long now = System.currentTimeMillis();
         boolean mythic = state.mythic;
         boolean anyDetonation = false;
@@ -974,15 +1004,45 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                         + Math.abs(dir.y) * (bb.maxY - bb.minY) * 0.5
                         + Math.abs(dir.z) * (bb.maxZ - bb.minZ) * 0.5;
                 Vec3 startPos = bb.getCenter().add(dir.scale(extent + 0.35));
+                double baseDamage = readArrowBaseDamage(arrow);
+                int punch = enchantLevel(weapon, Enchantments.PUNCH);
+                int fireTicks = arrow.getRemainingFireTicks();
                 pendingArrows.add(new PendingArrow(shooter.getUUID(), sl,
                         pickup == null ? ItemStack.EMPTY : pickup.copy(), weapon.copy(),
                         startPos, vel, arrow.isCritArrow(),
+                        baseDamage, punch, fireTicks,
                         mythic, true, state.marksToApply,
                         state.detonateAllowed, state.pierceRemaining - 1,
                         victim.getUUID()));
                 arrow.discard();
             }
         }
+    }
+
+    private static double readArrowBaseDamage(AbstractArrow arrow) {
+        if (arrow == null) return 2.0;
+        try {
+            for (Field field : AbstractArrow.class.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers()) || field.getType() != double.class) {
+                    continue;
+                }
+                field.setAccessible(true);
+                return field.getDouble(arrow);
+            }
+        } catch (Throwable ignored) {
+            // Reflection-free fallback: vanilla arrows default to 2.0.
+        }
+        return 2.0;
+    }
+
+    private static int enchantLevel(ItemStack stack, ResourceKey<Enchantment> key) {
+        if (stack == null || stack.isEmpty() || key == null) return 0;
+        ItemEnchantments ench = stack.getOrDefault(DataComponents.ENCHANTMENTS,
+                ItemEnchantments.EMPTY);
+        for (var entry : ench.entrySet()) {
+            if (entry.getKey().is(key)) return entry.getIntValue();
+        }
+        return 0;
     }
 
     private void spawnMarkApplyFx(ServerLevel sl, LivingEntity victim) {
@@ -1034,10 +1094,26 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     // ------------------------------------------------------------------
 
     private boolean holdsSoulreaperBow(ServerPlayer sp) {
-        return sp.getMainHandItem().is(RelicboundItems.SOULREAPER_BOW)
-                || sp.getMainHandItem().is(RelicboundItems.MYTHIC_SOULREAPER_BOW)
-                || sp.getOffhandItem().is(RelicboundItems.SOULREAPER_BOW)
-                || sp.getOffhandItem().is(RelicboundItems.MYTHIC_SOULREAPER_BOW);
+        return isBow(sp);
+    }
+
+    private static boolean isSoulreaperBowStack(ItemStack stack) {
+        return stack != null && (stack.is(RelicboundItems.SOULREAPER_BOW)
+                || stack.is(RelicboundItems.MYTHIC_SOULREAPER_BOW));
+    }
+
+    /** Two-handed server-side bow validation (main-hand empty offhand / offhand non-weapon main). */
+    private boolean isBow(ServerPlayer sp) {
+        if (sp == null) return false;
+        ItemStack main = sp.getMainHandItem();
+        ItemStack off = sp.getOffhandItem();
+        if (isSoulreaperBowStack(main)) {
+            return off == null || off.isEmpty();
+        }
+        if (isSoulreaperBowStack(off)) {
+            return !ctx.isHeldWeaponOrRelic(main);
+        }
+        return false;
     }
 
     private void triggerSoulRepulse(ServerPlayer victim, ServerLevel sl) {
@@ -1051,7 +1127,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         AABB box = new AABB(center.x - radius, center.y - radius, center.z - radius,
                 center.x + radius, center.y + radius, center.z + radius);
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && e != victim && !ctx.isFriendly(victim, e))) {
+                e -> ctx.isAttackableTarget(victim, e))) {
+            if (!victim.hasLineOfSight(e)) continue;
             Vec3 delta = e.position().subtract(victim.position());
             Vec3 push = new Vec3(delta.x, 0, delta.z);
             if (push.lengthSqr() < 1.0E-4) {
@@ -1096,7 +1173,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         if (windups.containsKey(sp.getUUID())) return;
         if (!ctx.canUseRelic(sp)) return;
         ItemStack bow = activeBow(sp);
-        boolean mythic = isMythicBow(sp);
+        if (!isSoulreaperBowStack(bow)) return;
+        boolean mythic = bow.is(RelicboundItems.MYTHIC_SOULREAPER_BOW)
+                || ctx.relics().isMythicStack(bow);
         boolean infinity = hasInfinity(bow);
         int cost = piercerArrowCost();
         if (!sp.isCreative() && !infinity && ctx.countArrows(sp) < cost) {
@@ -1111,7 +1190,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         if (!sp.isCreative() && !infinity) ctx.consumeArrows(sp, cost);
         if (sp.isUsingItem()) sp.stopUsingItem();
 
-        PiercerWindup windup = new PiercerWindup(sp, sl, mythic,
+        PiercerWindup windup = new PiercerWindup(sp, sl, bow, mythic,
                 hasGinreiKojakuReskin(bow), ctx.serverTick(sl));
         windups.put(sp.getUUID(), windup);
         applyWindupSlow(sp);
@@ -1154,6 +1233,14 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                 .withStyle(ChatFormatting.GRAY), true);
     }
 
+    private boolean holdsWindupBow(ServerPlayer sp, PiercerWindup windup) {
+        if (sp == null || windup == null) return false;
+        if (!isBow(sp)) return false;
+        ItemStack active = activeBow(sp);
+        return active != null && !active.isEmpty()
+                && active.is(windup.bowStack.getItem());
+    }
+
     private void tickWindups(MinecraftServer server) {
         if (windups.isEmpty() || server == null) return;
         Iterator<Map.Entry<UUID, PiercerWindup>> it = windups.entrySet().iterator();
@@ -1167,6 +1254,11 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                 if (sp != null) removeWindupSlow(sp);
                 continue;
             }
+            if (!holdsWindupBow(sp, windup)) {
+                it.remove();
+                cancelWindupWithRefund(sp, windup, windup.level);
+                continue;
+            }
             if (sp.isShiftKeyDown()) {
                 it.remove();
                 cancelWindupWithRefund(sp, windup, windup.level);
@@ -1178,10 +1270,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                 it.remove();
                 removeWindupSlow(sp);
                 removeWindupSlow(windup.player);
-                if (!isBow(sp)) {
-                    cancelWindupWithRefund(sp, windup, windup.level);
-                    continue;
-                }
                 releaseSoulPiercer(sp, windup.level, windup);
                 continue;
             }
@@ -1230,59 +1318,98 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     // Soul Piercer release
     // ------------------------------------------------------------------
 
+    /** Actual VoxelShape wall trace: contiguous solid segments, one wall per segment. */
+    private BeamWallTrace traceBeamWalls(ServerPlayer sp, ServerLevel sl, Vec3 start,
+                                        Vec3 dir, double range) {
+        WallTrace trace = new WallTrace(piercerWallAttenuation(), piercerMaxWalls(),
+                piercerBlastStop(), piercerWallMarkBonus());
+        List<Double> wallEntries = new ArrayList<>();
+        double effectiveDist = range;
+        double cursor = 0.0;
+        int guard = 0;
+        while (cursor < range - 1.0E-4
+                && guard++ < RelicWeaponContext.MAX_STEP_ITERATIONS) {
+            Vec3 from = start.add(dir.scale(cursor));
+            Vec3 end = start.add(dir.scale(range));
+            BlockHitResult hit = sl.clip(new ClipContext(from, end,
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, sp));
+            if (hit.getType() != HitResult.Type.BLOCK) break;
+            double entryDist = cursor + from.distanceTo(hit.getLocation());
+            if (entryDist > range + 1.0E-4) break;
+            BlockPos bp = hit.getBlockPos();
+            BlockState state = sl.getBlockState(bp);
+            int before = trace.walls();
+            trace.encounterSolidBlock(state.getBlock().getExplosionResistance());
+            if (trace.stopped()) {
+                effectiveDist = Math.max(0.0, entryDist);
+                break;
+            }
+            if (trace.walls() > before) wallEntries.add(entryDist);
+            // Skip the whole contiguous solid segment using actual collision
+            // boxes (ignores air above slabs/carpets, merges diagonal cells).
+            double probe = entryDist + 0.02;
+            while (probe <= range
+                    && pointInCollision(sl, start.add(dir.scale(probe)))) {
+                probe += 0.04;
+            }
+            cursor = Math.max(cursor + 0.05, probe);
+        }
+        return new BeamWallTrace(trace, wallEntries, effectiveDist);
+    }
+
+    private static boolean pointInCollision(ServerLevel sl, Vec3 p) {
+        BlockPos bp = BlockPos.containing(p);
+        BlockState state = sl.getBlockState(bp);
+        if (state.isAir()) return false;
+        var shape = state.getCollisionShape(sl, bp);
+        if (shape.isEmpty()) return false;
+        double lx = p.x - bp.getX();
+        double ly = p.y - bp.getY();
+        double lz = p.z - bp.getZ();
+        for (AABB box : shape.toAabbs()) {
+            if (box.contains(lx, ly, lz)) return true;
+        }
+        return false;
+    }
+
+    private record BeamWallTrace(WallTrace trace, List<Double> wallEntries, double effectiveDist) {
+    }
+
     private void releaseSoulPiercer(ServerPlayer sp, ServerLevel sl, PiercerWindup windup) {
         boolean mythic = windup.mythic;
-        ItemStack active = activeBow(sp);
-        boolean ginrei = windup.ginrei || hasGinreiKojakuReskin(active);
+        boolean ginrei = windup.ginrei;
         Vec3 start = sp.getEyePosition();
         Vec3 dir = sp.getLookAngle();
         if (dir.lengthSqr() < 1.0E-6) dir = new Vec3(0, 0, 1);
         dir = dir.normalize();
         double range = piercerRange(mythic);
         double step = Math.max(0.05, piercerStep());
+        BeamWallTrace beamTrace = traceBeamWalls(sp, sl, start, dir, range);
+        WallTrace trace = beamTrace.trace();
+        List<Double> wallEntries = beamTrace.wallEntries();
+        double effectiveDist = Math.max(0.0, beamTrace.effectiveDist());
         int steps = Math.max(1, Math.min(RelicWeaponContext.MAX_STEP_ITERATIONS,
-                (int) Math.ceil(range / step)));
-
-        WallTrace trace = new WallTrace(piercerWallAttenuation(), piercerMaxWalls(),
-                piercerBlastStop(), piercerWallMarkBonus());
-        List<Double> wallEntries = new ArrayList<>();
-        double effectiveDist = range;
-        double prevDist = 0.0;
-        BlockPos lastSolidPos = null;
+                (int) Math.ceil(Math.max(step, effectiveDist) / step)));
         Set<UUID> hit = new HashSet<>();
         boolean anyMarkDetonated = false;
+        int wallIndex = 0;
 
         for (int i = 0; i <= steps; i++) {
-            double dist = Math.min(range, i * step);
-            if (i == steps) dist = range;
+            double dist = i == steps ? effectiveDist
+                    : Math.min(effectiveDist, i * step);
             Vec3 p = start.add(dir.scale(dist));
-            BlockPos bp = BlockPos.containing(p);
-            BlockState state = sl.getBlockState(bp);
-            boolean solid = !state.getCollisionShape(sl, bp).isEmpty();
-            if (solid) {
-                if (!bp.equals(lastSolidPos)) {
-                    int before = trace.walls();
-                    trace.encounterSolidBlock(state.getBlock().getExplosionResistance());
-                    if (trace.stopped()) {
-                        effectiveDist = prevDist;
-                        break;
-                    }
-                    if (trace.walls() > before) wallEntries.add(dist);
-                    lastSolidPos = bp;
-                }
-            } else {
-                lastSolidPos = null;
+            while (wallIndex < wallEntries.size()
+                    && wallEntries.get(wallIndex) <= dist + 1.0E-4) {
+                wallIndex++;
             }
-
             double radius = piercerHitboxRadius();
             AABB box = new AABB(
                     p.x - radius, p.y - piercerHitboxDown(), p.z - radius,
                     p.x + radius, p.y + piercerHitboxUp(), p.z + radius);
             for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                    e -> e.isAlive() && e != sp && !ctx.isFriendly(sp, e)
-                            && !hit.contains(e.getUUID()))) {
+                    e -> ctx.isAttackableTarget(sp, e) && !hit.contains(e.getUUID()))) {
                 hit.add(e.getUUID());
-                int walls = trace.walls();
+                int walls = Math.min(trace.walls(), wallIndex);
                 int stacks = consumeOwnMarks(sp, e);
                 boolean hadMark = stacks > 0;
                 float total = piercerDamage(mythic, stacks, walls);
@@ -1310,8 +1437,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                     splashPiercer(sp, sl, e, mythic);
                 }
             }
-            prevDist = dist;
-            if (dist >= range) break;
+            if (dist >= effectiveDist) break;
         }
 
         float visibleLen = (float) Math.max(0.0, effectiveDist - 1.2);
@@ -1338,7 +1464,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         float damage = (float) piercerSplashDamage(mythic);
         AABB splash = center.getBoundingBox().inflate(radius);
         for (LivingEntity s : sl.getEntitiesOfClass(LivingEntity.class, splash,
-                e -> e.isAlive() && e != center && !ctx.isFriendly(sp, e))) {
+                e -> ctx.isAttackableTarget(sp, e) && e != center)) {
             s.invulnerableTime = 0;
             ctx.recordAbilityHit(sp, s, AbilityKillKind.SOUL_PIERCER);
             ctx.dealArmorPiercing(sp, sl, s, damage, true);
@@ -1375,6 +1501,10 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             arrow.setPos(p.start.x, p.start.y, p.start.z);
             arrow.setDeltaMovement(p.velocity);
             arrow.setCritArrow(p.crit);
+            arrow.setBaseDamage(p.baseDamage);
+            arrow.setRemainingFireTicks(p.fireTicks);
+            // Punch knockback rides on the copied weaponStack (firedFromWeapon);
+            // p.knockback records the original level for parity.
             arrow.addTag(SoulreaperBowItem.SYNTHETIC_ARROW_TAG);
             ArrowState state = new ArrowState(arrow, p.owner, p.mythic, p.seele,
                     p.marksToApply, p.detonateAllowed,
@@ -1615,14 +1745,6 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         return false;
     }
 
-    private boolean isBow(ServerPlayer sp) {
-        if (sp == null) return false;
-        return sp.getMainHandItem().is(RelicboundItems.SOULREAPER_BOW)
-                || sp.getMainHandItem().is(RelicboundItems.MYTHIC_SOULREAPER_BOW)
-                || sp.getOffhandItem().is(RelicboundItems.SOULREAPER_BOW)
-                || sp.getOffhandItem().is(RelicboundItems.MYTHIC_SOULREAPER_BOW);
-    }
-
     private boolean isMythicBow(ServerPlayer sp) {
         ItemStack bow = activeBow(sp);
         if (bow == null || bow.isEmpty()) return false;
@@ -1631,8 +1753,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     }
 
     private ItemStack activeBow(ServerPlayer sp) {
-        if (sp.getMainHandItem().is(RelicboundItems.SOULREAPER_BOW)
-                || sp.getMainHandItem().is(RelicboundItems.MYTHIC_SOULREAPER_BOW)) {
+        if (sp == null) return ItemStack.EMPTY;
+        if (isSoulreaperBowStack(sp.getMainHandItem())) {
             return sp.getMainHandItem();
         }
         return sp.getOffhandItem();

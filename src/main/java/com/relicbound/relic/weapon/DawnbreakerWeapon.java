@@ -1,5 +1,6 @@
 package com.relicbound.relic.weapon;
 
+import com.relicbound.RelicboundMod;
 import com.relicbound.relic.RelicType;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.util.OpacPartyCompat;
@@ -31,8 +32,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.monster.Enemy;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.storage.TagValueInput;
@@ -75,33 +74,9 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     private final Map<UUID, Integer> brandCounter = new HashMap<>();
     private final Map<UUID, PendingCast> pendingCasts = new HashMap<>();
     private final Map<UUID, Sanctuary> sanctuaries = new HashMap<>();
-    /** Post-hit effects resolved once the primary swing actually lands. */
-    private final List<PendingHit> pendingHits = new ArrayList<>();
 
     public DawnbreakerWeapon(RelicWeaponContext ctx) {
         this.ctx = ctx;
-    }
-
-    private static final class PendingHit {
-        final ServerPlayer attacker;
-        final LivingEntity victim;
-        final ServerLevel level;
-        final long resolveTick;
-        final float healthBefore;
-        final boolean solarTarget;
-        final boolean radiantBrand;
-
-        PendingHit(ServerPlayer attacker, LivingEntity victim, ServerLevel level,
-                   long resolveTick, float healthBefore,
-                   boolean solarTarget, boolean radiantBrand) {
-            this.attacker = attacker;
-            this.victim = victim;
-            this.level = level;
-            this.resolveTick = resolveTick;
-            this.healthBefore = healthBefore;
-            this.solarTarget = solarTarget;
-            this.radiantBrand = radiantBrand;
-        }
     }
 
     private static final class PendingCast {
@@ -364,7 +339,6 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         int every = Math.max(1, i("brand.every_hits", 3));
         int before = brandCounter.getOrDefault(attacker.getUUID(), 0);
         boolean finisher = isBrandFinisher(before, every);
-        brandCounter.put(attacker.getUUID(), brandComboAfterHit(before, every));
 
         float bonus = 0.0f;
         if (solarTarget) {
@@ -373,11 +347,27 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         if (finisher) {
             bonus += (float) Math.max(2.5, d("brand.bonus_damage", 2.5));
         }
-        if (solarTarget || finisher) {
-            pendingHits.add(new PendingHit(attacker, victim, sl,
-                    ctx.serverTick(sl) + 1L, victim.getHealth(), solarTarget, finisher));
-        }
         return baseAmount + bonus;
+    }
+
+    @Override
+    public void onConfirmedMeleeHit(ServerPlayer attacker, ServerLevel level, LivingEntity victim,
+                                    ItemStack weapon, boolean mythic, float dealtAmount,
+                                    RelicWeaponContext ctx) {
+        if (attacker == null || level == null || victim == null) return;
+        if (!swingGateReady(attacker)) return;
+        boolean solarTarget = this.ctx.isUndead(victim) || this.ctx.isBoss(victim);
+        int every = Math.max(1, i("brand.every_hits", 3));
+        int before = brandCounter.getOrDefault(attacker.getUUID(), 0);
+        boolean finisher = isBrandFinisher(before, every);
+        brandCounter.put(attacker.getUUID(), brandComboAfterHit(before, every));
+
+        if (solarTarget) {
+            applySolarSmiteFx(attacker, level, victim);
+        }
+        if (finisher) {
+            applyRadiantBrandAfterHit(attacker, level, victim);
+        }
     }
 
     private static boolean swingGateReady(ServerPlayer attacker) {
@@ -445,32 +435,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     @Override
     public void tick(MinecraftServer server) {
         tickPendingCasts(server);
-        tickPendingHits(server);
         tickSanctuaries(server);
-    }
-
-    private void tickPendingHits(MinecraftServer server) {
-        if (pendingHits.isEmpty()) return;
-        long now = server.getTickCount();
-        Iterator<PendingHit> it = pendingHits.iterator();
-        while (it.hasNext()) {
-            PendingHit p = it.next();
-            if (now < p.resolveTick) continue;
-            it.remove();
-            if (p.level.getServer() != server) continue;
-            LivingEntity victim = p.victim;
-            boolean landed = victim != null
-                    && (!victim.isAlive()
-                    || victim.getHealth() < p.healthBefore - 1.0E-4f
-                    || victim.hurtTime > 0);
-            if (!landed) continue;
-            if (p.solarTarget) {
-                applySolarSmiteFx(p.attacker, p.level, victim);
-            }
-            if (p.radiantBrand) {
-                applyRadiantBrandAfterHit(p.attacker, p.level, victim);
-            }
-        }
     }
 
     @Override
@@ -484,12 +449,42 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
 
     @Override
     public void cleanupOnDeath(UUID uuid) {
-        cleanupPlayerState(uuid);
+        cleanupPlayer(uuid);
     }
 
     @Override
     public void cleanupOnDisconnect(UUID uuid) {
-        cleanupPlayerState(uuid);
+        cleanupPlayer(uuid);
+    }
+
+    @Override
+    public void cleanupPlayer(UUID playerId) {
+        if (playerId == null) return;
+        PendingCast pending = pendingCasts.remove(playerId);
+        if (pending != null) ctx.discardEntity(pending.display);
+        brandCounter.remove(playerId);
+        for (Sanctuary sz : sanctuaries.values()) {
+            sz.desecrate.remove(playerId);
+        }
+
+        List<Sanctuary> owned = new ArrayList<>();
+        for (Sanctuary sz : sanctuaries.values()) {
+            if (sz.owner.equals(playerId)) owned.add(sz);
+        }
+        for (Sanctuary sz : owned) {
+            removeZone(sz);
+        }
+
+        for (Sanctuary sz : sanctuaries.values()) {
+            boolean wasInside = sz.insideAllies.remove(playerId);
+            boolean wasModified = sz.modifiedPlayers.remove(playerId);
+            sz.sunburn.remove(playerId);
+            sz.desecrate.remove(playerId);
+            if (wasInside || wasModified) {
+                ServerPlayer p = playerById(sz.level, playerId);
+                if (p != null) removeSunspireAttributes(p);
+            }
+        }
     }
 
     @Override
@@ -502,41 +497,10 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             ctx.discardEntity(pending.display);
         }
         pendingCasts.clear();
-        pendingHits.clear();
         brandCounter.clear();
         if (server != null) {
             for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                 removeSunspireAttributes(p);
-            }
-        }
-    }
-
-    private void cleanupPlayerState(UUID uuid) {
-        if (uuid == null) return;
-        PendingCast pending = pendingCasts.remove(uuid);
-        if (pending != null) ctx.discardEntity(pending.display);
-        brandCounter.remove(uuid);
-        pendingHits.removeIf(p -> p.attacker.getUUID().equals(uuid));
-        for (Sanctuary sz : sanctuaries.values()) {
-            sz.desecrate.remove(uuid);
-        }
-
-        List<Sanctuary> owned = new ArrayList<>();
-        for (Sanctuary sz : sanctuaries.values()) {
-            if (sz.owner.equals(uuid)) owned.add(sz);
-        }
-        for (Sanctuary sz : owned) {
-            removeZone(sz);
-        }
-
-        for (Sanctuary sz : sanctuaries.values()) {
-            boolean wasInside = sz.insideAllies.remove(uuid);
-            boolean wasModified = sz.modifiedPlayers.remove(uuid);
-            sz.sunburn.remove(uuid);
-            sz.desecrate.remove(uuid);
-            if (wasInside || wasModified) {
-                ServerPlayer p = playerById(sz.level, uuid);
-                if (p != null) removeSunspireAttributes(p);
             }
         }
     }
@@ -573,7 +537,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, burstBox,
                 e -> e != victim && e != sp && e.isAlive()
                         && !e.getUUID().equals(sp.getUUID())
-                        && !ctx.isFriendly(sp, e)
+                        && ctx.isAttackableTarget(sp, e)
                         && e.getBoundingBox().getCenter().distanceToSqr(origin) <= burstRadius * burstRadius
                         && ctx.hasLineOfSight(sl, victim.getEyePosition(), e.getEyePosition()))) {
             ctx.dealArmorPiercing(sp, sl, e, burstDamage, true);
@@ -630,12 +594,6 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     // ------------------------------------------------------------------
 
     private void castSunspire(ServerPlayer sp, ServerLevel sl, boolean ignoredMythic) {
-        int cooldown = sunspireCooldownSeconds();
-        if (!ctx.tryAbility(sp, RelicType.DAWNBREAKER.ability2CooldownKey, cooldown)) return;
-
-        PendingCast old = pendingCasts.remove(sp.getUUID());
-        if (old != null) ctx.discardEntity(old.display);
-
         double radius = d("sunspire.radius", 4.5);
         UUID bearer = null;
         Vec3 target;
@@ -647,6 +605,23 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         } else {
             target = findGroundTarget(sp, sl, d("sunspire.cast_range", 4.0));
         }
+        if (target == null) {
+            sp.sendSystemMessage(Component.literal("[Dawnbreaker] No solid ground to plant Sunspire.")
+                    .withStyle(ChatFormatting.RED), true);
+            return;
+        }
+        BlockPos groundPos = groundPosOf(target);
+        if (!canPlantAt(sp, sl, groundPos)) {
+            sp.sendSystemMessage(Component.literal("[Dawnbreaker] Cannot plant Sunspire here.")
+                    .withStyle(ChatFormatting.RED), true);
+            return;
+        }
+
+        int cooldown = sunspireCooldownSeconds();
+        if (!ctx.tryAbility(sp, RelicType.DAWNBREAKER.ability2CooldownKey, cooldown)) return;
+
+        PendingCast old = pendingCasts.remove(sp.getUUID());
+        if (old != null) ctx.discardEntity(old.display);
 
         long windupTicks = sunspireWindupTicks();
         Display.ItemDisplay cue = ctx.spawnDisplay(sl, sp.getUUID(),
@@ -660,6 +635,25 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         drawRing(sl, target, radius * d("sunspire.preview_ring_fraction", 0.5), false);
         sp.sendSystemMessage(Component.literal("[Dawnbreaker] Sunspire Sanctuary — raising...")
                 .withStyle(ChatFormatting.GOLD), true);
+    }
+
+    private boolean canPlantAt(ServerPlayer sp, ServerLevel sl, BlockPos groundPos) {
+        if (sp == null || sl == null || groundPos == null) return false;
+        if (ctx.isPassable(sl, groundPos)) return false;
+        if (!ctx.isPassable(sl, groundPos.above())) return false;
+        if (!sl.mayInteract(sp, groundPos)) return false;
+        if (!OpacPartyCompat.canModifyBlock(sp, sl, groundPos)) return false;
+        if (RelicboundMod.DUELS != null
+                && !RelicboundMod.DUELS.canModifyBlock(sp, groundPos)) return false;
+        if (RelicboundMod.TOURNAMENTS != null
+                && !RelicboundMod.TOURNAMENTS.canModifyBlock(sp, groundPos)) return false;
+        if (RelicboundMod.EVENTS != null
+                && RelicboundMod.EVENTS.isProtectedEventBlock(groundPos)) return false;
+        return true;
+    }
+
+    private static BlockPos groundPosOf(Vec3 target) {
+        return BlockPos.containing(target.x, target.y - 0.5, target.z);
     }
 
     private record AllyAnchor(UUID uuid, Vec3 position) {
@@ -696,11 +690,11 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     private Vec3 findGroundTarget(ServerPlayer sp, ServerLevel sl, double range) {
         Vec3 eye = sp.getEyePosition();
         Vec3 look = sp.getLookAngle();
-        if (look.lengthSqr() < 1.0E-6) return sp.position();
+        if (look.lengthSqr() < 1.0E-6) return null;
         look = look.normalize();
         BlockHitResult hit = sl.clip(new ClipContext(eye, eye.add(look.scale(range)),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, sp));
-        if (hit.getType() == HitResult.Type.MISS) return sp.position();
+        if (hit.getType() == HitResult.Type.MISS) return null;
 
         BlockPos ground;
         if (hit.getDirection() == Direction.UP) {
@@ -710,12 +704,12 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             for (int i = 0; i < 4 && ctx.isPassable(sl, ground); i++) {
                 ground = ground.below();
             }
-            if (ctx.isPassable(sl, ground)) return sp.position();
+            if (ctx.isPassable(sl, ground)) return null;
         }
-        if (!ctx.isPassable(sl, ground.above())) return sp.position();
+        if (!ctx.isPassable(sl, ground.above())) return null;
         Vec3 candidate = new Vec3(ground.getX() + 0.5, ground.getY() + 1.0, ground.getZ() + 0.5);
         Vec3 delta = candidate.subtract(sp.position());
-        if (Math.sqrt(delta.x * delta.x + delta.z * delta.z) > range) return sp.position();
+        if (Math.sqrt(delta.x * delta.x + delta.z * delta.z) > range) return null;
         return candidate;
     }
 
@@ -755,6 +749,12 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
 
     private void plantSunspire(ServerPlayer owner, PendingCast pending) {
         ServerLevel sl = pending.level;
+        if (pending.target == null
+                || !canPlantAt(owner, sl, groundPosOf(pending.target))) {
+            owner.sendSystemMessage(Component.literal("[Dawnbreaker] Cannot plant Sunspire there.")
+                    .withStyle(ChatFormatting.RED), true);
+            return;
+        }
         Sanctuary existing = sanctuaries.get(owner.getUUID());
         if (existing != null) removeZone(existing);
 
@@ -958,20 +958,17 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     private List<LivingEntity> hostilesInside(Sanctuary sz, ServerPlayer owner) {
         double boxDown = d("sunspire.box_down", 3.0);
         double boxUp = d("sunspire.box_up", 2.0);
+        Vec3 sanctuaryCenter = sz.center.add(0.0, 1.0, 0.0);
         AABB box = zoneBox(sz.center, sz.radius, boxDown, boxUp);
         List<LivingEntity> out = new ArrayList<>();
         for (LivingEntity e : sz.level.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e != owner && e.isAlive() && isHostileEntity(owner, e)
-                        && isInsideZone(sz.center, sz.radius, boxDown, boxUp, e.position()))) {
+                e -> e != owner && e.isAlive()
+                        && ctx.isAttackableTarget(owner, e)
+                        && isInsideZone(sz.center, sz.radius, boxDown, boxUp, e.position())
+                        && ctx.hasLineOfSight(sz.level, sanctuaryCenter, e.getEyePosition()))) {
             out.add(e);
         }
         return out;
-    }
-
-    private boolean isHostileEntity(ServerPlayer owner, LivingEntity e) {
-        if (e == owner) return false;
-        if (!(e instanceof Player) && !(e instanceof Enemy)) return false;
-        return !ctx.isFriendly(owner, e);
     }
 
     private boolean isEntityInsideDawnbreakerSanctuary(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {

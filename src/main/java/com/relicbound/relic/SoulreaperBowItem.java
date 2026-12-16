@@ -2,6 +2,11 @@ package com.relicbound.relic;
 
 import com.relicbound.RelicboundMod;
 
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.tags.ItemTags;
+
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -11,7 +16,9 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 import java.util.Iterator;
 import java.util.Map;
@@ -105,12 +112,51 @@ public class SoulreaperBowItem extends BowItem {
 
     @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
-        if (player instanceof ServerPlayer sp && level instanceof ServerLevel sl
-                && RelicboundMod.RELICS != null
-                && RelicboundMod.RELICS.isActionLockedByWeapon(sp, sl)) {
-            return InteractionResult.FAIL;
+        if (player instanceof ServerPlayer sp && level instanceof ServerLevel sl) {
+            if (RelicboundMod.RELICS != null
+                    && RelicboundMod.RELICS.isActionLockedByWeapon(sp, sl)) {
+                return InteractionResult.FAIL;
+            }
+            if (!isTwoHandedSetupValid(sp, hand)) {
+                sp.sendSystemMessage(Component.literal(
+                                "[Soulreaper] Two-handed bow — offhand must be empty.")
+                        .withStyle(ChatFormatting.RED), true);
+                return InteractionResult.FAIL;
+            }
         }
         return super.use(level, player, hand);
+    }
+
+    /**
+     * Server-side two-handed rule: a main-hand Soulreaper Bow requires an empty
+     * offhand; an offhand Soulreaper Bow requires a non-weapon, non-relic main
+     * hand (empty hand, torch, food, building block, etc.).
+     */
+    public static boolean isTwoHandedSetupValid(ServerPlayer sp, InteractionHand hand) {
+        if (sp == null || hand == null) return false;
+        ItemStack used = sp.getItemInHand(hand);
+        if (!(used.getItem() instanceof SoulreaperBowItem)) return true;
+        if (hand == InteractionHand.OFF_HAND) {
+            return !isWeaponOrRelic(sp.getMainHandItem());
+        }
+        return sp.getOffhandItem() == null || sp.getOffhandItem().isEmpty();
+    }
+
+    public static boolean isWeaponOrRelic(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return false;
+        if (RelicboundMod.RELICS != null && RelicboundMod.RELICS.getRelicType(stack) != null) {
+            return true;
+        }
+        return stack.is(ItemTags.SWORDS)
+                || stack.is(ItemTags.AXES)
+                || stack.is(ItemTags.SPEARS)
+                || stack.is(Items.MACE)
+                || stack.is(Items.TRIDENT)
+                || stack.is(Items.BOW)
+                || stack.is(Items.CROSSBOW)
+                || stack.has(DataComponents.WEAPON)
+                || stack.has(DataComponents.PIERCING_WEAPON)
+                || stack.has(DataComponents.KINETIC_WEAPON);
     }
 
     @Override
@@ -121,6 +167,13 @@ public class SoulreaperBowItem extends BowItem {
         if (level instanceof ServerLevel sl && RelicboundMod.RELICS != null
                 && RelicboundMod.RELICS.isActionLockedByWeapon(sp, sl)) {
             // Soul Piercer windup locks the bow: no arrow is spawned or consumed.
+            return false;
+        }
+        InteractionHand hand = sp.getUsedItemHand();
+        ItemStack current = sp.getItemInHand(hand);
+        if (!(current.getItem() instanceof SoulreaperBowItem)
+                || !current.is(stack.getItem())
+                || !isTwoHandedSetupValid(sp, hand)) {
             return false;
         }
         int heldTicks = Math.max(0, getUseDuration(stack, entity) - timeLeft);
@@ -160,6 +213,9 @@ public class SoulreaperBowItem extends BowItem {
         if (meta == null) return false;
         long tick = arrow.level().getGameTime();
         if (meta.serverTick() > tick || tick - meta.serverTick() > 2L) return false;
+        if (meta.marksToApply() > 0) {
+            normalizeFullDrawArrow(arrow);
+        }
         ARROW_META.put(arrow.getUUID(), meta);
         ARROW_SHOOTERS.put(arrow.getUUID(), shooter.getUUID());
         if (ARROW_META.size() > MAX_TRACKED) {
@@ -169,6 +225,23 @@ public class SoulreaperBowItem extends BowItem {
             RelicboundMod.RELICS.onArrowShot(shooter, arrow, meta);
         }
         return true;
+    }
+
+    /**
+     * Full Draw starts at held tick 18 where the vanilla power curve is still
+     * slightly below 1.0. Normalize to the full 3.0 arrow speed (and crit flag)
+     * so draw length never penalises velocity while 18-19t releases still mark.
+     */
+    private static void normalizeFullDrawArrow(AbstractArrow arrow) {
+        if (arrow == null) return;
+        Vec3 delta = arrow.getDeltaMovement();
+        double length = delta.length();
+        Vec3 direction = length > 1.0E-6 ? delta.scale(1.0 / length) : arrow.getLookAngle();
+        if (direction.lengthSqr() > 1.0E-6) {
+            arrow.setDeltaMovement(direction.scale(3.0));
+        }
+        arrow.setCritArrow(true);
+        arrow.hurtMarked = true;
     }
 
     /** @return the draw snapshot attached to {@code arrowId}, or {@code null}. */

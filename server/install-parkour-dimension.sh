@@ -14,7 +14,8 @@
 #   r.1.1.mca   r.1.2.mca   (Parkour Line, around 1000,1000)
 # They are extracted into:
 #   <world_dir>/dimensions/relicbound/parkour/region/
-# so the Overworld <world_dir>/region/ is never modified.
+# so the Overworld <world_dir>/dimensions/minecraft/overworld/region/ is never
+# modified.
 
 set -eu
 
@@ -49,5 +50,5 @@ tar -xzf "$ARCHIVE" -C "$DEST"
 
 echo "[relicbound] Installed preloaded parkour regions into:"
 echo "  $DEST"
-echo "[relicbound] Overworld regions were not touched ($WORLD_DIR/region)."
+echo "[relicbound] Overworld regions were not touched ($WORLD_DIR/dimensions/minecraft/overworld/region)."
 echo "[relicbound] Restart the server (or reload the dimension) so the new chunks are discovered."

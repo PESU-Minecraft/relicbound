@@ -1,6 +1,7 @@
 package com.relicbound.net;
 import com.relicbound.RelicboundMod;
 
+import io.netty.buffer.ByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
@@ -23,11 +24,18 @@ public record ModCheckPayload(List<String> modIds, List<String> jarHashes, List<
     public static final Type<ModCheckPayload> TYPE =
             new Type<>(Identifier.fromNamespaceAndPath(RelicboundMod.MOD_ID, "mod_check"));
 
+    /** Hard network bounds so a hostile payload cannot exhaust server memory. */
+    public static final int MAX_LIST_SIZE = 512;
+    public static final int MAX_STRING_LENGTH = 512;
+
+    private static final StreamCodec<ByteBuf, List<String>> STRING_LIST_CODEC =
+            ByteBufCodecs.stringUtf8(MAX_STRING_LENGTH).apply(ByteBufCodecs.list(MAX_LIST_SIZE));
+
     public static final StreamCodec<RegistryFriendlyByteBuf, ModCheckPayload> CODEC = StreamCodec.composite(
-            ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()), ModCheckPayload::modIds,
-            ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()), ModCheckPayload::jarHashes,
-            ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()), ModCheckPayload::jarOwners,
-            ByteBufCodecs.STRING_UTF8.apply(ByteBufCodecs.list()), ModCheckPayload::jarNames,
+            STRING_LIST_CODEC, ModCheckPayload::modIds,
+            STRING_LIST_CODEC, ModCheckPayload::jarHashes,
+            STRING_LIST_CODEC, ModCheckPayload::jarOwners,
+            STRING_LIST_CODEC, ModCheckPayload::jarNames,
             ModCheckPayload::new
     );
 

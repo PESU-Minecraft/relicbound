@@ -1208,5 +1208,46 @@
       "size": 2851664,
       "problems": []
     }
-  ]
+  ],
+  "checks": [
+    {
+      "name": "override_mods",
+      "ok": true,
+      "detail": "1 override JAR(s) checked",
+      "errors": []
+    },
+    {
+      "name": "dist_client_mods_zip",
+      "ok": true,
+      "detail": "78 expected JAR(s), 78 found",
+      "errors": []
+    },
+    {
+      "name": "mrpack_match",
+      "ok": true,
+      "detail": "both present (1998417/1998417 bytes); SHA-512 match",
+      "errors": []
+    },
+    {
+      "name": "server_mods",
+      "ok": true,
+      "detail": "49/49 required/override JAR(s) checked",
+      "errors": []
+    },
+    {
+      "name": "client_mod_ids_allowed",
+      "ok": true,
+      "detail": "199 mod id(s) across 78 client JAR(s) checked",
+      "errors": []
+    },
+    {
+      "name": "server_level_type",
+      "ok": true,
+      "detail": "level-type=wover\\:normal",
+      "errors": []
+    }
+  ],
+  "checksPassed": 6,
+  "checksFailed": 0,
+  "ok": true
 }

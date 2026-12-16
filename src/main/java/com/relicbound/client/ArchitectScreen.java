@@ -1,6 +1,7 @@
 package com.relicbound.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.relicbound.RelicboundMod;
 import com.relicbound.net.ArchitectSyncPayload;
 import com.relicbound.net.ArchitectActionPayload;
 import com.relicbound.relic.RelicManager;
@@ -76,6 +77,9 @@ public class ArchitectScreen extends Screen {
 
     private static final int MAX_TEXTURE_CACHE = 24;
     private static final int TEX_SIZE = 16;
+    /** Bumped by the client resource-reload listener whenever textures/atlases reload. */
+    private static final java.util.concurrent.atomic.AtomicLong TEXTURE_CACHE_EPOCH =
+            new java.util.concurrent.atomic.AtomicLong();
 
     private final Map<Block, BlockTexSet> textureCache = new LinkedHashMap<>(32, 0.75f, true) {
         @Override
@@ -83,6 +87,7 @@ public class ArchitectScreen extends Screen {
             return size() > MAX_TEXTURE_CACHE;
         }
     };
+    private long textureCacheEpoch = -1L;
 
     private int panelX;
     private int panelY;
@@ -102,6 +107,10 @@ public class ArchitectScreen extends Screen {
     private int radialCX;
     private int radialCY;
     private int radialRadius;
+    private int radialTop;
+    private int radialBottom;
+    private boolean compactShapeGrid;
+    private int buttonH = BTN_H;
     private int shapeBtnW;
     private int shapeBtnH;
     private int fillInfoY;
@@ -173,99 +182,129 @@ public class ArchitectScreen extends Screen {
     }
 
     private void layout() {
-        panelW = Math.min(width - 16, PANEL_MAX_W);
-        panelH = Math.min(height - 12, PANEL_MAX_H);
+        int marginX = width < 320 ? 8 : 16;
+        int marginY = height < 200 ? 8 : 12;
+        panelW = Math.max(1, Math.min(Math.max(1, width - marginX), PANEL_MAX_W));
+        panelH = Math.max(1, Math.min(Math.max(1, height - marginY), PANEL_MAX_H));
         panelX = (width - panelW) / 2;
         panelY = (height - panelH) / 2;
 
-        int pad = 8;
+        boolean compact = panelH < 190 || panelW < 240;
+        buttonH = compact ? 11 : BTN_H;
+        int pad = compact ? 6 : 8;
         int innerX = panelX + pad;
-        int innerW = Math.max(40, panelW - pad * 2);
-        int colGap = 6;
-        int rightColW = Math.min(174, Math.max(84, innerW * 44 / 100));
-        int leftColW = innerW - colGap - rightColW;
-        if (leftColW < 90) {
-            leftColW = Math.max(40, innerW - colGap - 60);
-            rightColW = Math.max(40, innerW - colGap - leftColW);
+        int innerW = Math.max(0, panelW - pad * 2);
+        int colGap = compact ? 4 : 6;
+        int rightColW = Math.min(174, Math.max(Math.min(84, innerW), innerW * 44 / 100));
+        int leftColW = Math.max(0, innerW - colGap - rightColW);
+        if (leftColW < 90 && innerW > colGap + 60) {
+            leftColW = Math.max(0, innerW - colGap - Math.min(60, rightColW));
+            rightColW = Math.max(0, innerW - colGap - leftColW);
         }
         leftX = innerX;
-        leftW = Math.max(40, leftColW);
+        leftW = Math.max(0, leftColW);
         rightX = leftX + leftW + colGap;
-        rightW = Math.max(40, panelX + panelW - pad - rightX);
+        rightW = Math.max(0, panelX + panelW - pad - rightX);
 
         bodyTop = panelY + 20;
-        footerY = panelY + panelH - 11;
-        bodyBottom = footerY - 4;
+        footerY = panelY + panelH - (compact ? 9 : 11);
+        bodyBottom = footerY - (compact ? 2 : 4);
 
         closeX = panelX + panelW - pad - closeW;
         closeY = panelY + 4;
 
         // ---- Left column vertical layout ----------------------------------
         summaryY = bodyTop;
-        materialY = bodyTop + 10;
-        materialH = 18;
+        materialY = bodyTop + (compact ? 8 : 10);
+        materialH = compact ? 14 : 18;
 
         statusY = bodyBottom - 8;
-        actionRow2Y = statusY - 3 - BTN_H;
-        actionRow1Y = actionRow2Y - 2 - BTN_H;
-        modeY = actionRow1Y - 4 - BTN_H;
-        sizeY = modeY - 3 - BTN_H;
-        fillInfoY = sizeY - 11;
+        actionRow2Y = statusY - (compact ? 1 : 3) - buttonH;
+        actionRow1Y = actionRow2Y - (compact ? 1 : 2) - buttonH;
+        modeY = actionRow1Y - (compact ? 2 : 4) - buttonH;
+        sizeY = modeY - (compact ? 1 : 3) - buttonH;
+        fillInfoY = sizeY - (compact ? 9 : 11);
 
-        int radialTop = bodyTop + 30;
-        int radialBottom = fillInfoY - 4;
-        int radialH = Math.max(40, radialBottom - radialTop);
+        shapeBtnH = compact ? 11 : 13;
+        radialTop = materialY + materialH + (compact ? 1 : 4);
+        radialBottom = Math.max(radialTop + shapeBtnH, fillInfoY - (compact ? 2 : 4));
+        int radialH = Math.max(shapeBtnH, radialBottom - radialTop);
         radialCX = leftX + leftW / 2;
         radialCY = radialTop + radialH / 2;
-        shapeBtnH = 13;
-        radialRadius = Math.max(18, Math.min(36, (radialH - shapeBtnH) / 2));
-        shapeBtnW = Math.min(46, Math.max(30, leftW / 4));
+        radialRadius = Math.max(compact ? 6 : 18, Math.min(36, (radialH - shapeBtnH) / 2));
+        shapeBtnW = Math.min(46, Math.max(20, leftW / 4));
+        compactShapeGrid = radialH < 56;
 
         RelicManager.BuildShape[] shapes = RelicManager.BuildShape.values();
         int shapeCount = Math.min(shapes.length, shapeRects.length);
-        for (int i = 0; i < shapeRects.length; i++) {
-            if (i >= shapeCount) {
-                shapeRects[i][2] = 0;
-                shapeRects[i][3] = 0;
-                continue;
+        if (compactShapeGrid) {
+            int cols = 3;
+            int rows = Math.max(1, (shapeCount + cols - 1) / cols);
+            int gap = 2;
+            int cellW = Math.max(1, (leftW - gap * (cols - 1)) / cols);
+            int gridH = rows * shapeBtnH + (rows - 1) * gap;
+            int startX = leftX + Math.max(0, (leftW - (cellW * cols + gap * (cols - 1))) / 2);
+            int startY = radialTop + Math.max(0, (radialH - gridH) / 2);
+            for (int i = 0; i < shapeRects.length; i++) {
+                if (i >= shapeCount) {
+                    shapeRects[i][2] = 0;
+                    shapeRects[i][3] = 0;
+                    continue;
+                }
+                int col = i % cols;
+                int row = i / cols;
+                shapeRects[i][0] = startX + col * (cellW + gap);
+                shapeRects[i][1] = startY + row * (shapeBtnH + gap);
+                shapeRects[i][2] = cellW;
+                shapeRects[i][3] = shapeBtnH;
             }
-            double angle = -Math.PI / 2.0 + i * (2.0 * Math.PI / shapeCount);
-            int bx = (int) Math.round(radialCX + Math.cos(angle) * radialRadius) - shapeBtnW / 2;
-            int by = (int) Math.round(radialCY + Math.sin(angle) * radialRadius) - shapeBtnH / 2;
-            bx = Math.max(leftX, Math.min(leftX + leftW - shapeBtnW, bx));
-            by = Math.max(radialTop, Math.min(radialBottom - shapeBtnH, by));
-            shapeRects[i][0] = bx;
-            shapeRects[i][1] = by;
-            shapeRects[i][2] = shapeBtnW;
-            shapeRects[i][3] = shapeBtnH;
+        } else {
+            int maxShapeX = leftX + Math.max(0, leftW - shapeBtnW);
+            int maxShapeY = radialTop + Math.max(0, (radialBottom - radialTop) - shapeBtnH);
+            for (int i = 0; i < shapeRects.length; i++) {
+                if (i >= shapeCount) {
+                    shapeRects[i][2] = 0;
+                    shapeRects[i][3] = 0;
+                    continue;
+                }
+                double angle = -Math.PI / 2.0 + i * (2.0 * Math.PI / shapeCount);
+                int bx = (int) Math.round(radialCX + Math.cos(angle) * radialRadius) - shapeBtnW / 2;
+                int by = (int) Math.round(radialCY + Math.sin(angle) * radialRadius) - shapeBtnH / 2;
+                bx = clampCoord(bx, leftX, maxShapeX);
+                by = clampCoord(by, radialTop, maxShapeY);
+                shapeRects[i][0] = bx;
+                shapeRects[i][1] = by;
+                shapeRects[i][2] = shapeBtnW;
+                shapeRects[i][3] = shapeBtnH;
+            }
         }
 
-        int sizeGap = 3;
-        int sizeW = Math.max(12, (leftW - sizeGap * (SIZES.length - 1)) / SIZES.length);
+        int sizeGap = compact ? 2 : 3;
+        int sizeW = Math.max(1, (leftW - sizeGap * (SIZES.length - 1)) / SIZES.length);
         int sizeTotal = sizeW * SIZES.length + sizeGap * (SIZES.length - 1);
         int sizeStartX = leftX + Math.max(0, (leftW - sizeTotal) / 2);
         for (int i = 0; i < SIZES.length; i++) {
             sizeRects[i][0] = sizeStartX + i * (sizeW + sizeGap);
             sizeRects[i][1] = sizeY;
             sizeRects[i][2] = sizeW;
-            sizeRects[i][3] = BTN_H;
+            sizeRects[i][3] = buttonH;
         }
 
-        int modeGap = 4;
+        int modeGap = compact ? 2 : 4;
         int modeCount = Math.min(RelicManager.BuildMode.values().length, modeRects.length);
-        int modeW = Math.max(12, (leftW - modeGap * (modeCount - 1)) / Math.max(1, modeCount));
+        int modeW = Math.max(1, (leftW - modeGap * (modeCount - 1)) / Math.max(1, modeCount));
         int modeTotal = modeW * modeCount + modeGap * (modeCount - 1);
         int modeStartX = leftX + Math.max(0, (leftW - modeTotal) / 2);
         for (int i = 0; i < modeRects.length; i++) {
             modeRects[i][0] = modeStartX + i * (modeW + modeGap);
             modeRects[i][1] = modeY;
             modeRects[i][2] = i < modeCount ? modeW : 0;
-            modeRects[i][3] = BTN_H;
+            modeRects[i][3] = buttonH;
         }
 
-        int actionGap = 3;
+        int actionGap = compact ? 2 : 3;
         int cols = 3;
-        int actionW = Math.max(12, (leftW - actionGap * (cols - 1)) / cols);
+        int actionW = Math.max(1, (leftW - actionGap * (cols - 1)) / cols);
         int actionTotal = actionW * cols + actionGap * (cols - 1);
         int actionStartX = leftX + Math.max(0, (leftW - actionTotal) / 2);
         for (int i = 0; i < actionRects.length; i++) {
@@ -274,20 +313,20 @@ public class ArchitectScreen extends Screen {
             actionRects[i][0] = actionStartX + col * (actionW + actionGap);
             actionRects[i][1] = row == 0 ? actionRow1Y : actionRow2Y;
             actionRects[i][2] = actionW;
-            actionRects[i][3] = BTN_H;
+            actionRects[i][3] = buttonH;
         }
 
         // ---- Right column: framed 3D preview viewport ---------------------
         viewportX = rightX;
         viewportY = bodyTop;
         viewportW = rightW;
-        viewportH = Math.max(70, bodyBottom - bodyTop);
+        viewportH = Math.max(0, bodyBottom - bodyTop);
 
         canvasX = viewportX + 4;
         canvasY = viewportY + 24;
-        canvasW = Math.max(20, viewportW - 8);
-        previewFooterTop = viewportY + viewportH - 52;
-        canvasH = Math.max(24, previewFooterTop - 2 - canvasY);
+        canvasW = Math.max(0, viewportW - 8);
+        previewFooterTop = viewportY + Math.max(0, viewportH - 52);
+        canvasH = Math.max(0, previewFooterTop - 2 - canvasY);
     }
 
     /** Called when a fresh sync packet arrives while this screen is open. */
@@ -341,10 +380,11 @@ public class ArchitectScreen extends Screen {
         boolean previewing = !draggingPreview && (hovShape >= 0 || hovSizeIdx >= 0 || hovMode >= 0);
 
         ResolvedMaterial mat = resolveMaterial(s);
+        int[] fillDims = fillDimsFromState(s);
 
         drawPanel(g, s, mouseX, mouseY);
-        drawLeftColumn(g, s, mat, mouseX, mouseY, hovShape, hovSizeIdx, hovMode, hovAction);
-        drawPreview(g, mat, previewShape, previewSize, previewMode, previewing, mouseX, mouseY);
+        drawLeftColumn(g, s, mat, mouseX, mouseY, hovShape, hovSizeIdx, hovMode, hovAction, fillDims);
+        drawPreview(g, mat, previewShape, previewSize, previewMode, previewing, mouseX, mouseY, fillDims);
         drawFooter(g);
 
         super.extractRenderState(g, mouseX, mouseY, partialTick);
@@ -407,28 +447,31 @@ public class ArchitectScreen extends Screen {
 
     private void drawLeftColumn(GuiGraphicsExtractor g, ArchitectSyncPayload s, ResolvedMaterial mat,
                                 int mouseX, int mouseY, int hovShape, int hovSizeIdx,
-                                int hovMode, int hovAction) {
+                                int hovMode, int hovAction, int[] fillDims) {
         RelicManager.BuildShape[] shapes = RelicManager.BuildShape.values();
 
         // Summary line.
         String info = shapeLabel(s.shapeOrdinal()) + "  |  Size " + s.size() + "  |  " + modeLabel(s.modeOrdinal());
-        g.text(font, trim(info, Math.max(20, leftW - 2)), leftX, summaryY, 0xFFBFE7F2, false);
+        g.text(font, trim(info, Math.max(0, leftW - 2)), leftX, summaryY, 0xFFBFE7F2, false);
 
-        drawMaterialPill(g, s, mat);
+        drawMaterialPill(g, s, mat, fillDims);
 
-        // Radial spokes + hub behind the shape buttons.
-        for (int i = 0; i < shapes.length && i < shapeRects.length; i++) {
-            if (shapeRects[i][2] <= 0) continue;
-            int bx = shapeRects[i][0] + shapeRects[i][2] / 2;
-            int by = shapeRects[i][1] + shapeRects[i][3] / 2;
-            boolean active = s.shapeOrdinal() == i;
-            boolean hover = hovShape == i;
-            int spokeColor = active ? 0x9955E8FF : (hover ? 0x7755E8FF : 0x333A6A80);
-            drawLine(g, radialCX, radialCY, bx, by, spokeColor,
-                    leftX, bodyTop + 28, leftX + leftW, fillInfoY - 2);
+        // Radial spokes + hub behind the shape buttons (normal layout only;
+        // compact high-GUI-scale layout uses a non-overlapping 3x2 grid).
+        if (!compactShapeGrid) {
+            for (int i = 0; i < shapes.length && i < shapeRects.length; i++) {
+                if (shapeRects[i][2] <= 0) continue;
+                int bx = shapeRects[i][0] + shapeRects[i][2] / 2;
+                int by = shapeRects[i][1] + shapeRects[i][3] / 2;
+                boolean active = s.shapeOrdinal() == i;
+                boolean hover = hovShape == i;
+                int spokeColor = active ? 0x9955E8FF : (hover ? 0x7755E8FF : 0x333A6A80);
+                drawLine(g, radialCX, radialCY, bx, by, spokeColor,
+                        leftX, radialTop, leftX + leftW, radialBottom);
+            }
+            g.outline(radialCX - 3, radialCY - 3, 6, 6, 0xAA3C9CB4);
+            g.fill(radialCX - 2, radialCY - 2, radialCX + 2, radialCY + 2, COLOR_AQUA);
         }
-        g.outline(radialCX - 3, radialCY - 3, 6, 6, 0xAA3C9CB4);
-        g.fill(radialCX - 2, radialCY - 2, radialCX + 2, radialCY + 2, COLOR_AQUA);
 
         // Shape wheel buttons.
         for (int i = 0; i < shapes.length && i < shapeRects.length; i++) {
@@ -439,14 +482,22 @@ public class ArchitectScreen extends Screen {
                     shapes[i].label, active, hover, COLOR_AQUA, false);
         }
 
-        // Fill corner indicator line.
+        // Fill corner indicator line: dimensions/count are derived live from A+B
+        // and clamped to builderMaxFillBlocks by fillDimsFromState.
         BlockPos a = ArchitectClientState.parsePos(s.fillA());
         BlockPos b = ArchitectClientState.parsePos(s.fillB());
-        if (a != null) {
-            String fill = b != null
-                    ? "Fill: " + fmt(a) + " \u2192 " + fmt(b)
-                    : "Corner A " + fmt(a) + " \u2022 click B";
-            g.centeredText(font, trim(fill, Math.max(20, leftW - 2)),
+        int[] fill = fillDims != null ? fillDims : fillDimsFromState(s);
+        if (a != null && b != null) {
+            int total = fill[0] * fill[1] * fill[2];
+            String fillText = "Fill " + fill[0] + "\u00D7" + fill[1] + "\u00D7" + fill[2]
+                    + " \u2022 " + total + " blocks";
+            g.centeredText(font, trim(fillText, Math.max(0, leftW - 2)),
+                    leftX + leftW / 2, fillInfoY, 0xFF8CE4F2);
+        } else if (a != null) {
+            g.centeredText(font, trim("Corner A " + fmt(a) + " \u2022 click B", Math.max(0, leftW - 2)),
+                    leftX + leftW / 2, fillInfoY, 0xFF8CE4F2);
+        } else if (b != null) {
+            g.centeredText(font, trim("Corner B " + fmt(b) + " \u2022 click A", Math.max(0, leftW - 2)),
                     leftX + leftW / 2, fillInfoY, 0xFF8CE4F2);
         }
 
@@ -499,7 +550,8 @@ public class ArchitectScreen extends Screen {
                 leftX + leftW / 2, statusY, statusColor);
     }
 
-    private void drawMaterialPill(GuiGraphicsExtractor g, ArchitectSyncPayload s, ResolvedMaterial mat) {
+    private void drawMaterialPill(GuiGraphicsExtractor g, ArchitectSyncPayload s, ResolvedMaterial mat,
+                                  int[] fillDims) {
         int x = leftX;
         int y = materialY;
         int w = leftW;
@@ -512,7 +564,7 @@ public class ArchitectScreen extends Screen {
             g.item(mat.stack, x + 3, y + 1);
         }
 
-        int need = neededBlocks(s.shapeOrdinal(), s.size(), s.modeOrdinal());
+        int need = neededBlocks(s.shapeOrdinal(), s.size(), s.modeOrdinal(), fillDims);
         String countText = mat.unlimited ? "\u221E" : "x" + mat.have;
         int countColor;
         if (mat.placeholder) {
@@ -597,7 +649,10 @@ public class ArchitectScreen extends Screen {
 
     private void drawPreview(GuiGraphicsExtractor g, ResolvedMaterial mat,
                              int previewShape, int previewSize, int previewMode,
-                             boolean previewing, int mouseX, int mouseY) {
+                             boolean previewing, int mouseX, int mouseY, int[] fillDims) {
+        if (viewportW <= 0 || viewportH <= 0) return;
+        int[] dims = shapeDims(previewShape, previewSize, fillDims);
+        int totalBlocks = dims[0] * dims[1] * dims[2];
         // Viewport frame.
         g.fill(viewportX, viewportY, viewportX + viewportW, viewportY + viewportH, 0xE60A1018);
         g.outline(viewportX, viewportY, viewportW, viewportH, 0xFF2C6E86);
@@ -635,11 +690,13 @@ public class ArchitectScreen extends Screen {
         // Canvas backdrop.
         g.fillGradient(canvasX, canvasY, canvasX + canvasW, canvasY + canvasH, 0xFF0B1520, 0xFF060A10);
 
-        g.enableScissor(canvasX, canvasY, canvasX + canvasW, canvasY + canvasH);
-        try {
-            drawVoxelScene(g, previewShape, previewSize, previewMode, mat.block);
-        } finally {
-            g.disableScissor();
+        if (canvasW > 0 && canvasH > 0) {
+            g.enableScissor(canvasX, canvasY, canvasX + canvasW, canvasY + canvasH);
+            try {
+                drawVoxelScene(g, previewShape, previewSize, previewMode, mat.block, fillDims);
+            } finally {
+                g.disableScissor();
+            }
         }
 
         // Crisp canvas border drawn after scissor.
@@ -647,10 +704,10 @@ public class ArchitectScreen extends Screen {
 
         // Subtle live-hover "Previewing" label.
         if (previewing) {
-            String desc = shapeLabel(previewShape) + " " + previewSize;
-            if (previewShape == RelicManager.BuildShape.FILL.ordinal()) desc = "Fill 4\u00D73\u00D73";
+            String desc = shapeLabel(previewShape) + " "
+                    + dims[0] + "\u00D7" + dims[1] + "\u00D7" + dims[2];
             String text = "Previewing: " + desc + " \u2022 " + modeLabel(previewMode);
-            text = trim(text, Math.max(10, canvasW - 8));
+            text = trim(text, Math.max(0, canvasW - 8));
             int tw = font.width(text);
             g.fill(canvasX + 2, canvasY + 2, canvasX + tw + 8, canvasY + 13, 0xAA08121C);
             g.text(font, text, canvasX + 5, canvasY + 4, 0xCC9EE8F4, false);
@@ -665,18 +722,16 @@ public class ArchitectScreen extends Screen {
         String name = mat.placeholder
                 ? mat.name
                 : mat.name + (mat.offhand ? " (Offhand)" : "");
-        g.text(font, trim(name, Math.max(10, viewportW - 30)),
+        g.text(font, trim(name, Math.max(0, viewportW - 30)),
                 viewportX + 24, previewFooterTop + 6,
                 mat.placeholder ? 0xFFFFC857 : COLOR_TEXT, true);
 
-        int[] dims = shapeDims(previewShape, previewSize);
-        int totalBlocks = dims[0] * dims[1] * dims[2];
         String dimsText = shapeLabel(previewShape) + " " + dims[0] + "\u00D7" + dims[1] + "\u00D7" + dims[2]
                 + " \u2022 " + totalBlocks + " blocks";
-        g.text(font, trim(dimsText, Math.max(10, viewportW - 12)),
+        g.text(font, trim(dimsText, Math.max(0, viewportW - 12)),
                 viewportX + 6, previewFooterTop + 23, 0xFFBFD8E6, false);
 
-        int need = neededBlocks(previewShape, previewSize, previewMode);
+        int need = neededBlocks(previewShape, previewSize, previewMode, fillDims);
         String haveText = mat.unlimited ? "Have: Creative" : "Have: " + mat.have;
         int haveColor;
         if (mat.placeholder) {
@@ -790,7 +845,8 @@ public class ArchitectScreen extends Screen {
     }
 
     private void drawVoxelScene(GuiGraphicsExtractor g, int shapeOrdinal, int size,
-                                int modeOrdinal, Block block) {
+                                int modeOrdinal, Block block, int[] fillDims) {
+        if (canvasW <= 0 || canvasH <= 0) return;
         RelicManager.BuildShape[] allShapes = RelicManager.BuildShape.values();
         RelicManager.BuildShape shape = shapeOrdinal >= 0 && shapeOrdinal < allShapes.length
                 ? allShapes[shapeOrdinal] : RelicManager.BuildShape.PLANE;
@@ -798,7 +854,7 @@ public class ArchitectScreen extends Screen {
         RelicManager.BuildMode mode = modeOrdinal >= 0 && modeOrdinal < allModes.length
                 ? allModes[modeOrdinal] : RelicManager.BuildMode.PLACE;
 
-        int[] dims = shapeDims(shapeOrdinal, size);
+        int[] dims = shapeDims(shapeOrdinal, size, fillDims);
         int sx = dims[0];
         int sy = dims[1];
         int sz = dims[2];
@@ -1168,7 +1224,21 @@ public class ArchitectScreen extends Screen {
         }
     }
 
+    /** Called from the client resource-reload listener (F3+T / pack change). */
+    public static void invalidateTextureCache() {
+        TEXTURE_CACHE_EPOCH.incrementAndGet();
+    }
+
+    private void ensureTextureCacheFresh() {
+        long epoch = TEXTURE_CACHE_EPOCH.get();
+        if (epoch != textureCacheEpoch) {
+            textureCache.clear();
+            textureCacheEpoch = epoch;
+        }
+    }
+
     private BlockTexSet blockTextureSet(Block block) {
+        ensureTextureCacheFresh();
         BlockTexSet cached = textureCache.get(block);
         if (cached != null) return cached;
         BlockTexSet built = buildBlockTexSet(block);
@@ -1411,33 +1481,139 @@ public class ArchitectScreen extends Screen {
         return 0x8E9AAA;
     }
 
-    private static int[] shapeDims(int shapeOrdinal, int size) {
+    private static int maxBlocksFor(RelicManager.BuildShape shape) {
+        int configured = shape == RelicManager.BuildShape.FILL
+                ? RelicboundMod.CONFIG.builderMaxFillBlocks
+                : RelicboundMod.CONFIG.builderMaxBlocks;
+        return Math.max(1, configured);
+    }
+
+    /**
+     * Derives live Fill dimensions from the two selected corners (A/B), then
+     * clamps the box cleanly to {@code maxBlocks}. Never uses a fixed dummy box.
+     */
+    static int[] fillDimensions(BlockPos a, BlockPos b, int maxBlocks) {
+        int max = Math.max(1, maxBlocks);
+        if (a == null || b == null) return new int[]{1, 1, 1};
+        long rawX = Math.abs((long) a.getX() - b.getX()) + 1L;
+        long rawY = Math.abs((long) a.getY() - b.getY()) + 1L;
+        long rawZ = Math.abs((long) a.getZ() - b.getZ()) + 1L;
+        int dx = (int) Math.min(rawX, max);
+        int dy = (int) Math.min(rawY, max);
+        int dz = (int) Math.min(rawZ, max);
+        return clampDimsToVolume(dx, dy, dz, max);
+    }
+
+    /** Reduces dimensions (balanced) until their product fits within maxBlocks. */
+    static int[] clampDimsToVolume(int dx, int dy, int dz, int maxBlocks) {
+        int max = Math.max(1, maxBlocks);
+        dx = Math.max(1, Math.min(dx, max));
+        dy = Math.max(1, Math.min(dy, max));
+        dz = Math.max(1, Math.min(dz, max));
+        long volume = (long) dx * dy * dz;
+        if (volume > (long) max * 64L) {
+            double scale = Math.cbrt((double) max / (double) volume);
+            dx = Math.max(1, (int) Math.round(dx * scale));
+            dy = Math.max(1, (int) Math.round(dy * scale));
+            dz = Math.max(1, (int) Math.round(dz * scale));
+            dx = Math.min(dx, max);
+            dy = Math.min(dy, max);
+            dz = Math.min(dz, max);
+        }
+        while ((long) dx * dy * dz > max) {
+            if (dx >= dy && dx >= dz) {
+                long other = (long) dy * dz;
+                int next = (int) Math.max(1L, max / Math.max(1L, other));
+                int floor = Math.max(1, Math.max(dy, dz));
+                if (next < floor) next = Math.min(dx - 1, floor);
+                dx = Math.max(1, Math.min(dx - 1, next));
+            } else if (dy >= dz) {
+                long other = (long) dx * dz;
+                int next = (int) Math.max(1L, max / Math.max(1L, other));
+                int floor = Math.max(1, Math.max(dx, dz));
+                if (next < floor) next = Math.min(dy - 1, floor);
+                dy = Math.max(1, Math.min(dy - 1, next));
+            } else {
+                long other = (long) dx * dy;
+                int next = (int) Math.max(1L, max / Math.max(1L, other));
+                int floor = Math.max(1, Math.max(dx, dy));
+                if (next < floor) next = Math.min(dz - 1, floor);
+                dz = Math.max(1, Math.min(dz - 1, next));
+            }
+        }
+        return new int[]{dx, dy, dz};
+    }
+
+    private static int[] fillDimsFromState(ArchitectSyncPayload s) {
+        if (s == null) return new int[]{1, 1, 1};
+        BlockPos a = ArchitectClientState.parsePos(s.fillA());
+        BlockPos b = ArchitectClientState.parsePos(s.fillB());
+        return fillDimensions(a, b, RelicboundMod.CONFIG.builderMaxFillBlocks);
+    }
+
+    private static int[] shapeDims(int shapeOrdinal, int size, int[] fillDims) {
         RelicManager.BuildShape[] all = RelicManager.BuildShape.values();
         RelicManager.BuildShape shape = shapeOrdinal >= 0 && shapeOrdinal < all.length
                 ? all[shapeOrdinal] : RelicManager.BuildShape.PLANE;
         int n = Math.max(1, size);
+        int dx;
+        int dy;
+        int dz;
         switch (shape) {
-            case PLANE:
-                return new int[]{n, 1, n};
-            case WALL:
-                return new int[]{n, n, 1};
-            case LINE:
-                return new int[]{n, 1, 1};
-            case PILLAR:
-                return new int[]{1, n, 1};
-            case CUBE:
-                return new int[]{n, n, n};
-            case FILL:
-                return new int[]{4, 3, 3};
-            default:
-                return new int[]{n, 1, n};
+            case PLANE -> {
+                dx = n;
+                dy = 1;
+                dz = n;
+            }
+            case WALL -> {
+                dx = n;
+                dy = n;
+                dz = 1;
+            }
+            case LINE -> {
+                dx = n;
+                dy = 1;
+                dz = 1;
+            }
+            case PILLAR -> {
+                dx = 1;
+                dy = n;
+                dz = 1;
+            }
+            case CUBE -> {
+                dx = n;
+                dy = n;
+                dz = n;
+            }
+            case FILL -> {
+                if (fillDims != null && fillDims.length >= 3) {
+                    dx = fillDims[0];
+                    dy = fillDims[1];
+                    dz = fillDims[2];
+                } else {
+                    dx = 1;
+                    dy = 1;
+                    dz = 1;
+                }
+            }
+            default -> {
+                dx = n;
+                dy = 1;
+                dz = n;
+            }
         }
+        return clampDimsToVolume(dx, dy, dz, maxBlocksFor(shape));
     }
 
-    private static int neededBlocks(int shapeOrdinal, int size, int modeOrdinal) {
+    private static int neededBlocks(int shapeOrdinal, int size, int modeOrdinal, int[] fillDims) {
         if (modeOrdinal == RelicManager.BuildMode.ERASE.ordinal()) return 0;
-        int[] dims = shapeDims(shapeOrdinal, size);
-        return dims[0] * dims[1] * dims[2];
+        int[] dims = shapeDims(shapeOrdinal, size, fillDims);
+        long total = (long) dims[0] * dims[1] * dims[2];
+        RelicManager.BuildShape[] allShapes = RelicManager.BuildShape.values();
+        RelicManager.BuildShape shape = shapeOrdinal >= 0 && shapeOrdinal < allShapes.length
+                ? allShapes[shapeOrdinal] : RelicManager.BuildShape.PLANE;
+        int max = maxBlocksFor(shape);
+        return (int) Math.min(total, max);
     }
 
     private static int shadeRgb(int rgb, float factor) {
@@ -1484,6 +1660,12 @@ public class ArchitectScreen extends Screen {
     private static int clampOrdinal(int ordinal, int length) {
         if (length <= 0) return 0;
         return Math.max(0, Math.min(length - 1, ordinal));
+    }
+
+    /** Clamp that never throws/produces an inverted range when max &lt; min. */
+    private static int clampCoord(int value, int min, int max) {
+        if (max <= min) return min;
+        return Math.max(min, Math.min(max, value));
     }
 
     // ------------------------------------------------------------------

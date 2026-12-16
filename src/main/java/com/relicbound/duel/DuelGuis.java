@@ -18,6 +18,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -78,6 +79,36 @@ public final class DuelGuis {
             this.actions = actions == null ? Map.of() : actions;
             this.onClose = onClose;
             this.betting = betting;
+            if (betting == null) {
+                // Read-only screens: replace every top display slot so vanilla
+                // PICKUP_ALL / drag / swap / quick-move can never extract icons.
+                for (int i = 0; i < menuSize && i < slots.size(); i++) {
+                    Slot old = slots.get(i);
+                    slots.set(i, new ReadOnlySlot(container, i, old.x, old.y));
+                }
+            }
+        }
+
+        /** Slot that can never be picked up from, placed into, or modified. */
+        private static final class ReadOnlySlot extends Slot {
+            ReadOnlySlot(net.minecraft.world.Container container, int index, int x, int y) {
+                super(container, index, x, y);
+            }
+
+            @Override
+            public boolean mayPickup(Player player) {
+                return false;
+            }
+
+            @Override
+            public boolean mayPlace(ItemStack stack) {
+                return false;
+            }
+
+            @Override
+            public boolean allowModification(Player player) {
+                return false;
+            }
         }
 
         private static MenuType<?> typeFor(int rows) {
@@ -104,6 +135,14 @@ public final class DuelGuis {
                 resyncIfOpen(player);
                 return;
             }
+            if (input == ContainerInput.PICKUP_ALL
+                    || input == ContainerInput.CLONE
+                    || input == ContainerInput.QUICK_CRAFT) {
+                // Never let a read-only menu bulk-move, clone, or drag items,
+                // including on the player-inventory side.
+                resyncIfOpen(player);
+                return;
+            }
             if (slotId >= menuSize) {
                 super.clicked(slotId, button, input, player);
                 return;
@@ -121,6 +160,19 @@ public final class DuelGuis {
             }
             // Resync again if the action kept this menu open (toggle buttons).
             resyncIfOpen(player);
+        }
+
+        @Override
+        public boolean canTakeItemForPickAll(ItemStack stack, Slot slot) {
+            if (betting == null) return false;
+            if (slot != null && slot.index < menuSize) return false;
+            return super.canTakeItemForPickAll(stack, slot);
+        }
+
+        @Override
+        public boolean canDragTo(Slot slot) {
+            if (betting == null) return false;
+            return super.canDragTo(slot);
         }
 
         @Override
@@ -211,23 +263,47 @@ public final class DuelGuis {
 
     public void openRequestSettingsGui(DuelManager manager, ServerPlayer sender, ServerPlayer target) {
         if (sender == null || target == null) return;
+        if (sender.isDeadOrDying() || target.isDeadOrDying()) return;
         String defaultKit = manager.availableKitIds().isEmpty() ? "sword" : manager.availableKitIds().get(0);
-        RequestDraft draft = drafts.computeIfAbsent(sender.getUUID(),
-                id -> new RequestDraft(sender.getUUID(), target.getUUID(), defaultKit));
-        draft.kitId = draft.kitId == null ? defaultKit : draft.kitId;
+        RequestDraft draft = drafts.get(sender.getUUID());
+        if (draft == null || !target.getUUID().equals(draft.target)) {
+            // Opening a request for a different target must never reuse the
+            // previous target's selected kit/arena/betting draft.
+            draft = new RequestDraft(sender.getUUID(), target.getUUID(), defaultKit);
+            drafts.put(sender.getUUID(), draft);
+        } else if (draft.kitId == null) {
+            draft.kitId = defaultKit;
+        }
         renderRequestSettings(sender, target, draft);
     }
 
     private void renderRequestSettings(ServerPlayer sender, ServerPlayer target, RequestDraft draft) {
+        drafts.put(sender.getUUID(), draft);
         SimpleContainer c = displayContainer();
         Map<Integer, Consumer<ServerPlayer>> actions = new LinkedHashMap<>();
         DuelKit kit = DuelKitRegistry.OWN_INVENTORY_ID.equals(draft.kitId)
                 ? null : manager.kits.getKitOrDefault(draft.kitId);
         String kitName = kit == null ? "Own Inventory" : kit.displayName;
+        if (draft.arenaId != null) {
+            DuelArenaSpec arenaSpec = manager.arenas.getArena(draft.arenaId);
+            if (kit != null && (arenaSpec == null || !kit.isArenaAllowed(draft.arenaId))) {
+                draft.arenaId = null;
+            }
+        }
+        int senderElo = manager.stats.getRating(sender.getUUID(), draft.kitId);
+        int targetElo = manager.stats.getRating(target.getUUID(), draft.kitId);
+        String senderBadge = manager.stats.placementBadge(sender.getUUID(), draft.kitId);
+        String targetBadge = manager.stats.placementBadge(target.getUUID(), draft.kitId);
+        String senderEloLine = "Your Elo: " + senderElo
+                + (senderBadge == null ? "" : " (" + senderBadge + ")");
+        String targetEloLine = target.getName().getString() + " Elo: " + targetElo
+                + (targetBadge == null ? "" : " (" + targetBadge + ")");
 
         c.setItem(4, item(Items.WRITABLE_BOOK, "Duel Request: " + target.getName().getString(),
                 ChatFormatting.GOLD,
                 "Kit: " + kitName,
+                senderEloLine,
+                targetEloLine,
                 "Arena: " + (draft.arenaId == null ? "Any" : manager.arenaDisplayName(draft.arenaId)),
                 "Rounds: " + (draft.bo3 ? "Best of 3" : "Single"),
                 "Item betting: " + (draft.betting ? "ON" : "OFF")));
@@ -236,6 +312,12 @@ public final class DuelGuis {
                 "Current: " + kitName, "Click to choose a kit"));
         actions.put(10, sp -> openKitSelectGui(manager, sp, id -> {
             draft.kitId = id;
+            DuelKit nextKit = DuelKitRegistry.OWN_INVENTORY_ID.equals(id)
+                    ? null : manager.kits.getKitOrDefault(id);
+            if (draft.arenaId != null && nextKit != null
+                    && !nextKit.isArenaAllowed(draft.arenaId)) {
+                draft.arenaId = null;
+            }
             renderRequestSettings(sp, target, draft);
         }));
 
@@ -263,7 +345,7 @@ public final class DuelGuis {
         c.setItem(14, item(Items.COMPASS, "Select Arena", ChatFormatting.GREEN,
                 "Current: " + (draft.arenaId == null ? "Any" : manager.arenaDisplayName(draft.arenaId)),
                 "Click to choose an arena"));
-        actions.put(14, sp -> openArenaSelectGui(manager, sp, id -> {
+        actions.put(14, sp -> openArenaSelectGui(manager, sp, draft.kitId, id -> {
             draft.arenaId = id;
             renderRequestSettings(sp, target, draft);
         }));
@@ -280,16 +362,28 @@ public final class DuelGuis {
                 || manager.parties.getParty(target.getUUID()) != null;
         boolean bettingAllowed = RelicboundMod.CONFIG == null
                 || RelicboundMod.CONFIG.duelItemBettingEnabled;
-        if (party || !bettingAllowed) draft.betting = false;
+        boolean wagerEligible = manager.meetsWagerRequirement(sender.getUUID())
+                && manager.meetsWagerRequirement(target.getUUID());
+        if (party || !bettingAllowed || !wagerEligible) draft.betting = false;
+        int senderMatches = manager.stats.getStats(sender.getUUID()) == null
+                ? 0 : manager.stats.getStats(sender.getUUID()).totalMatches();
+        int targetMatches = manager.stats.getStats(target.getUUID()) == null
+                ? 0 : manager.stats.getStats(target.getUUID()).totalMatches();
+        String bettingStatus = !bettingAllowed ? "DISABLED (server)"
+                : party ? "DISABLED (party)"
+                : !wagerEligible ? "LOCKED (" + senderMatches + "/" + DuelManager.WAGER_MIN_MATCHES
+                        + " and " + targetMatches + "/" + DuelManager.WAGER_MIN_MATCHES + " matches)"
+                : draft.betting ? "ON" : "OFF";
+        ChatFormatting bettingColor = (!bettingAllowed || party || !wagerEligible)
+                ? ChatFormatting.DARK_GRAY
+                : draft.betting ? ChatFormatting.GOLD : ChatFormatting.GRAY;
         c.setItem(21, item(draft.betting ? Items.GOLD_INGOT : Items.GOLD_NUGGET,
-                "Item Betting: " + (!bettingAllowed ? "DISABLED (server)"
-                        : party ? "DISABLED (party)" : draft.betting ? "ON" : "OFF"),
-                !bettingAllowed ? ChatFormatting.DARK_GRAY
-                        : party ? ChatFormatting.DARK_GRAY
-                        : draft.betting ? ChatFormatting.GOLD : ChatFormatting.GRAY,
+                "Item Betting: " + bettingStatus, bettingColor,
                 "Winner takes all (uses the trade-style GUI).",
                 !bettingAllowed ? "Disabled by the server configuration."
                         : party ? "Disabled while either player is in a party."
+                        : !wagerEligible ? "Both players need "
+                                + DuelManager.WAGER_MIN_MATCHES + " completed duels to wager."
                         : "Click to toggle."));
         actions.put(21, sp -> {
             if (!bettingAllowed) {
@@ -299,6 +393,13 @@ public final class DuelGuis {
             }
             if (party) {
                 sp.sendSystemMessage(Component.literal("[Duel] Item betting is disabled for party duels.")
+                        .withStyle(ChatFormatting.RED));
+                return;
+            }
+            if (!wagerEligible) {
+                sp.sendSystemMessage(Component.literal(
+                        "[Duel] Both players need at least " + DuelManager.WAGER_MIN_MATCHES
+                                + " completed duels before item betting is enabled.")
                         .withStyle(ChatFormatting.RED));
                 return;
             }
@@ -322,7 +423,8 @@ public final class DuelGuis {
             sp.closeContainer();
         });
 
-        open(sender, Component.literal("Duel Request"), c, actions, null);
+        open(sender, Component.literal("Duel Request"), c, actions,
+                () -> drafts.remove(sender.getUUID(), draft));
     }
 
     // ==================================================================
@@ -355,6 +457,9 @@ public final class DuelGuis {
             Item icon = kit == null ? Items.CHEST : iconForKit(kit);
             List<String> lore = new ArrayList<>();
             lore.add(kit == null ? "Fight with a clone of your gear." : "Kit: " + id);
+            int elo = manager.stats.getRating(player.getUUID(), id);
+            String badge = manager.stats.placementBadge(player.getUUID(), id);
+            lore.add("Elo: " + elo + (badge == null ? "" : " — " + badge));
             if (kit != null) {
                 lore.add("Characteristics: " + kit.characteristics.size());
                 lore.add("Arena specific: " + (kit.arenaSpecific ? "yes" : "no"));
@@ -387,11 +492,24 @@ public final class DuelGuis {
     }
 
     public void openArenaSelectGui(DuelManager manager, ServerPlayer player, Consumer<String> onSelect) {
+        openArenaSelectGui(manager, player, null, onSelect);
+    }
+
+    public void openArenaSelectGui(DuelManager manager, ServerPlayer player, String kitId,
+                                   Consumer<String> onSelect) {
+        DuelKit kit = kitId == null || DuelKitRegistry.OWN_INVENTORY_ID.equals(kitId)
+                ? null : manager.kits.getKit(kitId);
         SimpleContainer c = displayContainer();
         Map<Integer, Consumer<ServerPlayer>> actions = new LinkedHashMap<>();
-        List<String> ids = manager.availableArenaIds();
-        for (int i = 0; i < Math.min(45, ids.size()); i++) {
-            String id = ids.get(i);
+        List<String> allowed = new ArrayList<>();
+        for (String id : manager.availableArenaIds()) {
+            DuelArenaSpec spec = manager.arenas.getArena(id);
+            if (spec == null) continue;
+            if (kit != null && !kit.isArenaAllowed(spec.id)) continue;
+            allowed.add(id);
+        }
+        for (int i = 0; i < Math.min(45, allowed.size()); i++) {
+            String id = allowed.get(i);
             c.setItem(i, item(Items.COMPASS, manager.arenaDisplayName(id), ChatFormatting.GREEN,
                     "Arena id: " + id, "Click to select"));
             actions.put(i, sp -> {
@@ -655,7 +773,7 @@ public final class DuelGuis {
     public void openBettingGui(DuelManager manager, ServerPlayer a, ServerPlayer b,
                                String kitId, String arenaId, boolean bo3) {
         if (a == null || b == null || a.getUUID().equals(b.getUUID())) return;
-        if (a.isRemoved() || b.isRemoved()) return;
+        if (a.isRemoved() || b.isRemoved() || a.isDeadOrDying() || b.isDeadOrDying()) return;
         if (RelicboundMod.CONFIG != null && !RelicboundMod.CONFIG.duelItemBettingEnabled) {
             a.sendSystemMessage(Component.literal("[Duel] Item betting is disabled on this server.")
                     .withStyle(ChatFormatting.RED));
@@ -667,6 +785,27 @@ public final class DuelGuis {
                 || RelicboundMod.TOURNAMENTS.isParticipant(b.getUUID())) {
             a.sendSystemMessage(Component.literal(
                     "[Duel] Finish the tournament before betting.").withStyle(ChatFormatting.RED));
+            return;
+        }
+        if (!manager.meetsWagerRequirement(a.getUUID())
+                || !manager.meetsWagerRequirement(b.getUUID())) {
+            String msg = "[Duel] Both players need at least " + DuelManager.WAGER_MIN_MATCHES
+                    + " completed duels before item betting is enabled.";
+            a.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.RED));
+            b.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.RED));
+            return;
+        }
+        String aDeny = com.relicbound.util.SessionLock.canEnterExclusiveSession(
+                a, false, "a wager session");
+        if (aDeny != null) {
+            a.sendSystemMessage(Component.literal("[Duel] " + aDeny).withStyle(ChatFormatting.RED));
+            return;
+        }
+        String bDeny = com.relicbound.util.SessionLock.canEnterExclusiveSession(
+                b, false, "a wager session");
+        if (bDeny != null) {
+            b.sendSystemMessage(Component.literal("[Duel] " + bDeny).withStyle(ChatFormatting.RED));
+            a.sendSystemMessage(Component.literal("[Duel] " + bDeny).withStyle(ChatFormatting.RED));
             return;
         }
         if (BETTING_BY_PLAYER.containsKey(a.getUUID()) || BETTING_BY_PLAYER.containsKey(b.getUUID())) {
@@ -720,9 +859,36 @@ public final class DuelGuis {
 
     /** Forgets stale sessions from a previous integrated-server run. */
     public void clearSessions() {
+        clearSessions(null);
+    }
+
+    public void clearSessions(MinecraftServer server) {
+        for (BettingSession session : new ArrayList<>(BETTING_BY_ID.values())) {
+            try {
+                session.cancelAndRefund("server restart");
+            } catch (RuntimeException e) {
+                RelicboundMod.LOGGER.warn("[Duel] Failed to cancel stale betting session: {}",
+                        e.getMessage());
+            }
+        }
         drafts.clear();
         BETTING_BY_PLAYER.clear();
         BETTING_BY_ID.clear();
+        // Convert any orphaned staged wagers back to pending payouts even when
+        // clearSessions() is called without a server handle.
+        manager.vault.recoverStagedWagers(server);
+    }
+
+    /** Called from DuelManager.onPlayerDisconnect. */
+    public void onPlayerDisconnect(UUID playerId) {
+        if (playerId == null) return;
+        drafts.remove(playerId);
+        BettingSession session = BETTING_BY_PLAYER.get(playerId);
+        if (session != null) session.cancelAndRefund("disconnect");
+    }
+
+    public boolean hasActiveBetting() {
+        return !BETTING_BY_ID.isEmpty();
     }
 
     /** Refunds every open betting GUI; used on server shutdown. */
@@ -730,6 +896,7 @@ public final class DuelGuis {
         for (BettingSession session : new ArrayList<>(BETTING_BY_ID.values())) {
             session.cancelAndRefund("shutdown");
         }
+        drafts.clear();
         BETTING_BY_PLAYER.clear();
         BETTING_BY_ID.clear();
     }
@@ -784,17 +951,29 @@ public final class DuelGuis {
 
         void handleClick(DuelMenu menu, int slotId, int button, ContainerInput input, Player raw) {
             if (!(raw instanceof ServerPlayer player)) return;
+            // Check locked/started BEFORE touching either side of the menu,
+            // including bottom-inventory clicks, so a lock-in cannot be raced.
+            if (locked || started) {
+                menu.resyncIfOpen(player);
+                return;
+            }
+            if (input == ContainerInput.PICKUP_ALL
+                    || input == ContainerInput.CLONE
+                    || input == ContainerInput.QUICK_CRAFT) {
+                // Rejected on both the wager grid and the bottom inventory.
+                menu.resyncIfOpen(player);
+                return;
+            }
             if (slotId < 0 || slotId >= SIZE) {
                 if (slotId >= SIZE) {
                     menu.defaultClick(slotId, button, input, player);
+                    resetReady();
+                    refreshButtons();
+                    syncMenus();
                 } else {
                     // Outside click: cancel the implicit throw and resync.
                     menu.resyncIfOpen(player);
                 }
-                return;
-            }
-            if (locked || started) {
-                menu.resyncIfOpen(player);
                 return;
             }
             int owner = wagerOwner(slotId);
@@ -828,6 +1007,7 @@ public final class DuelGuis {
                 }
                 menu.defaultClick(slotId, button, input, player);
                 resetReady();
+                persistStagedWager();
                 refreshButtons();
                 syncMenus();
                 return;
@@ -877,6 +1057,7 @@ public final class DuelGuis {
                     if (menu.moveToPlayer(copy)) {
                         menu.getSlot(index).set(copy.isEmpty() ? ItemStack.EMPTY : copy);
                         resetReady();
+                        persistStagedWager();
                         refreshButtons();
                         syncMenus();
                         return ItemStack.EMPTY;
@@ -910,9 +1091,15 @@ public final class DuelGuis {
                 menu.getSlot(index).set(remaining);
             }
             resetReady();
+            persistStagedWager();
             refreshButtons();
             syncMenus();
             return ItemStack.EMPTY;
+        }
+
+        private void persistStagedWager() {
+            manager.vault.saveStagedWager(server, id.toString(), a.getUUID(), collect(0),
+                    b.getUUID(), collect(1));
         }
 
         void onMenuClosed(Player raw, DuelMenu menu) {
@@ -1038,6 +1225,7 @@ public final class DuelGuis {
             started = true;
             returnCursorItems();
             refundWagerItems();
+            manager.vault.clearStagedWager(server, id.toString());
             closeMenus();
             removeSession();
             broadcast(Component.literal("[Duel] Betting session " + reason
@@ -1090,14 +1278,17 @@ public final class DuelGuis {
             String matchId = UUID.randomUUID().toString();
             boolean escrowed = false;
             try {
-                escrowed = manager.vault.escrowWager(server, matchId, a.getUUID(), itemsA,
-                        b.getUUID(), itemsB);
+                // Atomically promote the persisted staging record to a real
+                // match escrow so a crash cannot both refund and pay out.
+                escrowed = manager.vault.escrowStagedWager(server, id.toString(), matchId,
+                        a.getUUID(), itemsA, b.getUUID(), itemsB);
             } catch (RuntimeException e) {
                 RelicboundMod.LOGGER.warn("[Duel] Wager escrow failed: {}", e.getMessage());
             }
             closeMenus();
             removeSession();
             if (!escrowed) {
+                manager.vault.clearStagedWager(server, id.toString());
                 refundItems(itemsA, itemsB);
                 a.sendSystemMessage(Component.literal("[Duel] Wager escrow failed; items returned.")
                         .withStyle(ChatFormatting.RED));

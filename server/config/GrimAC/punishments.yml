@@ -22,9 +22,11 @@
 #    violation count, the second is the repeat interval (0 = once).
 #  * No bans, no tempbans, no mutes. A human reviews the alert/log line and
 #    runs /grim history or Ledger before acting.
-#  * Kicks are deliberately high-VL and sustained-only. Campus Wi-Fi jitter,
+#  * Kicks are deliberately high-VL and sustained-only for protocol/placement
+#    abuse. Simulation and Reach are alert/log-only because campus Wi-Fi jitter,
 #    packet loss, Better Combat reach animations, Hang Glider movement and
 #    Waystones teleports are all expected to produce occasional flags.
+#    Fly/KillAura/BadPackets checks remain enforced.
 #  * Grim's automatic setbacks are NOT configured here. They live in
 #    config/GrimAC/config.yml (Simulation.setback-violation-threshold,
 #    max-advantage, max-ceiling) and already ship at Grim's conservative
@@ -46,7 +48,6 @@ Punishments:
     commands:
       - "15:15 [alert]"
       - "1:1 [log]"
-      - "150:50 kick %player% [Grim] sustained movement violations (%vl%) - reconnect and report if this repeats"
 
   # Knockback/explosion prediction is very ping-sensitive. Alert only.
   Knockback:
@@ -80,7 +81,8 @@ Punishments:
       - "1:1 [log]"
       - "80:40 kick %player% [Grim] sustained bad-packet violations (%vl%)"
 
-  # Reach/hitbox: high-VL only. Do not kick a first flag on a laggy client.
+  # Reach: alert/log-only. Better Combat reach bonuses and high-jitter campus
+  # clients can trip this, so never auto-kick on Reach.
   Reach:
     remove-violations-after: 300
     checks:
@@ -88,7 +90,6 @@ Punishments:
     commands:
       - "5:5 [alert]"
       - "1:1 [log]"
-      - "40:20 kick %player% [Grim] sustained reach violations (%vl%)"
 
   Hitboxes:
     remove-violations-after: 300

@@ -1,6 +1,7 @@
 package com.relicbound.duel;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -46,8 +47,12 @@ public class DuelArenaSlot {
     public String activeMatchId;
 
     public final Map<BlockPos, BlockState> preexistingBlocks = new LinkedHashMap<>();
+    /** Block-entity NBT that belonged to pre-existing world blocks. */
+    public final Map<BlockPos, CompoundTag> preexistingBlockEntities = new LinkedHashMap<>();
     /** Original non-air arena blocks, captured after the initial paste. */
     public final Map<BlockPos, BlockState> baselineBlocks = new LinkedHashMap<>();
+    /** Block-entity NBT of the baseline arena blocks. */
+    public final Map<BlockPos, CompoundTag> baselineBlockEntities = new LinkedHashMap<>();
     public final Set<BlockPos> placedBlocks = new LinkedHashSet<>();
     public final Map<BlockPos, BlockState> brokenOriginals = new LinkedHashMap<>();
     public final Set<UUID> spawnedEntities = new LinkedHashSet<>();
@@ -280,7 +285,9 @@ public class DuelArenaSlot {
         activeMatchId = null;
         clearRoundState();
         preexistingBlocks.clear();
+        preexistingBlockEntities.clear();
         baselineBlocks.clear();
+        baselineBlockEntities.clear();
         pastedStructureSignature = null;
         level = null;
     }
