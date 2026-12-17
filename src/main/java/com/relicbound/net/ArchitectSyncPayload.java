@@ -42,6 +42,13 @@ public record ArchitectSyncPayload(
             ArchitectSyncPayload::new
     );
 
+    public ArchitectSyncPayload {
+        materialId = materialId == null ? "" : materialId;
+        fillA = fillA == null ? "" : fillA;
+        fillB = fillB == null ? "" : fillB;
+        status = status == null ? "" : status;
+    }
+
     public static ArchitectSyncPayload empty() {
         return new ArchitectSyncPayload("", 0, 0, 3, 0, true, "", "", false, "");
     }

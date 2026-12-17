@@ -660,8 +660,7 @@ public class RelicboundClientMod implements ClientModInitializer {
                             }
                             Path normalized = normalizeJarPath(p);
                             Set<String> owners = pathToModIds.get(normalized);
-                            String owner = owners == null || owners.isEmpty()
-                                    ? "" : String.join(",", owners);
+                            String owner = ModCheckPayload.formatJarOwners(owners);
                             long size = Files.size(p);
                             long mtime = Files.getLastModifiedTime(p).toMillis();
                             String key = normalized.toString();
@@ -775,7 +774,7 @@ public class RelicboundClientMod implements ClientModInitializer {
                     payload.modIds().size(), payload.jarHashes().size());
         } catch (Exception e) {
             LOGGER.warn("[AntiCheat] Mod-check attempt {}/{} could not be sent: {}",
-                    modCheckAttempts, ModCheckRetryPolicy.MAX_ATTEMPTS, e.toString());
+                    modCheckAttempts, ModCheckRetryPolicy.MAX_ATTEMPTS, e.toString(), e);
         }
     }
 

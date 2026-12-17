@@ -39,6 +39,16 @@ public record RelicboundHudPayload(
             RelicboundHudPayload::new
     );
 
+    public RelicboundHudPayload {
+        eventTitle = eventTitle == null ? "" : eventTitle;
+        eventSubtitle = eventSubtitle == null ? "" : eventSubtitle;
+        relicName = relicName == null ? "" : relicName;
+        ability1Name = ability1Name == null ? "" : ability1Name;
+        ability2Name = ability2Name == null ? "" : ability2Name;
+        status = status == null ? "" : status;
+        eventKind = eventKind == null ? "" : eventKind;
+    }
+
     @Override
     public Type<? extends CustomPacketPayload> type() {
         return TYPE;
