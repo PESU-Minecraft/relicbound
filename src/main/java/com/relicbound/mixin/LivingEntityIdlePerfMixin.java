@@ -19,12 +19,13 @@ import java.util.Map;
  * Idle living-entity fast paths.
  *
  * <p>Verified MC 26.2 bytecode: {@code LivingEntity.tickEffects()} iterates
- * {@code activeEffects.keySet().iterator()} on the server (or
- * {@code activeEffects.values().iterator()} plus client particle sync on the
- * client); an empty effect map has no effects to tick or remove.
- * {@code refreshDirtyAttributes()} always iterates
- * {@code getAttributes().getAttributesToUpdate().iterator()} even when the
- * update set is empty.</p>
+ * {@code activeEffects.keySet().iterator()} on the server; on the client it
+ * iterates {@code activeEffects.values().iterator()} and additionally syncs
+ * particle data even when the effect map is empty, so the empty-map cancel is
+ * restricted to server-side entities. {@code refreshDirtyAttributes()} always
+ * iterates {@code getAttributes().getAttributesToUpdate().iterator()} even
+ * when the update set is empty (an empty set makes the trailing
+ * {@code clear()} a no-op on both sides).</p>
  *
  * <p>Priority verified from deployed bytecode: BetterEnd's
  * {@code LivingEntityMixin} (which applies Crystalite Armor and armor
@@ -45,6 +46,8 @@ public class LivingEntityIdlePerfMixin {
     @Inject(method = "tickEffects", at = @At("HEAD"), cancellable = true)
     private void relicbound$skipEmptyTickEffects(CallbackInfo ci) {
         if (RelicboundMod.CONFIG == null || !RelicboundMod.CONFIG.optimizeIdleEntityTick) return;
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (self.level().isClientSide()) return;
         if (this.activeEffects != null && this.activeEffects.isEmpty()) {
             ci.cancel();
         }
