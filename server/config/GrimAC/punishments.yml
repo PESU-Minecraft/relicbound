@@ -98,10 +98,10 @@ Punishments:
     commands:
       - "10:5 [alert]"
       - "1:1 [log]"
-      - "60:30 kick %player% [Grim] sustained hitbox violations (%vl%)"
 
-  # Misc covers placement, break, elytra, chat and vehicle checks. Alert
-  # first; only a sustained high-VL run should kick.
+  # Misc covers placement, break, elytra, chat and vehicle checks. Better
+  # Combat swings, modded bows/food (NoSlow) and the Hang Glider (Elytra)
+  # legitimately trip these, so this group is alert/log-only.
   Misc:
     remove-violations-after: 300
     checks:
@@ -119,7 +119,6 @@ Punishments:
     commands:
       - "15:10 [alert]"
       - "1:1 [log]"
-      - "120:60 kick %player% [Grim] sustained misc violations (%vl%)"
 
   # Combat aim/interact is intentionally alert-only on Day 1.
   Combat:

@@ -116,7 +116,7 @@ public class RelicboundConfig {
     // GrimAC soft compatibility. Relic movement abilities grant a short
     // server-side exemption so predictive movement does not flag the burst.
     public boolean enableGrimExemptions = true;
-    public int grimExemptionMillis = 1200;
+    public int grimExemptionMillis = 2000;
 
     /**
      * Optional outgoing Discord event webhook. Strictly inactive unless BOTH

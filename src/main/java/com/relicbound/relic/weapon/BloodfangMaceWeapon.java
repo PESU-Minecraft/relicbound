@@ -81,7 +81,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             Map.entry("vault.preimpact_ring_ticks", 7.0),
             Map.entry("vault.preimpact_ring_ground_distance", 5.0),
             Map.entry("vault.updraft_refund_fraction", 0.5),
-            Map.entry("vault.grim_exemption_millis", 1200.0),
+            Map.entry("vault.grim_exemption_millis", 2000.0),
 
             Map.entry("slam.radius", 4.5),
             Map.entry("slam.mythic_radius", 5.0),
@@ -889,6 +889,9 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                     continue;
                 }
                 Vec3 launch = computeVaultLaunch(sp, v.landingTarget, v.mythic);
+                // Exempt BEFORE the server-authored velocity/onGround change so
+                // GrimAC suppresses prediction for the launch tick itself.
+                ctx.grantGrimExemption(sp, (long) tunedI("vault.grim_exemption_millis", false));
                 sp.setDeltaMovement(launch);
                 // Start the ballistic arc in the air immediately so the first
                 // tick uses air drag (matches computeVaultLaunch's simulation).
@@ -902,7 +905,6 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                 }
                 long immunityTicks = Math.max(0L, (long) tunedI("vault.fall_immunity_ticks", false));
                 vaultFallImmunity.put(id, nowTick + immunityTicks);
-                ctx.grantGrimExemption(sp, (long) tunedI("vault.grim_exemption_millis", false));
                 ctx.watchCeilingBonk(sp, nowTick);
                 v.phase = VaultPhase.AIRBORNE;
                 v.armedUntil = nowTick + Math.max(1L, (long) tunedI("vault.armed_ticks", false));
@@ -936,6 +938,9 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                 continue;
             }
 
+            // Keep an active exemption for the whole airborne arc so long
+            // vaults off hills/cliffs never expire mid-flight.
+            ctx.grantGrimExemption(sp, 1000L);
             if (nowTick > v.armedUntil) {
                 // Timeout while airborne: drop the vault state but preserve
                 // vaultFallImmunity until it is consumed or expires naturally.
@@ -1017,6 +1022,10 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
     private void dropVault(UUID id, ServerPlayer sp) {
         vaults.remove(id);
         ctx.clearDisplacementIfOwner(id, "vault");
+        if (sp != null) {
+            // Cover the landing velocity/fall settle even on timeout/cancel.
+            ctx.grantGrimExemption(sp, 1000L);
+        }
         // Never strip fall immunity while airborne: only clear once grounded.
         if (sp != null && sp.onGround()) {
             vaultFallImmunity.remove(id);
@@ -1092,6 +1101,8 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
     // ------------------------------------------------------------------
 
     private boolean slam(ServerPlayer sp, ServerLevel sl, boolean mythic) {
+        // Cover the caster's landing tick and any velocity settle.
+        ctx.grantGrimExemption(sp, 1000L);
         double radius = tuned("slam.radius", mythic);
         double verticalInflate = tuned("slam.vertical_inflate", false);
         Vec3 impactPos = sp.position();
@@ -1155,6 +1166,10 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                 Vec3 dir = diff.lengthSqr() > 0.01
                         ? new Vec3(diff.x, 0.0, diff.z).normalize()
                         : new Vec3(0.0, 0.0, 1.0);
+                if (e instanceof ServerPlayer victimPlayer) {
+                    // Exempt PvP victims BEFORE applying the slam knockback.
+                    ctx.grantGrimExemption(victimPlayer, 1200L);
+                }
                 e.setDeltaMovement(dir.x * push, lift, dir.z * push);
                 e.hurtMarked = true;
             }

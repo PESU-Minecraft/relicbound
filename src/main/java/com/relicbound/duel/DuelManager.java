@@ -1722,6 +1722,7 @@ public final class DuelManager {
         player.removeAllEffects();
         player.clearFire();
         player.setRemainingFireTicks(0);
+        GrimExemption.grant(player);
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
     }

@@ -1023,6 +1023,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
                 activeZips.remove(zip.owner);
                 discardJavelin(zip.owner);
                 if (sp != null) {
+                    ctx.grantGrimExemption(sp, 1000L);
                     sp.setDeltaMovement(Vec3.ZERO);
                     sp.hurtMarked = true;
                 }
@@ -1036,6 +1037,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
             if (zip.ticks > cfgI("zip.max_flight_ticks", 14)) {
                 activeZips.remove(zip.owner);
                 discardJavelin(zip.owner);
+                ctx.grantGrimExemption(sp, 1000L);
                 sp.setDeltaMovement(Vec3.ZERO);
                 sp.hurtMarked = true;
                 sp.sendSystemMessage(Component.literal(brand(sp) + " — zip ran out!")
@@ -1059,6 +1061,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
             if (dist <= cfg("zip.arrival_distance", 1.5)) {
                 Vec3 dir = delta.lengthSqr() > 1.0E-6 ? delta.normalize() : Vec3.ZERO;
                 double damp = cfg("zip.arrival_damp", 0.25);
+                ctx.grantGrimExemption(sp, 1000L);
                 sp.setDeltaMovement(dir.x * damp, cfg("zip.arrival_settle", 0.12), dir.z * damp);
                 sp.hurtMarked = true;
                 activeZips.remove(zip.owner);
@@ -1099,6 +1102,7 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
         activeZips.remove(zip.owner);
         ctx.discardEntity(zip.javelin.display);
         javelins.remove(zip.owner);
+        ctx.grantGrimExemption(sp, 1000L);
         sp.setDeltaMovement(Vec3.ZERO);
         sp.hurtMarked = true;
         sp.resetFallDistance();

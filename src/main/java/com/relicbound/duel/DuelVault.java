@@ -190,6 +190,7 @@ public class DuelVault {
     }
 
     private static void resetTransientState(ServerPlayer player) {
+        GrimExemption.grant(player);
         player.clearFire();
         player.setRemainingFireTicks(0);
         player.resetFallDistance();

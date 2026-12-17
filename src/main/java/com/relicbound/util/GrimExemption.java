@@ -78,6 +78,16 @@ public final class GrimExemption {
     private static Method isExemptUser;
     private static Field grimPlayerUser;
     private static Field disableGrimField;
+    /**
+     * Optional GrimAC 2.3.75 prediction-state hooks. Bound separately from the
+     * core {@code disableGrim} hook so a future rename degrades to a plain
+     * exemption instead of disabling the entire bridge.
+     */
+    private static Field grimPlayerCheckManager;
+    private static Method sendTransactionMethod;
+    private static Class<?> offsetHandlerClass;
+    private static Method checkManagerGet;
+    private static Field offsetHandlerAdvantageGained;
 
     private record ExemptionState(long generation,
                                   long deadlineNanos,
@@ -150,6 +160,13 @@ public final class GrimExemption {
                 // before we ever touched this player.
                 return;
             }
+
+            // GrimAC 2.3.75 keeps running OffsetHandler.onPredictionComplete
+            // while disableGrim is true, accumulating advantageGained up to
+            // maxCeiling (4.0). Clear that burst BEFORE/while exempt and open
+            // a fresh transaction boundary whenever checking is active, so an
+            // exemption can never exit into a setback/violation storm.
+            resetPredictionState(grimPlayer);
 
             long remainingRequested = requestedDeadline - now;
             if (sameGrimPlayer && existing.deadlineNanos() - now >= remainingRequested) {
@@ -288,8 +305,45 @@ public final class GrimExemption {
             // Never touch a different/reconnected GrimPlayer that reused the UUID.
             if (current != state.grimPlayer()) return;
             disableGrimField.setBoolean(current, state.previousDisableGrim());
+            if (!state.previousDisableGrim()) {
+                // Drop offsets accumulated while disableGrim was true and
+                // start GrimAC with a clean transaction boundary.
+                resetPredictionState(current);
+            }
         } catch (Throwable ignored) {
             // Player may have disconnected or GrimAC reloaded; nothing to clear.
+        }
+    }
+
+    /**
+     * Clears GrimAC's accumulated prediction offset and, when the player is
+     * being actively checked again, sends a fresh transaction. Reflection is
+     * intentionally defensive: any GrimAC internal rename simply skips this
+     * secondary cleanup.
+     */
+    static void resetPredictionState(Object grimPlayer) {
+        if (grimPlayer == null) return;
+        try {
+            if (offsetHandlerClass != null && offsetHandlerAdvantageGained != null
+                    && grimPlayerCheckManager != null && checkManagerGet != null) {
+                Object checkManager = grimPlayerCheckManager.get(grimPlayer);
+                if (checkManager != null) {
+                    Object offsetHandler = checkManagerGet.invoke(checkManager, offsetHandlerClass);
+                    if (offsetHandler != null) {
+                        offsetHandlerAdvantageGained.setDouble(offsetHandler, 0.0);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // GrimAC internals changed; never let cleanup break an ability.
+        }
+        try {
+            if (disableGrimField != null && !disableGrimField.getBoolean(grimPlayer)
+                    && sendTransactionMethod != null) {
+                sendTransactionMethod.invoke(grimPlayer);
+            }
+        } catch (Throwable ignored) {
+            // Transaction send is best-effort.
         }
     }
 
@@ -313,6 +367,27 @@ public final class GrimExemption {
                         GrimExemption.class.getClassLoader());
                 grimPlayerUser = grimPlayerClass.getField("user");
                 disableGrimField = grimPlayerClass.getField("disableGrim");
+                try {
+                    grimPlayerCheckManager = grimPlayerClass.getField("checkManager");
+                    Class<?> checkManagerClass = Class.forName(
+                            "ac.grim.grimac.manager.CheckManager", false,
+                            GrimExemption.class.getClassLoader());
+                    checkManagerGet = checkManagerClass.getMethod("get", Class.class);
+                    offsetHandlerClass = Class.forName(
+                            "ac.grim.grimac.checks.impl.prediction.OffsetHandler", false,
+                            GrimExemption.class.getClassLoader());
+                    offsetHandlerAdvantageGained =
+                            offsetHandlerClass.getDeclaredField("advantageGained");
+                    offsetHandlerAdvantageGained.setAccessible(true);
+                    sendTransactionMethod = grimPlayerClass.getMethod("sendTransaction");
+                } catch (Throwable ignored) {
+                    // Optional prediction-state cleanup hooks unavailable.
+                    grimPlayerCheckManager = null;
+                    checkManagerGet = null;
+                    offsetHandlerClass = null;
+                    offsetHandlerAdvantageGained = null;
+                    sendTransactionMethod = null;
+                }
                 bound = true;
             } catch (Throwable t) {
                 bound = false;

@@ -63,14 +63,14 @@
       "forward_range": 6.5,
       "mythic_forward_range": 7.5,
       "behind_offset": 1.3,
-      "grim_exemption_millis": 350,
+      "grim_exemption_millis": 1000,
       "cast_interrupt_mute_millis": 3000,
       "sanctuary_penalty_seconds": 2
     },
     "snapback": {
       "marker_ticks": 80,
       "recast_ticks": 2,
-      "grim_exemption_millis": 350,
+      "grim_exemption_millis": 1000,
       "cut_scar_ticks": 60,
       "cut_scar_width": 1.0,
       "cut_scar_damage": 1.0,
@@ -111,7 +111,7 @@
       "preimpact_ring_ticks": 7,
       "preimpact_ring_ground_distance": 5.0,
       "updraft_refund_fraction": 0.5,
-      "grim_exemption_millis": 1200
+      "grim_exemption_millis": 2000
     },
     "slam": {
       "radius": 4.5,

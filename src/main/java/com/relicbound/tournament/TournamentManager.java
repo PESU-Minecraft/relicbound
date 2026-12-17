@@ -128,6 +128,7 @@ public class TournamentManager {
         void restore(ServerPlayer p, MinecraftServer server) {
             // Drop any fire/freeze/fall/velocity and container state from the
             // match before teleporting back to the saved position.
+            GrimExemption.grant(p);
             p.clearFire();
             p.setRemainingFireTicks(0);
             p.resetFallDistance();
@@ -1981,6 +1982,7 @@ public class TournamentManager {
                 BlockPos center = buildPlotCenters.get(p.getUUID());
                 if (center == null) continue;
                 p.setGameMode(GameType.CREATIVE);
+                GrimExemption.grant(p);
                 p.teleportTo(overworld, center.getX() + 0.5, center.getY() + 1.5, center.getZ() + 0.5,
                         Set.of(), 0, 0, false);
                 p.sendSystemMessage(Component.literal("[Build] Theme: '" + buildTheme + "'")
@@ -2742,6 +2744,7 @@ public class TournamentManager {
             resetTransientState(p);
             BlockPos center = buildPlotCenters.get(p.getUUID());
             if (center != null) {
+                GrimExemption.grant(p);
                 p.teleportTo(server.overworld(), center.getX() + 0.5, center.getY() + 1.5, center.getZ() + 0.5,
                         Set.of(), 0, 0, false);
             }
@@ -2755,6 +2758,7 @@ public class TournamentManager {
         // FIGHT! is announced, even if an unguarded damage path slips through.
         if (isPvpMode() && isFighterFrozen(p.getUUID())) {
             p.setHealth(p.getMaxHealth());
+            GrimExemption.grant(p);
             p.setDeltaMovement(Vec3.ZERO);
             return true;
         }
@@ -2801,6 +2805,7 @@ public class TournamentManager {
             resetTransientState(p);
             BlockPos center = buildPlotCenters.get(p.getUUID());
             if (center != null) {
+                GrimExemption.grant(p);
                 p.teleportTo(server.overworld(), center.getX() + 0.5, center.getY() + 1.5, center.getZ() + 0.5,
                         Set.of(), 0, 0, false);
             }
@@ -2930,6 +2935,7 @@ public class TournamentManager {
             if (entry.getKey().equals(soloPvpBotUuid)) continue;
             ServerPlayer p = server.getPlayerList().getPlayer(entry.getKey());
             if (p == null) continue;
+            GrimExemption.grant(p);
             p.setDeltaMovement(Vec3.ZERO);
             p.resetFallDistance();
             Vec3 anchor = entry.getValue();
@@ -3347,6 +3353,7 @@ public class TournamentManager {
         p.setHealth(p.getMaxHealth());
         p.getFoodData().setFoodLevel(20);
         p.getFoodData().setSaturation(5.0f);
+        GrimExemption.grant(p);
         p.teleportTo(level, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5,
                 Set.of(), yaw, 0.0f, false);
         p.resetFallDistance();
@@ -3544,6 +3551,7 @@ public class TournamentManager {
             y = arenaSpawn != null ? arenaSpawn.getY() + 0.5 : box.minY + 1.0;
         }
         y = Math.min(y, box.maxY - 0.5);
+        GrimExemption.grant(p);
         p.teleportTo(level, x, y, z, Set.of(), p.getYRot(), p.getXRot(), false);
         p.setDeltaMovement(Vec3.ZERO);
         p.resetFallDistance();
@@ -3569,6 +3577,7 @@ public class TournamentManager {
         BlockPos spot = findSafeSpawnNear(level,
                 new BlockPos((int) Math.floor(x), p.blockPosition().getY(), (int) Math.floor(z)),
                 (int) Math.floor(x), p.blockPosition().getY(), (int) Math.floor(z));
+        GrimExemption.grant(p);
         p.teleportTo(level, spot.getX() + 0.5, spot.getY() + 0.5, spot.getZ() + 0.5,
                 Set.of(), p.getYRot(), p.getXRot(), false);
         p.sendSystemMessage(Component.literal(
@@ -3609,6 +3618,7 @@ public class TournamentManager {
     }
 
     private static void resetTransientState(ServerPlayer p) {
+        GrimExemption.grant(p);
         p.clearFire();
         p.setRemainingFireTicks(0);
         p.resetFallDistance();
@@ -4310,6 +4320,7 @@ public class TournamentManager {
             if (dest == null) dest = server.overworld();
             BlockPos pos = BlockPos.containing(verify.x(), verify.y(), verify.z());
             dest.getChunkAt(pos);
+            GrimExemption.grant(p);
             if (p.level().dimension().equals(dest.dimension())) {
                 dest.getChunkSource().move(p);
                 p.connection.teleport(verify.x(), verify.y(), verify.z(),

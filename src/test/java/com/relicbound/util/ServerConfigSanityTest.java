@@ -105,7 +105,7 @@ class ServerConfigSanityTest {
     void grimPunishmentsNeverKickForSimulationOrReach() throws Exception {
         Map<String, List<String>> commands = parseGrimPunishments(
                 Files.readAllLines(Path.of("server/config/GrimAC/punishments.yml")));
-        for (String group : List.of("Simulation", "Reach")) {
+        for (String group : List.of("Simulation", "Reach", "Hitboxes", "Misc")) {
             List<String> groupCommands = commands.get(group);
             assertNotNull(groupCommands, "GrimAC punishments must define " + group);
             assertFalse(groupCommands.isEmpty(), group + " must have alert/log commands");

@@ -76,6 +76,8 @@ class RelicTuningDefaultsTest {
         assertEquals(3.5, RelicTuning.w("phantom_blade").d("shadow_strike.bonus_damage"));
         assertEquals(4.0, RelicTuning.w("phantom_blade").d("shadow_strike.bonus_damage", true));
         assertEquals(1500, RelicTuning.w("phantom_blade").i("shadow_strike.primed_millis"));
+        assertEquals(1000, RelicTuning.w("phantom_blade").i("blink.grim_exemption_millis"));
+        assertEquals(1000, RelicTuning.w("phantom_blade").i("snapback.grim_exemption_millis"));
         assertEquals(80, RelicTuning.w("phantom_blade").i("snapback.marker_ticks"));
         assertEquals(2, RelicTuning.w("phantom_blade").i("snapback.recast_ticks"));
         assertEquals(60, RelicTuning.w("phantom_blade").i("snapback.cut_scar_ticks"));
@@ -105,6 +107,7 @@ class RelicTuningDefaultsTest {
         assertEquals(2.0, RelicTuning.w("bloodfang_mace").d("spam_fall_cap"));
         assertEquals(3, RelicTuning.w("bloodfang_mace").i("cinder.base_hits"));
         assertEquals(3, RelicTuning.w("bloodfang_mace").i("cinder.base_hits", true));
+        assertEquals(2000, RelicTuning.w("bloodfang_mace").i("vault.grim_exemption_millis"));
         assertEquals(6, RelicTuning.w("bloodfang_mace").i("cinder.fuse_blast_ticks"));
         assertEquals(4.0, RelicTuning.w("bloodfang_mace").d("cinder.damage"));
         assertEquals(4.5, RelicTuning.w("bloodfang_mace").d("cinder.damage", true));

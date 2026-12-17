@@ -43,6 +43,9 @@ class RelicboundMixinPluginTest {
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimItemConversionGuardMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
                 "com.relicbound.mixin.GrimItemConversionGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimFabricConversionProxyMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "com.relicbound.mixin.GrimFabricConversionProxyMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
                 "PacketEventsInventoryReencodeGuardMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
@@ -204,6 +207,7 @@ class RelicboundMixinPluginTest {
                     "KitEditItemPickupMixin",
                     "ContainerThrowLockdownMixin",
                     "GrimItemConversionGuardMixin",
+                    "GrimFabricConversionProxyMixin",
                     "PacketEventsInventoryReencodeGuardMixin",
                     "ParkourMobBlockMixin",
                     "RecipeManagerCacheMixin",

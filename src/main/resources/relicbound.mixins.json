@@ -11,6 +11,7 @@
     "GrimPacketEventsGuardMixin",
     "PacketEventsEncoderGuardMixin",
     "GrimItemConversionGuardMixin",
+    "GrimFabricConversionProxyMixin",
     "PacketEventsInventoryReencodeGuardMixin",
     "KitEditItemPickupMixin",
     "ProgressionSuppressionMixin",

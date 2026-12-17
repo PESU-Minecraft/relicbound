@@ -634,6 +634,9 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                 pull = new Vec3(pull.x, 0, pull.z);
                 if (pull.lengthSqr() > 1.0E-4) {
                     pull = pull.normalize().scale(tune("returning.pull_horizontal", 0.35));
+                    if (e instanceof ServerPlayer victimPlayer) {
+                        ctx.grantGrimExemption(victimPlayer, 1200L);
+                    }
                     e.setDeltaMovement(pull.x, tune("returning.pull_lift", 0.10), pull.z);
                     e.hurtMarked = true;
                 }

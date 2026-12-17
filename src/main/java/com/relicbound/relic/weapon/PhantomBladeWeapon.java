@@ -666,7 +666,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
         }
 
         float yaw = yawToward(dest, target.position());
-        ctx.grantGrimExemption(sp, tuneI("blink.grim_exemption_millis", 350, 350, cast.mythic));
+        ctx.grantGrimExemption(sp, tuneI("blink.grim_exemption_millis", 1000, 1000, cast.mythic));
         ctx.markDisplacement(sp, sl, "phantom");
         ctx.teleport(sp, sl, dest, yaw, 0.0f);
         spawnBlinkParticles(sl, cast.castOrigin, dest);
@@ -701,7 +701,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
             refuseSanctuary(sp, cast.mythic);
             return;
         }
-        ctx.grantGrimExemption(sp, tuneI("blink.grim_exemption_millis", 350, 350, cast.mythic));
+        ctx.grantGrimExemption(sp, tuneI("blink.grim_exemption_millis", 1000, 1000, cast.mythic));
         ctx.markDisplacement(sp, sl, "phantom");
         ctx.teleport(sp, sl, dest, cast.casterYaw, cast.casterPitch);
         spawnBlinkParticles(sl, cast.castOrigin, dest);
@@ -884,7 +884,7 @@ public final class PhantomBladeWeapon implements RelicWeaponHandler {
             refuseSanctuary(sp, state.mythic);
             return;
         }
-        ctx.grantGrimExemption(sp, tuneI("snapback.grim_exemption_millis", 350, 350, state.mythic));
+        ctx.grantGrimExemption(sp, tuneI("snapback.grim_exemption_millis", 1000, 1000, state.mythic));
         ctx.markDisplacement(sp, sl, "phantom");
         ctx.teleport(sp, sl, dest, sp.getYRot(), sp.getXRot());
         spawnBlinkParticles(sl, state.from, dest);

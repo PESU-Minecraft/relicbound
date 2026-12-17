@@ -406,11 +406,11 @@ public final class DuelMatch {
         p.clearFire();
         p.setRemainingFireTicks(0);
         p.resetFallDistance();
+        GrimExemption.grant(p);
         p.setDeltaMovement(Vec3.ZERO);
         p.setHealth(p.getMaxHealth());
         p.setGameMode(GameType.SPECTATOR);
         Vec3 point = spectatorPoint();
-        GrimExemption.grant(p);
         p.teleportTo(level(), point.x, point.y, point.z, Set.of(), 0f, 0f, false);
     }
 
@@ -452,6 +452,7 @@ public final class DuelMatch {
         p.clearFire();
         p.setRemainingFireTicks(0);
         p.resetFallDistance();
+        GrimExemption.grant(p);
         p.setDeltaMovement(Vec3.ZERO);
         p.setTicksFrozen(0);
         p.removeAllEffects();
@@ -934,6 +935,7 @@ public final class DuelMatch {
     private void freeze(Fighter fighter) {
         ServerPlayer p = online(fighter);
         if (p == null) return;
+        GrimExemption.grant(p);
         p.setDeltaMovement(Vec3.ZERO);
         p.resetFallDistance();
         if (p.position().distanceToSqr(fighter.spawn) > 0.25) {
@@ -945,6 +947,7 @@ public final class DuelMatch {
     private void freezeInPlace(Fighter fighter) {
         ServerPlayer p = online(fighter);
         if (p == null) return;
+        GrimExemption.grant(p);
         p.setDeltaMovement(Vec3.ZERO);
         p.resetFallDistance();
     }

@@ -768,6 +768,7 @@ public final class RelicWeaponContext {
     }
 
     public void teleport(ServerPlayer sp, ServerLevel sl, Vec3 pos, float yaw, float pitch) {
+        GrimExemption.grant(sp);
         sp.teleportTo(sl, pos.x, pos.y, pos.z, Set.of(), yaw, pitch, false);
         sp.setDeltaMovement(Vec3.ZERO);
         sp.hurtMarked = true;

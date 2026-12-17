@@ -1910,11 +1910,13 @@ public class RelicTestRangeManager {
         player.removeAllEffects();
         player.clearFire();
         player.setRemainingFireTicks(0);
+        GrimExemption.grant(player);
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
     }
 
     private static void resetTransient(ServerPlayer player) {
+        GrimExemption.grant(player);
         player.clearFire();
         player.setRemainingFireTicks(0);
         player.resetFallDistance();

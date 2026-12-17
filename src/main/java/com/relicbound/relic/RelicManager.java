@@ -2393,6 +2393,12 @@ public class RelicManager {
         // bypasses the passive path) could still stack Mace smash damage.
         ItemStack mainHand = sp.getMainHandItem();
         if (mainHand.is(RelicboundItems.BLOODFANG_MACE) || mainHand.is(RelicboundItems.MYTHIC_BLACKHAND)) {
+            // Vanilla MaceItem.hurtEnemy resets the attacker's Y velocity to
+            // +0.01 and postHurtEnemy clears fall distance; exempt the falling
+            // smash BEFORE vanilla mutates movement so GrimAC does not flag it.
+            if (!sp.onGround() || sp.fallDistance > 1.0f) {
+                GrimExemption.grantForMillis(sp, 1000L);
+            }
             float fallCap = (float) BLOODFANG.d("fall_cap");
             if (sp.fallDistance > fallCap) sp.fallDistance = fallCap;
             if (sp.getAttackStrengthScale(0.5f) < (float) GLOBAL.d("melee_attack_strength_gate")
@@ -2517,7 +2523,7 @@ public class RelicManager {
         // its window, and the Zephyr dash owns it for the next 1.5s.
         if (weapons.isDisplacementLocked(sp, sl)) return;
         if (!checkCooldown(sp, RelicType.ZEPHYR_BOOTS.ability1CooldownKey, RelicType.ZEPHYR_BOOTS.ability1CooldownSec())) return;
-        GrimExemption.grant(sp);
+        GrimExemption.grantForMillis(sp, Math.max(RelicboundMod.CONFIG.grimExemptionMillis, 2000L));
         Vec3 look = sp.getLookAngle().normalize().scale(ZEPHYR.d("dash.speed"));
         sp.setDeltaMovement(look.x, Math.max(ZEPHYR.d("dash.min_up"), look.y + ZEPHYR.d("dash.up_bonus")), look.z);
         sp.hurtMarked = true;
@@ -3999,7 +4005,7 @@ public class RelicManager {
         } else {
             weapons.context().clearDisplacementIfOwner(sp.getUUID(), "vault");
         }
-        GrimExemption.grant(sp);
+        GrimExemption.grantForMillis(sp, Math.max(RelicboundMod.CONFIG.grimExemptionMillis, 2000L));
         sp.setDeltaMovement(0, ZEPHYR.d("updraft.velocity"), 0);
         sp.hurtMarked = true;
         sp.resetFallDistance();

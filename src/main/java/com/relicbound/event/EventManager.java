@@ -7,6 +7,7 @@ import com.relicbound.net.RelicboundHudPayload;
 import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.ContentTargets;
 import com.relicbound.util.DiscordEventWebhook;
+import com.relicbound.util.GrimExemption;
 import com.relicbound.util.JsonSaveQueue;
 import com.relicbound.util.OpacPartyCompat;
 import com.relicbound.util.SessionLock;
@@ -766,6 +767,7 @@ public class EventManager {
             double len = Math.sqrt(dx * dx + dz * dz);
             double nx = len < 0.001 ? 0.0 : dx / len;
             double nz = len < 0.001 ? 1.0 : dz / len;
+            GrimExemption.grantForMillis(p, 1200L);
             p.push(nx * 1.15, 0.45, nz * 1.15);
             p.hurtMarked = true;
         }
@@ -871,6 +873,7 @@ public class EventManager {
             if (Math.abs(p.getY() - cy) > 2.0) continue;
             if (!hasLineOfSight(level, p, cx, cy + 1.0, cz)) continue;
             p.hurtServer(level, level.damageSources().magic(), 6.0f);
+            GrimExemption.grantForMillis(p, 1200L);
             p.push(dx * 0.12, 0.3, dz * 0.12);
             p.hurtMarked = true;
         }

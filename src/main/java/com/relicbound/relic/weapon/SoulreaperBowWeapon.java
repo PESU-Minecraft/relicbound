@@ -1146,6 +1146,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
                 if (push.lengthSqr() < 1.0E-4) push = new Vec3(0, 0, 1);
             }
             push = push.normalize();
+            if (e instanceof ServerPlayer victimPlayer) {
+                ctx.grantGrimExemption(victimPlayer, 1200L);
+            }
             e.setDeltaMovement(push.x * repulsePushHorizontal(),
                     repulsePushLift(), push.z * repulsePushHorizontal());
             e.hurtMarked = true;
