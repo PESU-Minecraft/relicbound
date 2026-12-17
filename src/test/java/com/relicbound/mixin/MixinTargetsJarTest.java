@@ -120,6 +120,48 @@ class MixinTargetsJarTest {
     }
 
     @Test
+    void thirdPartyPerfPseudoMixinsTargetShippedModClasses() throws IOException {
+        Assumptions.assumeTrue(Files.isDirectory(MODS_DIR), "server/mods is not present");
+        Map<String, String> expectedTargets = new LinkedHashMap<>();
+        expectedTargets.put("FarmersDelightBasketPerfMixin",
+                "vectorwing.farmersdelight.common.block.entity.BasketBlockEntity");
+        expectedTargets.put("TomsStorageBeaconPerfMixin",
+                "com.tom.storagemod.block.entity.StorageTerminalBlockEntity");
+        expectedTargets.put("TravelersBackpackOcelotPerfMixin",
+                "com.tiviacz.travelersbackpack.common.BackpackAbilities");
+
+        List<MixinTarget> targeted = scanMixinSources();
+        for (Map.Entry<String, String> entry : expectedTargets.entrySet()) {
+            MixinTarget mixin = targeted.stream()
+                    .filter(candidate -> candidate.mixin().equals(entry.getKey()))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError(
+                            "missing @Mixin(targets=...) source for " + entry.getKey()));
+            assertEquals(List.of(entry.getValue()), mixin.targets(),
+                    entry.getKey() + " must target " + entry.getValue()
+                            + " (BasketBlockEntity / StorageTerminalBlockEntity / BackpackAbilities)");
+            assertTrue(mixin.source().contains("@Pseudo"),
+                    entry.getKey() + " must remain @Pseudo");
+        }
+
+        Set<String> shippedClasses = new LinkedHashSet<>();
+        try (var jars = Files.list(MODS_DIR)) {
+            List<Path> jarFiles = jars.filter(path -> path.toString().endsWith(".jar"))
+                    .sorted().toList();
+            for (Path jar : jarFiles) {
+                try (InputStream in = Files.newInputStream(jar)) {
+                    indexJarStream(in, shippedClasses, 0);
+                }
+            }
+        }
+        for (Map.Entry<String, String> entry : expectedTargets.entrySet()) {
+            String internal = entry.getValue().replace('.', '/') + ".class";
+            assertTrue(shippedClasses.contains(internal),
+                    entry.getKey() + " target class missing from server/mods jars: " + internal);
+        }
+    }
+
+    @Test
     void everyStringTargetClassExistsInShippedModJars() throws IOException {
         Assumptions.assumeTrue(Files.isDirectory(MODS_DIR), "server/mods is not present");
         List<MixinTarget> targeted = scanMixinSources();

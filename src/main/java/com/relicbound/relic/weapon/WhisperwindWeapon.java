@@ -648,8 +648,8 @@ public final class WhisperwindWeapon implements RelicWeaponHandler {
                 && ctx.canUseRelic(sp);
         PlayerRuntime rt = runtimes.get(sp.getUUID());
         if (!holding) {
-            if (rt != null) resetMomentum(sp, rt);
-            else removeMomentumModifier(sp);
+            if (rt == null) return;
+            resetMomentum(sp, rt);
             return;
         }
         rt = runtime(sp);

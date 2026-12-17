@@ -62,8 +62,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 
 /**
  * Soulreaper Bow: full-draw Soul Marks, shooter-owned point-blank Soul Repulse,
@@ -1019,18 +1019,27 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         }
     }
 
-    private static double readArrowBaseDamage(AbstractArrow arrow) {
-        if (arrow == null) return 2.0;
+    private static final VarHandle ARROW_BASE_DAMAGE = resolveArrowBaseDamage();
+
+    private static VarHandle resolveArrowBaseDamage() {
         try {
-            for (Field field : AbstractArrow.class.getDeclaredFields()) {
-                if (Modifier.isStatic(field.getModifiers()) || field.getType() != double.class) {
-                    continue;
-                }
-                field.setAccessible(true);
-                return field.getDouble(arrow);
-            }
+            return MethodHandles.privateLookupIn(AbstractArrow.class, MethodHandles.lookup())
+                    .findVarHandle(AbstractArrow.class, "baseDamage", double.class);
         } catch (Throwable ignored) {
             // Reflection-free fallback: vanilla arrows default to 2.0.
+            return null;
+        }
+    }
+
+    private static double readArrowBaseDamage(AbstractArrow arrow) {
+        if (arrow == null) return 2.0;
+        VarHandle handle = ARROW_BASE_DAMAGE;
+        if (handle != null) {
+            try {
+                return (double) handle.get(arrow);
+            } catch (Throwable ignored) {
+                // Fallback below.
+            }
         }
         return 2.0;
     }

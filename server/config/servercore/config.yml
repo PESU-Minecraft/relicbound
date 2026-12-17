@@ -1,6 +1,8 @@
 # ServerCore — main config (Relicbound S4)
 # File location: config/servercore/config.yml
-# Most values reload with /servercore reload.
+# ServerCore 1.5.19 schema (verified from the 1.5.19+26.2 jar): this single
+# config.yml carries features, dynamic, breeding-cap, mob-spawning, commands
+# and activation-range. Most values reload with /servercore reload.
 
 features:
   # Keep vanilla enderpearl behaviour; do not change chunk loading semantics.
@@ -18,12 +20,162 @@ features:
   # Item merge radius: 0.5 blocks (sensible default, lower entity churn).
   item-merge-radius: 0.5
 
+  # Zero-gameplay-compromise default: keep full villager AI, restocking and
+  # iron farms. This throttle remains available as an opt-in.
   lobotomize-villagers:
     enabled: false
     tick-interval: 20
 
 dynamic:
-  # Let ServerCore trim dynamic settings when the server is overloaded.
-  enabled: true
-  # Aim for 35 ms average tick time; leave headroom under the 50 ms tick budget.
+  # Zero-gameplay-compromise default: disable runtime MSPT trimming so
+  # ServerCore never lowers simulation-distance, view-distance,
+  # chunk-tick-distance or mobcap-percentage under load.
+  enabled: false
+  # Inert while enabled is false; kept as the documented 35 ms target
+  # (leaves headroom under the 50 ms tick budget) for opt-in use.
   target-mspt: 35
+  # Schema verified from servercore-fabric-1.5.19+26.2.jar:
+  # DynamicConfig.defaultValues() is @ConfKey("default-values") and maps
+  # DynamicSetting enum keys via Enum.name() (uppercase underscores).
+  # CHUNK_TICK_DISTANCE defaults to 10 in the mod, which would clamp mob
+  # spawning/ticking to 10 chunks despite simulation-distance=12; pin it
+  # to 12 so chunk-tick distance matches simulation-distance. MOBCAP_PERCENTAGE
+  # is pinned to vanilla 100%. Do not add SIMULATION_DISTANCE / VIEW_DISTANCE
+  # here: the mod warns that would override server.properties 12/12 values.
+  default-values:
+    CHUNK_TICK_DISTANCE: 12
+    MOBCAP_PERCENTAGE: 100
+
+breeding-cap:
+  # Zero-gameplay-compromise default: no artificial mob breeding cap.
+  # The limits below remain ready as an opt-in throttle.
+  enabled: false
+  villagers:
+    limit: 32
+    range: 64
+    unlimited-height: false
+  happy-ghasts:
+    limit: 16
+    range: 64
+    unlimited-height: false
+  animals:
+    limit: 32
+    range: 32
+    unlimited-height: false
+
+activation-range:
+  # Zero-gameplay-compromise default: full entity ticking across the whole
+  # 12-chunk simulation distance. The conservative boss/GrimAC-safe ranges
+  # below (monsters 32, raiders 48, animals 16, misc 16) stay ready as an
+  # opt-in throttle.
+  enabled: false
+  tick-new-entities: true
+  use-vertical-range: false
+  skip-non-immune: false
+  villager-tick-panic: true
+  villager-work-immunity-after: 20
+  villager-work-immunity-for: 20
+  # Vanilla defaults (hopper_minecart, ghast, warden) plus every Relicbound
+  # boss from data/relicbound/tags/entity_type/bosses.json and the vanilla
+  # bosses, so Boss Raids and dungeon bosses never stall.
+  excluded-entity-types:
+    - minecraft:hopper_minecart
+    - minecraft:ghast
+    - minecraft:warden
+    - minecraft:wither
+    - minecraft:ender_dragon
+    - minecraft:elder_guardian
+    - graveyard:nightmare
+    - graveyard:corrupted_vindicator
+    - graveyard:revenant
+    - graveyard:reaper
+    - graveyard:lich
+    - mutantmonsters:mutant_zombie
+    - mutantmonsters:mutant_skeleton
+    - mutantmonsters:mutant_creeper
+    - mutantmonsters:mutant_enderman
+  default-activation-type:
+    activation-range: 16
+    tick-interval: 20
+    wakeup-interval: -1
+    extra-height-up: false
+    extra-height-down: false
+  custom-activation-types:
+    - name: raider
+      activation-range: 48
+      tick-interval: 20
+      wakeup-interval: 20
+      extra-height-up: true
+      extra-height-down: false
+      entity-matcher:
+        - "typeof:raider"
+    - name: water
+      activation-range: 16
+      tick-interval: 20
+      wakeup-interval: 60
+      extra-height-up: false
+      extra-height-down: false
+      entity-matcher:
+        - "typeof:water_animal"
+    - name: villager
+      activation-range: 16
+      tick-interval: 20
+      wakeup-interval: 30
+      extra-height-up: false
+      extra-height-down: false
+      entity-matcher:
+        - "typeof:villager"
+    - name: zombie
+      activation-range: 16
+      tick-interval: 20
+      wakeup-interval: 20
+      extra-height-up: true
+      extra-height-down: false
+      entity-matcher:
+        - "minecraft:zombie"
+        - "minecraft:husk"
+    - name: monster-below
+      activation-range: 32
+      tick-interval: 20
+      wakeup-interval: 20
+      extra-height-up: true
+      extra-height-down: true
+      entity-matcher:
+        - "minecraft:creeper"
+        - "minecraft:slime"
+        - "minecraft:magma_cube"
+        - "minecraft:hoglin"
+    - name: flying-monster
+      activation-range: 48
+      tick-interval: 20
+      wakeup-interval: 20
+      extra-height-up: true
+      extra-height-down: false
+      entity-matcher:
+        - "minecraft:ghast"
+        - "minecraft:phantom"
+    - name: monster
+      activation-range: 32
+      tick-interval: 20
+      wakeup-interval: 20
+      extra-height-up: true
+      extra-height-down: false
+      entity-matcher:
+        - "typeof:monster"
+    - name: animal
+      activation-range: 16
+      tick-interval: 20
+      wakeup-interval: 60
+      extra-height-up: false
+      extra-height-down: false
+      entity-matcher:
+        - "typeof:animal"
+        - "typeof:ambient"
+    - name: creature
+      activation-range: 24
+      tick-interval: 20
+      wakeup-interval: 30
+      extra-height-up: false
+      extra-height-down: false
+      entity-matcher:
+        - "typeof:mob"

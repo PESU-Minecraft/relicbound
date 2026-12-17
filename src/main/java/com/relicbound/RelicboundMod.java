@@ -710,6 +710,8 @@ public class RelicboundMod implements ModInitializer {
             TOURNAMENTS.restoreVaultOnJoin(server, handler.player);
             DUELS.onPlayerJoin(server, handler.player);
             TEST_RANGE.onPlayerJoin(server, handler.player);
+            RELICS.onPlayerJoin(handler.player);
+            EVENTS.onPlayerJoin(handler.player);
             EVENTS.restoreBlackoutTeamOnJoin(handler.player);
             modCheckLastSeenMillis.remove(handler.player.getUUID());
             modCheckLastAckMillis.remove(handler.player.getUUID());

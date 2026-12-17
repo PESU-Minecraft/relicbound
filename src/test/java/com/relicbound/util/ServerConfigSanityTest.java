@@ -3,8 +3,11 @@ package com.relicbound.util;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.relicbound.config.RelicboundConfig;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -28,6 +31,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * punishments, grave exclusions and OPAC default player flags).
  */
 class ServerConfigSanityTest {
+    private static final List<String> ZERO_COMPROMISE_FLAGS = List.of(
+            "enableRecipeLookupCache",
+            "enableVanillaMoveExemption",
+            "optimizeArmorStands",
+            "optimizeBrainSensors",
+            "optimizeGroundedArrows",
+            "optimizeGoalSelector",
+            "optimizeEntityTracking",
+            "optimizeEntityBlockEffects",
+            "coalesceNetworkFlushes",
+            "optimizeBrainBehaviors",
+            "optimizeIdleEntityTick");
+
+    @TempDir
+    Path tempDir;
 
     @Test
     void serverPropertiesUsesWoverWorldType() throws Exception {
@@ -165,6 +183,351 @@ class ServerConfigSanityTest {
         }
     }
 
+    @Test
+    void serverPropertiesPinsZeroCompromiseSettings() throws Exception {
+        Map<String, String> props = readProperties(Path.of("server/server.properties"));
+        assertEquals("false", props.get("sync-chunk-writes"),
+                "sync-chunk-writes must be false");
+        assertEquals("lz4", props.get("region-file-compression"),
+                "region-file-compression must be lz4");
+        assertEquals("wover\\:normal", props.get("level-type"),
+                "level-type must stay wover\\:normal");
+        assertEquals("12", props.get("simulation-distance"),
+                "simulation-distance must be 12");
+        assertEquals("12", props.get("view-distance"),
+                "view-distance must be 12 (>= simulation-distance)");
+        assertEquals("1000000", props.get("max-chained-neighbor-updates"),
+                "max-chained-neighbor-updates must stay at vanilla 1000000");
+        assertEquals("100", props.get("max-players"),
+                "max-players must match the pesumc.top 100-player capacity");
+        assertEquals("60", props.get("pause-when-empty-seconds"),
+                "pause-when-empty-seconds must stay 60");
+    }
+
+    @Test
+    void systemdServiceUsesZgcFlagsForProductionHost() throws Exception {
+        List<String> activeLines = new ArrayList<>();
+        for (String line : Files.readAllLines(Path.of("server/pesu-mc-s4.service"))) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
+            activeLines.add(line);
+        }
+        String active = String.join("\n", activeLines);
+        assertTrue(active.contains("-XX:+UseZGC"),
+                "systemd service must use Java 25 Generational ZGC");
+        assertTrue(active.contains("-XX:SoftMaxHeapSize=14G"),
+                "systemd service must set -XX:SoftMaxHeapSize=14G");
+        assertTrue(active.contains("-XX:+UseCompactObjectHeaders"),
+                "systemd service must enable Compact Object Headers");
+        assertTrue(active.contains("-XX:+UseTransparentHugePages"),
+                "systemd service must enable Transparent Huge Pages");
+        assertTrue(active.contains("-XX:+AlwaysPreTouch"),
+                "systemd service must enable AlwaysPreTouch");
+        assertTrue(active.contains("-XX:ConcGCThreads=2"),
+                "systemd service must cap ZGC concurrent threads at 2");
+        assertTrue(active.contains("Environment=MALLOC_ARENA_MAX=2"),
+                "systemd service must cap MALLOC_ARENA_MAX at 2");
+        assertFalse(active.contains("-XX:+ZGenerational"),
+                "systemd service must not use the removed legacy ZGenerational flag");
+        Matcher heap = Pattern.compile("-Xms([0-9]+[GgMm])\\s+-Xmx([0-9]+[GgMm])").matcher(active);
+        assertTrue(heap.find(), "systemd service must set both -Xms and -Xmx");
+        assertEquals(heap.group(1), heap.group(2),
+                "systemd service must use equal -Xms and -Xmx (expected 16G/16G)");
+        assertEquals("16G", heap.group(1), "systemd service heap must be 16G");
+    }
+
+    @Test
+    void serverCoreConfigUsesZeroGameplayCompromiseDefaults() throws Exception {
+        Path configPath = Path.of("server/config/servercore/config.yml");
+        List<String> lines = Files.readAllLines(configPath);
+        Map<String, String> scalars = readYamlScalars(lines);
+        assertEquals("false", scalars.get("features.lobotomize-villagers.enabled"),
+                "ServerCore villager lobotomy must be disabled by default");
+        assertEquals("false", scalars.get("breeding-cap.enabled"),
+                "ServerCore breeding-cap must be disabled by default");
+        assertEquals("false", scalars.get("activation-range.enabled"),
+                "ServerCore activation-range must be disabled by default");
+        assertEquals("300", scalars.get("features.autosave-interval-seconds"),
+                "ServerCore autosave interval must stay 300 seconds");
+        assertEquals("false", scalars.get("dynamic.enabled"),
+                "ServerCore dynamic MSPT trimming must be disabled for zero gameplay compromise");
+        assertEquals("35", scalars.get("dynamic.target-mspt"),
+                "ServerCore dynamic target MSPT baseline must stay 35");
+        assertEquals("12", scalars.get("dynamic.default-values.CHUNK_TICK_DISTANCE"),
+                "ServerCore chunk-tick distance must match simulation-distance=12");
+        assertEquals("100", scalars.get("dynamic.default-values.MOBCAP_PERCENTAGE"),
+                "ServerCore mobcap percentage must stay at vanilla 100%");
+
+        Set<String> excluded = readYamlList(lines, "excluded-entity-types");
+        JsonArray bossValues = JsonParser.parseString(Files.readString(
+                        Path.of("src/main/resources/data/relicbound/tags/entity_type/bosses.json")))
+                .getAsJsonObject().getAsJsonArray("values");
+        assertNotNull(bossValues, "bosses.json must contain a values array");
+        List<String> bossIds = new ArrayList<>();
+        for (var element : bossValues) {
+            if (element.isJsonPrimitive()) {
+                bossIds.add(element.getAsString());
+            } else if (element.isJsonObject() && element.getAsJsonObject().has("id")) {
+                bossIds.add(element.getAsJsonObject().get("id").getAsString());
+            }
+        }
+        assertFalse(bossIds.isEmpty(), "bosses.json must list boss entity ids");
+        for (String bossId : bossIds) {
+            assertTrue(excluded.contains(bossId),
+                    "ServerCore activation-range excluded-entity-types missing boss " + bossId
+                            + ", got " + excluded);
+        }
+
+        Map<String, String> optimizations = readYamlScalars(
+                Files.readAllLines(Path.of("server/config/servercore/optimizations.yml")));
+        assertEquals("false", optimizations.get("fast-biome-lookups"),
+                "ServerCore fast-biome-lookups must be false for vanilla biome parity");
+        assertEquals("true", optimizations.get("reduce-sync-loads"),
+                "ServerCore reduce-sync-loads must stay true");
+        assertEquals("true", optimizations.get("cache-ticking-chunks"),
+                "ServerCore cache-ticking-chunks must stay true");
+    }
+
+    @Test
+    void entityViewDistanceAndRecipeCooldownConfigsAreSafe() throws Exception {
+        JsonObject view = JsonParser.parseString(Files.readString(
+                        Path.of("server/config/entity-view-distance.json")))
+                .getAsJsonObject();
+        assertEquals("disabled", view.get("mode").getAsString(),
+                "entity-view-distance must be disabled by default");
+        JsonObject distances = view.getAsJsonObject("entityViewDistance");
+        assertNotNull(distances, "entity-view-distance must define entityViewDistance");
+        assertFalse(distances.has("minecraft:player"),
+                "entity-view-distance must not restrict minecraft:player tracking");
+
+        Map<String, String> recipeCooldown = readTomlScalars(
+                Path.of("server/config/recipecooldown.toml"));
+        assertEquals("true", recipeCooldown.get("enabled"),
+                "RecipeCooldown must be enabled");
+    }
+
+    @Test
+    void relicboundConfigEnablesAllElevenZeroCompromiseFlags() throws Exception {
+        JsonObject config = JsonParser.parseString(Files.readString(
+                        Path.of("server/config/relicbound.json"))).getAsJsonObject();
+        for (String flag : ZERO_COMPROMISE_FLAGS) {
+            assertTrue(config.has(flag), "server/config/relicbound.json missing " + flag);
+            assertTrue(config.get(flag).getAsBoolean(), flag + " must be true");
+        }
+    }
+
+    @Test
+    void relicboundConfigDisablesDelayedGameplayThrottlesByDefault() throws Exception {
+        JsonObject config = JsonParser.parseString(Files.readString(
+                        Path.of("server/config/relicbound.json"))).getAsJsonObject();
+        for (String flag : List.of("optimizePathfindingBackoff", "optimizeThirdPartyTickHogs")) {
+            assertTrue(config.has(flag), "server/config/relicbound.json missing " + flag);
+            assertFalse(config.get(flag).getAsBoolean(), flag + " must be false by default");
+        }
+    }
+
+    @Test
+    void relicboundConfigJavaDefaultsMatchZeroCompromiseSettings() throws Exception {
+        Class<?> impl = Class.forName("net.fabricmc.loader.impl.FabricLoaderImpl");
+        Object loader = impl.getField("INSTANCE").get(null);
+        Field configDir = impl.getDeclaredField("configDir");
+        configDir.setAccessible(true);
+        if (configDir.get(loader) == null) {
+            configDir.set(loader, tempDir);
+        }
+        RelicboundConfig defaults = new RelicboundConfig();
+        assertTrue(defaults.enableRecipeLookupCache);
+        assertTrue(defaults.enableVanillaMoveExemption);
+        assertTrue(defaults.optimizeArmorStands);
+        assertTrue(defaults.optimizeBrainSensors);
+        assertTrue(defaults.optimizeGroundedArrows);
+        assertTrue(defaults.optimizeGoalSelector);
+        assertTrue(defaults.optimizeEntityTracking);
+        assertTrue(defaults.optimizeEntityBlockEffects);
+        assertTrue(defaults.coalesceNetworkFlushes);
+        assertTrue(defaults.optimizeBrainBehaviors);
+        assertTrue(defaults.optimizeIdleEntityTick);
+        assertFalse(defaults.optimizePathfindingBackoff,
+                "optimizePathfindingBackoff must default to false");
+        assertFalse(defaults.optimizeThirdPartyTickHogs,
+                "optimizeThirdPartyTickHogs must default to false");
+    }
+
+    @Test
+    void ledgerConfigBatchesAndBlacklistsAmbientSourcesAndParkour() throws Exception {
+        Path file = Path.of("server/config/ledger.toml");
+        assertTrue(Files.isRegularFile(file), "server/config/ledger.toml must exist");
+        Map<String, String> values = readTomlScalars(file);
+        assertEquals("4000", values.get("batchSize"), "ledger batchSize must be 4000");
+        assertEquals("40", values.get("batchDelay"), "ledger batchDelay must be 40");
+        assertEquals("30", values.get("autoPurgeDays"), "ledger autoPurgeDays must be 30");
+        String sources = values.get("sourceBlacklist");
+        assertNotNull(sources, "ledger sourceBlacklist must be present");
+        assertTrue(sources.contains("\"decay\""),
+                "ledger sourceBlacklist must include decay, got " + sources);
+        assertFalse(sources.contains("\"player\""),
+                "ledger sourceBlacklist must never include player, got " + sources);
+        assertFalse(sources.contains("\"explosion\""),
+                "ledger sourceBlacklist must never include explosion, got " + sources);
+        String worlds = values.get("worldBlacklist");
+        assertNotNull(worlds, "ledger worldBlacklist must be present");
+        assertTrue(worlds.contains("\"relicbound:parkour\""),
+                "ledger worldBlacklist must include relicbound:parkour, got " + worlds);
+    }
+
+    @Test
+    void tomsStorageConfigUsesVanillaScanAndHopperDefaults() throws Exception {
+        Path file = Path.of("server/config/toms_storage.json");
+        assertTrue(Files.isRegularFile(file), "server/config/toms_storage.json must exist");
+        JsonObject config = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        assertEquals(16, config.get("invConnectorScanRange").getAsInt(),
+                "toms_storage invConnectorScanRange must be 16");
+        assertFalse(config.get("onlyTrims").getAsBoolean(),
+                "toms_storage onlyTrims must be false");
+        assertFalse(config.get("runMultithreaded").getAsBoolean(),
+                "toms_storage runMultithreaded must be false");
+        assertEquals(10, config.get("basicHopperCooldown").getAsInt(),
+                "toms_storage basicHopperCooldown must be 10");
+    }
+
+    @Test
+    void travelersBackpackConfigRestoresMagnetAndRefillTickRates() throws Exception {
+        Path file = Path.of("server/config/travelersbackpack-server.toml");
+        assertTrue(Files.isRegularFile(file),
+                "server/config/travelersbackpack-server.toml must exist");
+        Map<String, String> scoped = readTomlScopedScalars(file);
+        assertEquals("10",
+                scoped.get("server.backpackUpgrades.magnetUpgradeSettings.tickRate"),
+                "travelersbackpack magnet tickRate must be 10");
+        assertEquals("5",
+                scoped.get("server.backpackUpgrades.refillUpgradeSettings.tickRate"),
+                "travelersbackpack refill tickRate must be 5");
+    }
+
+    @Test
+    void grimConfigDisablesConsoleAlertsAndUpdateChecks() throws Exception {
+        Path file = Path.of("server/config/GrimAC/config.yml");
+        assertTrue(Files.isRegularFile(file),
+                "server/config/GrimAC/config.yml must exist");
+        Map<String, String> scalars = readYamlScalars(Files.readAllLines(file));
+        assertEquals("false", scalars.get("alerts.print-to-console"),
+                "GrimAC alerts.print-to-console must be false");
+        assertEquals("false", scalars.get("verbose.print-to-console"),
+                "GrimAC verbose.print-to-console must be false");
+        assertEquals("false", scalars.get("check-for-updates"),
+                "GrimAC check-for-updates must be false");
+    }
+
+    @Test
+    void opacServerConfigKeepsTwentyTickAutosave() throws Exception {
+        Path file = Path.of("server/config/openpartiesandclaims-server.toml");
+        assertTrue(Files.isRegularFile(file),
+                "server/config/openpartiesandclaims-server.toml must exist");
+        Map<String, String> scoped = readTomlScopedScalars(file);
+        assertEquals("20", scoped.get("serverConfig.autosaveInterval"),
+                "OPAC serverConfig autosaveInterval must be 20");
+    }
+
+    @Test
+    void easyAuthExtendedConfigPinsNatSafeLimitsAndStrictSecurity() throws Exception {
+        Map<String, String> conf = readTomlScalars(
+                Path.of("server/config/EasyAuth/extended.conf"));
+        assertEquals("110", conf.get("max-concurrent-sessions-per-ip"),
+                "EasyAuth max-concurrent-sessions-per-ip must be 110 (headroom above max-players=100)");
+        assertEquals("250", conf.get("max-accounts-per-ip"),
+                "EasyAuth max-accounts-per-ip must be 250 for campus NAT");
+        assertEquals("false", conf.get("allow-all-packets"),
+                "EasyAuth allow-all-packets must stay false");
+        assertEquals("6", conf.get("min-password-length"),
+                "EasyAuth min-password-length must stay 6");
+    }
+
+    @Test
+    void modsManifestContainsAllNineServerPerfJarsAndExcludesOfflineChunkyJasione()
+            throws Exception {
+        List<String> files = new ArrayList<>();
+        for (String line : Files.readAllLines(Path.of("server/mods-manifest.tsv"))) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            int tab = trimmed.indexOf('\t');
+            if (tab > 0) files.add(trimmed.substring(0, tab).toLowerCase(java.util.Locale.ROOT));
+        }
+        for (String expected : List.of(
+                "achievementoptimizer",
+                "structure_layout_optimizer",
+                "resourcefulconfig",
+                "entity-view-distance",
+                "crashexploitfixer",
+                "recipecooldown",
+                "quick-pack",
+                "disconnect-packet-fix",
+                "railoptimization")) {
+            assertTrue(files.stream().anyMatch(name -> name.contains(expected)),
+                    "mods-manifest.tsv missing server perf jar matching '" + expected + "'");
+        }
+        assertFalse(files.stream().anyMatch(name -> name.contains("chunky-offline")),
+                "mods-manifest.tsv must not contain chunky-offline");
+        assertFalse(files.stream().anyMatch(name -> name.contains("jasione")),
+                "mods-manifest.tsv must not contain jasione");
+    }
+
+    private static Map<String, String> readYamlScalars(List<String> lines) {
+        Map<String, String> out = new LinkedHashMap<>();
+        List<String> keys = new ArrayList<>();
+        List<Integer> indents = new ArrayList<>();
+        for (String line : lines) {
+            if (line.isBlank()) continue;
+            String trimmed = line.trim();
+            if (trimmed.startsWith("#") || trimmed.startsWith("- ") || trimmed.equals("-")) continue;
+            int indent = line.length() - line.stripLeading().length();
+            int colon = trimmed.indexOf(':');
+            if (colon <= 0) continue;
+            String key = trimmed.substring(0, colon).trim();
+            String value = trimmed.substring(colon + 1).trim();
+            int comment = value.indexOf(" #");
+            if (comment >= 0) value = value.substring(0, comment).trim();
+            while (!indents.isEmpty() && indents.get(indents.size() - 1) >= indent) {
+                indents.remove(indents.size() - 1);
+                keys.remove(keys.size() - 1);
+            }
+            if (value.isEmpty()) {
+                keys.add(key);
+                indents.add(indent);
+            } else {
+                String path = keys.isEmpty() ? key : String.join(".", keys) + "." + key;
+                out.put(path, value);
+            }
+        }
+        return out;
+    }
+
+    private static Set<String> readYamlList(List<String> lines, String listKey) {
+        Set<String> out = new LinkedHashSet<>();
+        boolean inList = false;
+        int keyIndent = -1;
+        for (String line : lines) {
+            if (line.isBlank()) continue;
+            String trimmed = line.trim();
+            if (trimmed.startsWith("#")) continue;
+            int indent = line.length() - line.stripLeading().length();
+            if (!inList) {
+                if (trimmed.equals(listKey + ":")) {
+                    inList = true;
+                    keyIndent = indent;
+                }
+                continue;
+            }
+            if (indent <= keyIndent) break;
+            if (trimmed.startsWith("- ")) {
+                String value = trimmed.substring(2).trim();
+                int comment = value.indexOf(" #");
+                if (comment >= 0) value = value.substring(0, comment).trim();
+                out.add(value);
+            }
+        }
+        return out;
+    }
+
     private static Map<String, String> readProperties(Path path) throws Exception {
         Map<String, String> out = new HashMap<>();
         for (String line : Files.readAllLines(path)) {
@@ -190,6 +553,29 @@ class ServerConfigSanityTest {
             if (hash >= 0) value = value.substring(0, hash).trim();
             if (value.endsWith(",")) value = value.substring(0, value.length() - 1).trim();
             out.put(key, value);
+        }
+        return out;
+    }
+
+    /** Parses simple TOML scalars with their section prefix (section.key). */
+    private static Map<String, String> readTomlScopedScalars(Path path) throws Exception {
+        Map<String, String> out = new LinkedHashMap<>();
+        String section = "";
+        for (String line : Files.readAllLines(path)) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                section = trimmed.substring(1, trimmed.length() - 1).trim();
+                continue;
+            }
+            int eq = trimmed.indexOf('=');
+            if (eq <= 0) continue;
+            String key = trimmed.substring(0, eq).trim();
+            String value = trimmed.substring(eq + 1).trim();
+            int hash = value.indexOf(" #");
+            if (hash >= 0) value = value.substring(0, hash).trim();
+            if (value.endsWith(",")) value = value.substring(0, value.length() - 1).trim();
+            out.put(section.isEmpty() ? key : section + "." + key, value);
         }
         return out;
     }

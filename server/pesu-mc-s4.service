@@ -1,6 +1,57 @@
 # ===========================================================================
 #  PESU MC S4 — production systemd unit template (Minecraft 26.2 / Fabric)
 #
+#  Target host: pesumc.top on Google Cloud C4D (`c4d-highmem-8`):
+#    8 vCPUs (AMD Turin EPYC 9B, 4 physical Zen 5 cores / 8 SMT threads),
+#    64 GB DDR5 RAM, Crafty Controller management, 100 max players,
+#    view-distance=12 / simulation-distance=12 (zero gameplay compromise).
+#
+#  Java 25 Generational ZGC heap sizing:
+#    -Xms16G -Xmx16G -XX:SoftMaxHeapSize=14G leaves roughly 48 GB of the
+#    64 GB host for the Linux LZ4 world page cache, Crafty Controller,
+#    SQLite/H2 (EasyAuth, LuckPerms, Ledger) and the OS. Java 25 runs
+#    Generational ZGC automatically with -XX:+UseZGC; do NOT add the removed
+#    legacy -XX:+ZGenerational flag.
+#
+#  Burst scaling for sustained 80-100 concurrent players with heavy
+#  exploration:
+#    -Xms20G -Xmx20G -XX:SoftMaxHeapSize=18G
+#  Smaller dev/staging hosts:
+#    -Xms6G -Xmx6G    (small staging host with mods)
+#    -Xms8G -Xmx8G    (dev / 12 GB host)
+#  Keep -Xms == -Xmx for predictable GC and scale SoftMaxHeapSize with it.
+#
+#  Linux shmem THP tip for ZGC (harmless fallback if not enabled):
+#    echo advise | sudo tee /sys/kernel/mm/transparent_hugepage/shmem_enabled
+#
+#  Fallback >=12G Aikar G1GC flag block if an admin ever prefers G1GC over
+#  ZGC (remove the ZGC flags and keep -XX:+UseCompactObjectHeaders,
+#  -Djava.awt.headless=true, -Dterminal.jline=false, -jar ... nogui):
+#    -Xms16G -Xmx16G
+#    -XX:+UseG1GC
+#    -XX:+ParallelRefProcEnabled
+#    -XX:MaxGCPauseMillis=200
+#    -XX:+UnlockExperimentalVMOptions
+#    -XX:+DisableExplicitGC
+#    -XX:+AlwaysPreTouch
+#    -XX:+UseTransparentHugePages
+#    -XX:G1NewSizePercent=40
+#    -XX:G1MaxNewSizePercent=50
+#    -XX:G1HeapRegionSize=16M
+#    -XX:G1ReservePercent=15
+#    -XX:G1HeapWastePercent=5
+#    -XX:G1MixedGCCountTarget=4
+#    -XX:InitiatingHeapOccupancyPercent=20
+#    -XX:G1MixedGCLiveThresholdPercent=90
+#    -XX:G1RSetUpdatingPauseTimePercent=5
+#    -XX:SurvivorRatio=32
+#    -XX:ParallelGCThreads=6
+#    -XX:ConcGCThreads=2
+#    -XX:+PerfDisableSharedMem
+#    -XX:MaxTenuringThreshold=1
+#    -Dusing.aikars.flags=https://mcflags.emc.gs
+#    -Daikars.new.flags=true
+#
 #  Install:
 #    sudo install -m 0644 server/pesu-mc-s4.service \
 #         /etc/systemd/system/pesu-mc-s4.service
@@ -25,14 +76,8 @@
 #  RCON is deliberately disabled in server.properties; do not enable it just
 #  for systemd unless you firewall port 25575 and set a strong rcon.password.
 #
-#  Memory: -Xms6G -Xmx10G is sized for 20 players plus the world-gen mods.
-#  CHANGE BOTH NUMBERS together on a smaller/larger host (keep Xms == Xmx
-#  for predictable GC, and leave 2-4 GB for the OS/page cache). The JVM
-#  flags below are the Aikar G1GC set for Minecraft servers; they are safe
-#  on Java 25. For Generational ZGC instead, replace the G1 block with:
-#    -XX:+UseZGC -XX:+ZGenerational -XX:+AlwaysPreTouch
-#  (ZGC is available on Java 25; keep -Xms == -Xmx and expect slightly
-#  different pause behaviour under very large heaps).
+#  -XX:+UseCompactObjectHeaders (JEP 519, production-ready in Java 25)
+#  reduces object-header size for lower heap use and better cache locality.
 # ===========================================================================
 
 [Unit]
@@ -61,28 +106,27 @@ SyslogIdentifier=pesu-mc-s4
 StandardInput=null
 
 Environment=JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
+# Cap glibc allocator arenas to reduce native RSS fragmentation from
+# Netty/chunk-worker threads. Roll back if profiling shows an RSS regression.
+Environment=MALLOC_ARENA_MAX=2
+# -XX:+UseTransparentHugePages pairs with AlwaysPreTouch for 2M large heap
+# pages (enable shmem THP with the `echo advise` tip above for ZGC on Linux);
+# roll it back if profiling shows an RSS regression.
+#
+# 8-vCPU thread budget: 1 Minecraft main tick thread + C2ME's 4 physical-core
+# workers (auto-detected from OSHI physical cores) + 2 ZGC concurrent threads
+# + 1 Netty/Ledger/OS thread. -XX:ConcGCThreads=2 prevents ZGC concurrent
+# workers from starving the main tick thread or C2ME on 4 physical Zen 5 cores.
 ExecStart=/usr/bin/java \
-    -Xms6G -Xmx10G \
-    -XX:+UseG1GC \
-    -XX:+ParallelRefProcEnabled \
-    -XX:MaxGCPauseMillis=200 \
-    -XX:+UnlockExperimentalVMOptions \
-    -XX:+DisableExplicitGC \
+    -Xms16G -Xmx16G \
+    -XX:SoftMaxHeapSize=14G \
+    -XX:+UseZGC \
+    -XX:+UseCompactObjectHeaders \
     -XX:+AlwaysPreTouch \
-    -XX:G1NewSizePercent=30 \
-    -XX:G1MaxNewSizePercent=40 \
-    -XX:G1HeapRegionSize=8M \
-    -XX:G1ReservePercent=20 \
-    -XX:G1HeapWastePercent=5 \
-    -XX:G1MixedGCCountTarget=4 \
-    -XX:InitiatingHeapOccupancyPercent=15 \
-    -XX:G1MixedGCLiveThresholdPercent=90 \
-    -XX:G1RSetUpdatingPauseTimePercent=5 \
-    -XX:SurvivorRatio=32 \
+    -XX:+UseTransparentHugePages \
+    -XX:+DisableExplicitGC \
     -XX:+PerfDisableSharedMem \
-    -XX:MaxTenuringThreshold=1 \
-    -Dusing.aikars.flags=https://mcflags.emc.gs \
-    -Daikars.new.flags=true \
+    -XX:ConcGCThreads=2 \
     -Djava.awt.headless=true \
     -Dterminal.jline=false \
     -jar fabric-server-launch.jar nogui

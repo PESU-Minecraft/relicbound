@@ -224,6 +224,30 @@ public class RelicboundConfig {
     public java.util.List<String> parkourCheckpoints = java.util.List.of();
     public String parkourFinish = "";
 
+    // Server-side performance fast paths. Each flag defaults to true so an
+    // operator can opt out of any individual path if a modded recipe, goal or
+    // entity needs the vanilla code path.
+    public boolean enableRecipeLookupCache = true;
+    public boolean enableVanillaMoveExemption = true;
+    public boolean optimizeArmorStands = true;
+    public boolean optimizeBrainSensors = true;
+    public boolean optimizeGroundedArrows = true;
+    public boolean optimizeGoalSelector = true;
+
+    // Additional perf fast paths for entity tracking, block effects, networking,
+    // pathfinding, brain behaviors, idle tick allocations and third-party ticks.
+    // Zero-gameplay-compromise defaults: the 11 parity-safe flags above and
+    // below stay true, while pathfinding backoff and third-party tick throttles
+    // are opt-in only (false) so obstructed paths and basket/beacon/ocelot
+    // interactions never incur artificial delays.
+    public boolean optimizeEntityTracking = true;
+    public boolean optimizeEntityBlockEffects = true;
+    public boolean coalesceNetworkFlushes = true;
+    public boolean optimizePathfindingBackoff = false;
+    public boolean optimizeBrainBehaviors = true;
+    public boolean optimizeIdleEntityTick = true;
+    public boolean optimizeThirdPartyTickHogs = false;
+
     // Build Challenge plot structure (one cropped Build Battle plot).
     // Defaults to the open, lighted procedural glass plots so competitors can
     // see (and fly around) each other's builds while voting instead of being

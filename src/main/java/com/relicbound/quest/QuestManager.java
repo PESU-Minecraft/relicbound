@@ -387,6 +387,11 @@ public class QuestManager {
     private boolean dirty = false;
     private LocalDate cachedDailyDay;
     private List<QuestDef> cachedDailies = List.of();
+    /** Immutable catalogue snapshot for one server-local daily date. */
+    private record QuestCatalog(LocalDate day, List<QuestDef> allQuests,
+                                Map<String, QuestDef> byId) {
+    }
+    private volatile QuestCatalog questCatalog;
 
     /** dimension + block pos -> placement timestamp, bounded by TTL and size. */
     private final Map<String, Long> recentlyPlaced = new LinkedHashMap<>();
@@ -408,6 +413,7 @@ public class QuestManager {
         lastContentProbe.clear();
         cachedDailyDay = null;
         cachedDailies = List.of();
+        invalidateQuestCache();
         // Never merge a failed/partial read into a previous world's data.
         data.clear();
         loadFromPath(questPath(server), msg -> RelicboundMod.LOGGER.warn(msg));
@@ -611,20 +617,42 @@ public class QuestManager {
         return available.isEmpty() ? category : available;
     }
 
+    private void invalidateQuestCache() {
+        questCatalog = null;
+    }
+
+    private QuestCatalog questCatalog() {
+        LocalDate today = currentDailyDate();
+        QuestCatalog cached = questCatalog;
+        if (cached != null && today.equals(cached.day())) return cached;
+        synchronized (this) {
+            today = currentDailyDate();
+            cached = questCatalog;
+            if (cached != null && today.equals(cached.day())) return cached;
+            List<QuestDef> out = new ArrayList<>(GUIDE);
+            out.addAll(BASE_QUESTS.subList(0, 5));       // Ch 1
+            out.addAll(BASE_QUESTS.subList(5, 10));      // Ch 2
+            out.addAll(BASE_QUESTS.subList(10, 15));     // Ch 3 milestones
+            out.addAll(EYE_HINTS);                        // Ch 3 hints
+            out.addAll(BASE_QUESTS.subList(15, 19));     // Ch 4
+            out.addAll(BASE_QUESTS.subList(19, 24));     // Ch 5
+            out.addAll(dailyDefs());                      // Today's 3 dailies
+            out.addAll(STREAK_QUESTS);                    // Streak milestones
+            // Hide new pack-content objectives when their mod is absent; never
+            // hard-depend on an external mod for the quest book to render.
+            out.removeIf(q -> !isQuestAvailable(q.id));
+            List<QuestDef> snapshot = List.copyOf(out);
+            Map<String, QuestDef> byId = new HashMap<>(snapshot.size() * 2);
+            for (QuestDef quest : snapshot) byId.put(quest.id, quest);
+            QuestCatalog next = new QuestCatalog(today, snapshot,
+                    Collections.unmodifiableMap(byId));
+            questCatalog = next;
+            return next;
+        }
+    }
+
     private List<QuestDef> allQuests() {
-        List<QuestDef> out = new ArrayList<>(GUIDE);
-        out.addAll(BASE_QUESTS.subList(0, 5));       // Ch 1
-        out.addAll(BASE_QUESTS.subList(5, 10));      // Ch 2
-        out.addAll(BASE_QUESTS.subList(10, 15));     // Ch 3 milestones
-        out.addAll(EYE_HINTS);                        // Ch 3 hints
-        out.addAll(BASE_QUESTS.subList(15, 19));     // Ch 4
-        out.addAll(BASE_QUESTS.subList(19, 24));     // Ch 5
-        out.addAll(dailyDefs());                      // Today's 3 dailies
-        out.addAll(STREAK_QUESTS);                    // Streak milestones
-        // Hide new pack-content objectives when their mod is absent; never
-        // hard-depend on an external mod for the quest book to render.
-        out.removeIf(q -> !isQuestAvailable(q.id));
-        return out;
+        return questCatalog().allQuests();
     }
 
     /** True unless a new pack-content quest is missing its soft dependency. */
@@ -814,15 +842,25 @@ public class QuestManager {
      * Unknown/absent content is a no-op, so no mod is a hard dependency.
      */
     private void probeModdedContent(ServerPlayer p) {
+        PlayerQuestData d = of(p);
+        boolean needBiome = questNeedsProgress(d, "c5_betterend")
+                || questNeedsProgress(d, "d_biome1");
+        boolean needStructure = questNeedsProgress(d, "c2_ruins")
+                || questNeedsProgress(d, "d_structure1");
+        if (!needBiome && !needStructure) return;
+
         var level = p.level();
         BlockPos pos = p.blockPosition();
-        String biomeId = level.getBiome(pos).unwrapKey()
-                .map(key -> key.identifier().toString()).orElse("");
-        if (ContentTargets.isBetterEndBiome(biomeId)) setProgress(p, "c5_betterend", 1);
-        if (ContentTargets.isModdedBiomeNamespace(ContentTargets.namespace(biomeId))) {
-            setProgress(p, "d_biome1", 1);
+        if (needBiome) {
+            String biomeId = level.getBiome(pos).unwrapKey()
+                    .map(key -> key.identifier().toString()).orElse("");
+            if (ContentTargets.isBetterEndBiome(biomeId)) setProgress(p, "c5_betterend", 1);
+            if (ContentTargets.isModdedBiomeNamespace(ContentTargets.namespace(biomeId))) {
+                setProgress(p, "d_biome1", 1);
+            }
         }
 
+        if (!needStructure) return;
         String probe = level.dimension().identifier() + "|"
                 + (pos.getX() >> 4) + "|" + (pos.getY() >> 5) + "|" + (pos.getZ() >> 4);
         UUID uuid = p.getUUID();
@@ -839,6 +877,13 @@ public class QuestManager {
             setProgress(p, "c2_ruins", 1);
             setProgress(p, "d_structure1", 1);
         }
+    }
+
+    private boolean questNeedsProgress(PlayerQuestData d, String questId) {
+        QuestDef def = find(questId);
+        if (def == null || def.infoOnly()) return false;
+        if (d.claimed.contains(questId)) return false;
+        return d.progress.getOrDefault(questId, 0) < def.target();
     }
 
     /**
@@ -1669,7 +1714,7 @@ public class QuestManager {
     }
 
     private QuestDef find(String id) {
-        for (QuestDef q : allQuests()) if (q.id.equals(id)) return q;
-        return null;
+        if (id == null) return null;
+        return questCatalog().byId().get(id);
     }
 }

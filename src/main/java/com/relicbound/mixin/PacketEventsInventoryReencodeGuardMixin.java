@@ -26,6 +26,11 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * forward the untouched vanilla bytes, which is exactly what the client needs.
  * Real packet cancellation (e.g. GrimAC's {@code CancelPacketException}) is
  * handled before this point and is never affected.</p>
+ *
+ * <p>All event/wrapper access is delegated to
+ * {@link GrimPacketEventsGuardRules}, whose {@code ClassValue<MethodHandle>}
+ * caches keep this {@code @Pseudo} mixin free of compile-time PacketEvents
+ * types while avoiding per-packet reflection.</p>
  */
 @Pseudo
 @Mixin(targets = "com.github.retrooper.packetevents.util.PacketEventsImplHelper", remap = false)

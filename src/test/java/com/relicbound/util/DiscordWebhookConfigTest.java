@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.relicbound.config.RelicboundConfig;
 import com.relicbound.event.EventManager;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,6 +26,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DiscordWebhookConfigTest {
     @TempDir
     Path tempDir;
+
+    @BeforeAll
+    static void bootstrapMinecraft() {
+        // RelicboundMod's static managers touch block/sound registries; plain
+        // JUnit has no Minecraft bootstrap, so initialize it once first.
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+    }
 
     /**
      * RelicboundConfig resolves its config path through FabricLoader during

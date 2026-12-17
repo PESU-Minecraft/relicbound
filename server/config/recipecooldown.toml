@@ -1,0 +1,7 @@
+# RecipeCooldown — server-side recipe-book spam protection (Relicbound S4)
+# File location: config/recipecooldown.toml
+# Schema verified from RecipeCooldown 1.1.0+26.2 (kaleido ReflectiveConfig):
+# enabled: Boolean = true, cooldownMs: Long = 50
+
+enabled = true
+cooldownMs = 50

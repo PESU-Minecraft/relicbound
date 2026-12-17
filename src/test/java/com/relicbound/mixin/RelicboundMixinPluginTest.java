@@ -100,6 +100,97 @@ class RelicboundMixinPluginTest {
     }
 
     @Test
+    void coreOptimizationMixinsAreAlwaysEnabled() {
+        RelicboundMixinPlugin plugin = new RelicboundMixinPlugin();
+        for (String name : List.of(
+                "RecipeManagerCacheMixin",
+                "SelectableRecipeCacheMixin",
+                "VanillaMoveExemptionMixin",
+                "ArmorStandPerfMixin",
+                "PlayerSensorPerfMixin",
+                "GolemSensorPerfMixin",
+                "GroundedArrowPerfMixin",
+                "GoalSelectorPerfMixin",
+                "ChunkMapPerfMixin",
+                "TrackedEntityPerfMixin",
+                "EntityBlockEffectsPerfMixin",
+                "NetworkFlushCoalesceMixin",
+                "ServerTickFlushMixin",
+                "PathNavigationPerfMixin",
+                "NearestItemSensorPerfMixin",
+                "VillagerBehaviorPerfMixin",
+                "PoiCompetitorScanPerfMixin",
+                "InsideBrownianWalkPerfMixin",
+                "InteractWithDoorPerfMixin",
+                "AnimalPanicPerfMixin",
+                "LivingEntityIdlePerfMixin",
+                "EntityIdlePerfMixin")) {
+            assertTrue(RelicboundMixinPlugin.isCoreOptimizationMixin(name),
+                    name + " must be treated as a core optimization mixin");
+            assertTrue(plugin.shouldApplyMixin(
+                            "net.minecraft.world.item.crafting.RecipeManager",
+                            "com.relicbound.mixin." + name),
+                    name + " must always be applied (qualified name)");
+            assertTrue(plugin.shouldApplyMixin(
+                            "net.minecraft.world.item.crafting.RecipeManager", name),
+                    name + " must always be applied (simple name)");
+        }
+    }
+
+    @Test
+    void thirdPartyPerfMixinsAreRegisteredAndModGatedOffWhenAbsent() throws Exception {
+        RelicboundMixinPlugin plugin = new RelicboundMixinPlugin();
+        List<String> modPerfMixins = List.of(
+                "FarmersDelightBasketPerfMixin",
+                "TomsStorageBeaconPerfMixin",
+                "TravelersBackpackOcelotPerfMixin");
+        for (String name : modPerfMixins) {
+            assertFalse(RelicboundMixinPlugin.isCoreOptimizationMixin(name),
+                    name + " must not be an unconditionally applied core mixin");
+            assertFalse(plugin.shouldApplyMixin(
+                            "net.minecraft.world.level.block.entity.BlockEntity",
+                            "com.relicbound.mixin." + name),
+                    name + " must be mod-gated off when its mod is absent (qualified name)");
+            assertFalse(plugin.shouldApplyMixin(
+                            "net.minecraft.world.level.block.entity.BlockEntity", name),
+                    name + " must be mod-gated off when its mod is absent (simple name)");
+        }
+        assertTrue(RelicboundMixinPlugin.isFarmersDelightMixin("FarmersDelightBasketPerfMixin"));
+        assertTrue(RelicboundMixinPlugin.isTomsStorageMixin("TomsStorageBeaconPerfMixin"));
+        assertTrue(RelicboundMixinPlugin.isTravelersBackpackMixin("TravelersBackpackOcelotPerfMixin"));
+        assertTrue(RelicboundMixinPlugin.isTravelersBackpackMixin(
+                "TravelersBackpackOcelotPerfMixin"));
+        assertTrue(RelicboundMixinPlugin.isTravelersBackpackMixin(
+                "com.relicbound.mixin.TravelersBackpackOcelotPerfMixin"));
+        try (InputStream in = RelicboundMixinPluginTest.class
+                .getResourceAsStream("/relicbound.mixins.json")) {
+            assertNotNull(in, "relicbound.mixins.json must be on the test classpath");
+            String json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            for (String name : List.of(
+                    "ChunkMapPerfMixin",
+                    "TrackedEntityPerfMixin",
+                    "EntityBlockEffectsPerfMixin",
+                    "NetworkFlushCoalesceMixin",
+                    "ServerTickFlushMixin",
+                    "PathNavigationPerfMixin",
+                    "NearestItemSensorPerfMixin",
+                    "VillagerBehaviorPerfMixin",
+                    "PoiCompetitorScanPerfMixin",
+                    "InsideBrownianWalkPerfMixin",
+                    "InteractWithDoorPerfMixin",
+                    "AnimalPanicPerfMixin",
+                    "LivingEntityIdlePerfMixin",
+                    "EntityIdlePerfMixin",
+                    "FarmersDelightBasketPerfMixin",
+                    "TomsStorageBeaconPerfMixin",
+                    "TravelersBackpackOcelotPerfMixin")) {
+                assertTrue(json.contains("\"" + name + "\""),
+                        name + " must be listed in relicbound.mixins.json");
+            }
+        }
+    }
+
+    @Test
     void progressionLockdownMixinsAreRegisteredInTheMixinConfig() throws Exception {
         try (InputStream in = RelicboundMixinPluginTest.class
                 .getResourceAsStream("/relicbound.mixins.json")) {
@@ -114,7 +205,15 @@ class RelicboundMixinPluginTest {
                     "ContainerThrowLockdownMixin",
                     "GrimItemConversionGuardMixin",
                     "PacketEventsInventoryReencodeGuardMixin",
-                    "ParkourMobBlockMixin")) {
+                    "ParkourMobBlockMixin",
+                    "RecipeManagerCacheMixin",
+                    "SelectableRecipeCacheMixin",
+                    "VanillaMoveExemptionMixin",
+                    "ArmorStandPerfMixin",
+                    "PlayerSensorPerfMixin",
+                    "GolemSensorPerfMixin",
+                    "GroundedArrowPerfMixin",
+                    "GoalSelectorPerfMixin")) {
                 assertTrue(json.contains("\"" + name + "\""),
                         name + " must be listed in relicbound.mixins.json");
             }

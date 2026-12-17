@@ -33,6 +33,8 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
     private static final String PACKETEVENTS_MOD_ID = "packetevents";
     private static final String INVENTORYSORTER_MOD_ID = "inventorysorter";
     private static final String TRAVELERSBACKPACK_MOD_ID = "travelersbackpack";
+    private static final String FARMERSDELIGHT_MOD_ID = "farmersdelight";
+    private static final String TOMS_STORAGE_MOD_ID = "toms_storage";
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -47,6 +49,9 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (mixinClassName == null) return true;
+        if (isCoreOptimizationMixin(mixinClassName)) {
+            return true;
+        }
         if (isWaystonesMixin(mixinClassName)) {
             return FabricLoader.getInstance().isModLoaded(WAYSTONES_MOD_ID);
         }
@@ -60,6 +65,12 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         }
         if (isTravelersBackpackMixin(mixinClassName)) {
             return FabricLoader.getInstance().isModLoaded(TRAVELERSBACKPACK_MOD_ID);
+        }
+        if (isFarmersDelightMixin(mixinClassName)) {
+            return FabricLoader.getInstance().isModLoaded(FARMERSDELIGHT_MOD_ID);
+        }
+        if (isTomsStorageMixin(mixinClassName)) {
+            return FabricLoader.getInstance().isModLoaded(TOMS_STORAGE_MOD_ID);
         }
         return true;
     }
@@ -90,12 +101,61 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         if (mixinClassName == null) return false;
         String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
         return simpleName.equals("TravelersBackpackGuardMixin")
+                || simpleName.equals("TravelersBackpackOcelotPerfMixin")
                 || mixinClassName.contains("TravelersBackpack");
+    }
+
+    /** True for the optional Farmer's Delight basket tick-hog backoff. */
+    static boolean isFarmersDelightMixin(String mixinClassName) {
+        if (mixinClassName == null) return false;
+        String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+        return simpleName.equals("FarmersDelightBasketPerfMixin")
+                || mixinClassName.contains("FarmersDelight");
+    }
+
+    /** True for the optional Tom's Simple Storage beacon scan throttle. */
+    static boolean isTomsStorageMixin(String mixinClassName) {
+        if (mixinClassName == null) return false;
+        String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+        return simpleName.equals("TomsStorageBeaconPerfMixin")
+                || mixinClassName.contains("TomsStorage")
+                || mixinClassName.contains("toms_storage");
     }
 
     /** Alias with the explicit guard suffix used by config/test tooling. */
     static boolean isTravelersBackpackGuardMixin(String mixinClassName) {
         return isTravelersBackpackMixin(mixinClassName);
+    }
+
+    /**
+     * Core performance fast paths target vanilla classes only and must always
+     * be applied regardless of which optional compatibility mods are loaded.
+     */
+    static boolean isCoreOptimizationMixin(String mixinClassName) {
+        if (mixinClassName == null) return false;
+        String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+        return simpleName.equals("RecipeManagerCacheMixin")
+                || simpleName.equals("SelectableRecipeCacheMixin")
+                || simpleName.equals("VanillaMoveExemptionMixin")
+                || simpleName.equals("ArmorStandPerfMixin")
+                || simpleName.equals("PlayerSensorPerfMixin")
+                || simpleName.equals("GolemSensorPerfMixin")
+                || simpleName.equals("GroundedArrowPerfMixin")
+                || simpleName.equals("GoalSelectorPerfMixin")
+                || simpleName.equals("ChunkMapPerfMixin")
+                || simpleName.equals("TrackedEntityPerfMixin")
+                || simpleName.equals("EntityBlockEffectsPerfMixin")
+                || simpleName.equals("NetworkFlushCoalesceMixin")
+                || simpleName.equals("ServerTickFlushMixin")
+                || simpleName.equals("PathNavigationPerfMixin")
+                || simpleName.equals("NearestItemSensorPerfMixin")
+                || simpleName.equals("VillagerBehaviorPerfMixin")
+                || simpleName.equals("PoiCompetitorScanPerfMixin")
+                || simpleName.equals("InsideBrownianWalkPerfMixin")
+                || simpleName.equals("InteractWithDoorPerfMixin")
+                || simpleName.equals("AnimalPanicPerfMixin")
+                || simpleName.equals("LivingEntityIdlePerfMixin")
+                || simpleName.equals("EntityIdlePerfMixin");
     }
 
     /** True for the optional GrimAC/PacketEvents compatibility guards. */

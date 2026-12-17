@@ -1266,6 +1266,29 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             int slownessTicks = tunedI("fissure.slowness_ticks", false);
             int fireTicks = Math.max(0, tunedI("fissure.fire_ticks", false));
             Set<UUID> hitThisPulse = new HashSet<>();
+            List<LivingEntity> candidates = List.of();
+            if (!f.positions.isEmpty()) {
+                double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY,
+                        minZ = Double.POSITIVE_INFINITY;
+                double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY,
+                        maxZ = Double.NEGATIVE_INFINITY;
+                for (BlockPos pos : f.positions) {
+                    minX = Math.min(minX, pos.getX());
+                    minY = Math.min(minY, pos.getY());
+                    minZ = Math.min(minZ, pos.getZ());
+                    maxX = Math.max(maxX, pos.getX() + 1.0);
+                    maxY = Math.max(maxY, pos.getY() + 1.0);
+                    maxZ = Math.max(maxZ, pos.getZ() + 1.0);
+                }
+                AABB unionBox = new AABB(minX - 1.15, minY - 1.15, minZ - 1.15,
+                        maxX + 1.15, maxY + 1.15, maxZ + 1.15);
+                ServerPlayer fissureOwner = owner;
+                candidates = f.level.getEntitiesOfClass(LivingEntity.class, unionBox,
+                        e -> e.isAlive()
+                                && (fissureOwner != null
+                                    ? ctx.isAttackableTarget(fissureOwner, e)
+                                    : !isFriendlyToOwner(null, f.owner, f.ownerTeamName, e)));
+            }
             for (BlockPos pos : f.positions) {
                 f.level.sendParticles(ParticleTypes.FLAME,
                         pos.getX() + 0.5, pos.getY() + 0.2, pos.getZ() + 0.5,
@@ -1273,15 +1296,12 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
                 f.level.sendParticles(ParticleTypes.LAVA,
                         pos.getX() + 0.5, pos.getY() + 0.25, pos.getZ() + 0.5,
                         1, 0.15, 0.05, 0.15, 0.0);
+                if (candidates.isEmpty()) continue;
                 AABB box = new AABB(pos).inflate(1.15);
                 Vec3 pulseCenter = new Vec3(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-                ServerPlayer fissureOwner = owner;
-                for (LivingEntity e : f.level.getEntitiesOfClass(LivingEntity.class, box,
-                        e -> e.isAlive()
-                                && (fissureOwner != null
-                                    ? ctx.isAttackableTarget(fissureOwner, e)
-                                    : !isFriendlyToOwner(null, f.owner, f.ownerTeamName, e))
-                                && ctx.hasLineOfSight(f.level, pulseCenter, e.getEyePosition()))) {
+                for (LivingEntity e : candidates) {
+                    if (!e.isAlive() || !box.intersects(e.getBoundingBox())) continue;
+                    if (!ctx.hasLineOfSight(f.level, pulseCenter, e.getEyePosition())) continue;
                     if (!hitThisPulse.add(e.getUUID())) continue;
                     // Fissure pulses own their 0.5s cadence: never gate them
                     // behind the Cinder/Slam detonation ICD.

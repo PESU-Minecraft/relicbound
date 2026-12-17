@@ -56,6 +56,7 @@ public class DuelStatsStore {
     private static final String FILE_NAME = "relicbound_duel_stats.json";
 
     private final Map<UUID, PlayerStats> players = new LinkedHashMap<>();
+    private transient boolean dirty = false;
 
     // ------------------------------------------------------------------
     // Data model
@@ -124,16 +125,19 @@ public class DuelStatsStore {
 
     public synchronized void load(MinecraftServer server) {
         players.clear();
+        dirty = false;
         Path file = path(server);
         if (!Files.exists(file)) return;
         try {
             StatsFile loaded = GSON.fromJson(Files.readString(file), StatsFile.class);
             if (loaded == null || loaded.players == null) return;
+            boolean migrated = false;
             for (PlayerStats stats : loaded.players) {
                 if (stats == null || stats.uuid == null) continue;
-                sanitize(stats);
+                migrated |= sanitize(stats);
                 players.put(stats.uuid, stats);
             }
+            if (migrated) dirty = true;
             RelicboundMod.LOGGER.info("[Duel] Loaded {} player stats record(s)", players.size());
         } catch (Exception e) {
             RelicboundMod.LOGGER.error("[Duel] Failed to read duel stats from {}", file, e);
@@ -141,14 +145,21 @@ public class DuelStatsStore {
         }
     }
 
+    public synchronized boolean isDirty() {
+        return dirty;
+    }
+
     public synchronized void save(MinecraftServer server) {
         JsonSaveQueue.schedule(path(server), GSON.toJson(snapshotFile()));
+        dirty = false;
     }
 
     /** Final synchronous write used on SERVER_STOPPING. */
     public synchronized void saveNow(MinecraftServer server) {
         if (!JsonSaveQueue.writeNowChecked(path(server), GSON.toJson(snapshotFile()))) {
             RelicboundMod.LOGGER.error("[Duel] Could not write duel stats to {}", path(server));
+        } else {
+            dirty = false;
         }
     }
 
@@ -172,23 +183,36 @@ public class DuelStatsStore {
         }
     }
 
-    private static void sanitize(PlayerStats stats) {
-        if (stats.name == null) stats.name = "";
-        if (stats.wins < 0) stats.wins = 0;
-        if (stats.losses < 0) stats.losses = 0;
-        if (stats.currentStreak < 0) stats.currentStreak = 0;
-        if (stats.bestStreak < stats.currentStreak) stats.bestStreak = stats.currentStreak;
+    private static boolean sanitize(PlayerStats stats) {
+        boolean changed = false;
+        if (stats.name == null) { stats.name = ""; changed = true; }
+        if (stats.wins < 0) { stats.wins = 0; changed = true; }
+        if (stats.losses < 0) { stats.losses = 0; changed = true; }
+        if (stats.currentStreak < 0) { stats.currentStreak = 0; changed = true; }
+        if (stats.bestStreak < stats.currentStreak) {
+            stats.bestStreak = stats.currentStreak;
+            changed = true;
+        }
         // Old JSON files predate the global rating field (Gson leaves it 0).
-        if (stats.rating <= 0) stats.rating = configuredDefaultRating();
-        else if (stats.rating < 100) stats.rating = 100;
-        if (stats.ratings == null) stats.ratings = new LinkedHashMap<>();
-        if (stats.kitMatches == null) stats.kitMatches = new LinkedHashMap<>();
-        stats.kitMatches.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null
-                || e.getValue() < 0);
-        if (stats.recentMatches == null) stats.recentMatches = new ArrayList<>();
+        if (stats.rating <= 0) {
+            stats.rating = configuredDefaultRating();
+            changed = true;
+        } else if (stats.rating < 100) {
+            stats.rating = 100;
+            changed = true;
+        }
+        if (stats.ratings == null) { stats.ratings = new LinkedHashMap<>(); changed = true; }
+        if (stats.kitMatches == null) { stats.kitMatches = new LinkedHashMap<>(); changed = true; }
+        if (stats.kitMatches.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null
+                || e.getValue() < 0)) {
+            changed = true;
+        }
+        if (stats.recentMatches == null) { stats.recentMatches = new ArrayList<>(); changed = true; }
         while (stats.recentMatches.size() > MAX_RECENT_MATCHES) {
             stats.recentMatches.remove(stats.recentMatches.size() - 1);
+            changed = true;
         }
+        return changed;
     }
 
     // ------------------------------------------------------------------
@@ -203,10 +227,12 @@ public class DuelStatsStore {
             stats.uuid = uuid;
             stats.name = name == null ? "" : name;
             players.put(uuid, stats);
+            dirty = true;
             return stats;
         }
         if (name != null && !name.isBlank() && !name.equals(stats.name)) {
             stats.name = name;
+            dirty = true;
         }
         return stats;
     }
@@ -243,6 +269,7 @@ public class DuelStatsStore {
         PlayerStats stats = getOrCreate(uuid, "");
         if (stats == null) return;
         stats.ratings.put(normalizeKey(kitId), Math.max(100, rating));
+        dirty = true;
     }
 
     /** Convenience overload used by match code that already has the player's name. */
@@ -251,6 +278,7 @@ public class DuelStatsStore {
         PlayerStats stats = getOrCreate(uuid, name);
         if (stats == null) return;
         stats.ratings.put(normalizeKey(kitId), Math.max(0, rating));
+        dirty = true;
         save(server);
     }
 
@@ -267,6 +295,7 @@ public class DuelStatsStore {
             stats.ratings.remove(key);
             stats.kitMatches.remove(key);
         }
+        dirty = true;
     }
 
     /**
@@ -281,6 +310,7 @@ public class DuelStatsStore {
         stats.currentStreak = 0;
         stats.bestStreak = 0;
         stats.recentMatches.clear();
+        dirty = true;
     }
 
     // ------------------------------------------------------------------
@@ -336,6 +366,7 @@ public class DuelStatsStore {
                 loserDelta, at, durationSec, winnerHp));
         trim(winner.recentMatches);
         trim(loser.recentMatches);
+        dirty = true;
         return new int[]{winnerDelta, loserDelta};
     }
 
@@ -373,6 +404,7 @@ public class DuelStatsStore {
         PlayerStats stats = getOrCreate(uuid, "");
         if (stats == null) return false;
         stats.requestsEnabled = !stats.requestsEnabled;
+        dirty = true;
         return stats.requestsEnabled;
     }
 

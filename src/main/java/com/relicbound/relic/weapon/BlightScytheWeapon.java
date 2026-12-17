@@ -53,6 +53,9 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     private final Map<UUID, Long> lastExecuteMillis = new HashMap<>();
     /** Per-player victims that already chimed "Reap: READY" while below threshold. */
     private final Map<UUID, Set<UUID>> readyNotified = new HashMap<>();
+    /** Reused scan scratch sets (server-thread only). */
+    private final Set<UUID> onlineScratch = new HashSet<>();
+    private final Set<UUID> validScratch = new HashSet<>();
 
     public BlightScytheWeapon(RelicWeaponContext ctx) {
         this.ctx = ctx;
@@ -162,7 +165,9 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         if (server == null) return;
         long nowTick = server.getTickCount();
         tickBoomerangs(server, nowTick);
-        tickPassiveReady(server);
+        if (nowTick % 4 == 0) {
+            tickPassiveReady(server);
+        }
         long now = System.currentTimeMillis();
         blightStacks.entrySet().removeIf(e -> now > e.getValue().expiryMillis());
         lastExecuteMillis.entrySet().removeIf(e -> now - e.getValue() > 60_000L);
@@ -570,7 +575,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                 tune("outbound.hitbox_down", 1.5),
                 tune("outbound.hitbox_up", 1.7));
         for (LivingEntity e : b.level.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !ctx.isFriendly(sp, e) && !b.hitOut.contains(e.getUUID())
+                e -> e != sp && e.isAlive() && !ctx.isFriendly(sp, e) && !b.hitOut.contains(e.getUUID())
                         && ctx.hasLineOfSight(b.level, b.pos.add(0, 0.5, 0), e.getEyePosition()))) {
             b.hitOut.add(e.getUUID());
             ctx.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
@@ -592,7 +597,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         AABB box = new AABB(b.pos.x - radius, b.pos.y - radius, b.pos.z - radius,
                 b.pos.x + radius, b.pos.y + radius, b.pos.z + radius);
         for (LivingEntity e : b.level.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !ctx.isFriendly(sp, e) && !b.hitApex.contains(e.getUUID())
+                e -> e != sp && e.isAlive() && !ctx.isFriendly(sp, e) && !b.hitApex.contains(e.getUUID())
                         && ctx.hasLineOfSight(b.level, b.pos.add(0, 0.5, 0), e.getEyePosition()))) {
             b.hitApex.add(e.getUUID());
             ctx.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
@@ -613,7 +618,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                 tune("returning.hitbox_down", 1.5),
                 tune("returning.hitbox_up", 1.7));
         for (LivingEntity e : b.level.getEntitiesOfClass(LivingEntity.class, box,
-                e -> e.isAlive() && !ctx.isFriendly(sp, e) && !b.hitBack.contains(e.getUUID())
+                e -> e != sp && e.isAlive() && !ctx.isFriendly(sp, e) && !b.hitBack.contains(e.getUUID())
                         && ctx.hasLineOfSight(b.level, b.pos.add(0, 0.5, 0), e.getEyePosition()))) {
             b.hitBack.add(e.getUUID());
             ctx.recordAbilityHit(sp, e, AbilityKillKind.BLIGHT_EXECUTE);
@@ -745,30 +750,39 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
 
     private void tickPassiveReady(MinecraftServer server) {
         long nowMillis = System.currentTimeMillis();
-        Set<UUID> online = new HashSet<>();
+        Set<UUID> online = onlineScratch;
+        online.clear();
         var players = server.getPlayerList().getPlayers();
         for (ServerPlayer sp : players) {
             if (sp != null) online.add(sp.getUUID());
         }
         readyNotified.keySet().retainAll(online);
 
+        double range = tune("passive.ready_range", 4.5);
+        float baseThreshold = (float) tune("execute.base_threshold", 0.25);
+        float perStack = (float) tune("execute.threshold_per_stack", 0.04);
         for (ServerPlayer sp : players) {
             if (sp == null || ctx.heldRelic(sp) != RelicType.BLIGHT_SCYTHE) {
                 if (sp != null) readyNotified.remove(sp.getUUID());
                 continue;
             }
             if (!(sp.level() instanceof ServerLevel sl)) continue;
-            double range = tune("passive.ready_range", 4.5);
             Vec3 eye = sp.getEyePosition();
             AABB area = new AABB(sp.getX() - range, sp.getY() - range, sp.getZ() - range,
                     sp.getX() + range, sp.getY() + range, sp.getZ() + range);
-            Set<UUID> notified = readyNotified.computeIfAbsent(sp.getUUID(), k -> new HashSet<>());
-            Set<UUID> valid = new HashSet<>();
-            float baseThreshold = (float) tune("execute.base_threshold", 0.25);
-            float perStack = (float) tune("execute.threshold_per_stack", 0.04);
+            Set<UUID> notified = readyNotified.get(sp.getUUID());
+            if (notified == null) {
+                notified = new HashSet<>();
+                readyNotified.put(sp.getUUID(), notified);
+            }
+            Set<UUID> valid = validScratch;
+            valid.clear();
             for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, area,
-                    e -> e.isAlive() && ctx.isAttackableTarget(sp, e)
-                            && !e.isInvisible() && sp.hasLineOfSight(e))) {
+                    e -> e.isAlive() && e != sp && !e.isSpectator()
+                            && !(e instanceof ServerPlayer tp && tp.isCreative())
+                            && !e.isInvisible()
+                            && sp.hasLineOfSight(e)
+                            && ctx.isAttackableTarget(sp, e))) {
                 if (eyeToAabbDistance(eye, e.getBoundingBox()) > range) continue;
                 int stacks = currentBlightStacks(e, nowMillis);
                 float threshold = executeThreshold(stacks, baseThreshold, perStack);

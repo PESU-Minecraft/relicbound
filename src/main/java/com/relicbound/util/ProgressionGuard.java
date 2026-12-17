@@ -1,9 +1,12 @@
 package com.relicbound.util;
 
 import com.relicbound.RelicboundMod;
+import com.relicbound.tournament.TournamentManager;
 
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 
 import java.util.Set;
 import java.util.UUID;
@@ -26,6 +29,8 @@ public final class ProgressionGuard {
 
     /** Dimension that hosts parkour (and the isolated kit-edit void chamber). */
     public static final String PARKOUR_DIMENSION_ID = "relicbound:parkour";
+    private static final String PARKOUR_NAMESPACE = "relicbound";
+    private static final String PARKOUR_PATH = "parkour";
 
     /**
      * Players whose inventory is being swapped by a vault/kit operation. While
@@ -70,13 +75,24 @@ public final class ProgressionGuard {
                                                          boolean inMatch,
                                                          boolean tournamentParticipant,
                                                          String dimensionId) {
+        return evaluateProgressionSuppression(swappingInventory, inKitEdit, inBetting,
+                spectating, inMatch, tournamentParticipant, isParkourDimension(dimensionId));
+    }
+
+    public static boolean evaluateProgressionSuppression(boolean swappingInventory,
+                                                         boolean inKitEdit,
+                                                         boolean inBetting,
+                                                         boolean spectating,
+                                                         boolean inMatch,
+                                                         boolean tournamentParticipant,
+                                                         boolean inParkourDimension) {
         return swappingInventory
                 || inKitEdit
                 || inBetting
                 || spectating
                 || inMatch
                 || tournamentParticipant
-                || isParkourDimension(dimensionId);
+                || inParkourDimension;
     }
 
     /** Pure action-lock decision: block item drops and item/entity uses. */
@@ -119,7 +135,9 @@ public final class ProgressionGuard {
     }
 
     public static boolean isParkourDimension(Identifier dimensionId) {
-        return dimensionId != null && isParkourDimension(dimensionId.toString());
+        return dimensionId != null
+                && PARKOUR_NAMESPACE.equals(dimensionId.getNamespace())
+                && PARKOUR_PATH.equals(dimensionId.getPath());
     }
 
     // ------------------------------------------------------------------
@@ -145,12 +163,14 @@ public final class ProgressionGuard {
         }
         boolean tournamentParticipant = RelicboundMod.TOURNAMENTS != null
                 && RelicboundMod.TOURNAMENTS.isParticipant(id);
-        Identifier dimensionId = player.level().dimension().identifier();
+        ResourceKey<Level> dimension = player.level() == null
+                ? null : player.level().dimension();
+        boolean inParkour = dimension != null
+                && TournamentManager.PARKOUR_DIMENSION.equals(dimension);
         boolean previewing = RelicboundMod.TOURNAMENTS != null
                 && RelicboundMod.TOURNAMENTS.isPreviewing(id);
         return evaluateProgressionSuppression(isSwappingInventory(id), inKitEdit,
-                inBetting, spectating, inMatch, tournamentParticipant,
-                dimensionId == null ? null : dimensionId.toString())
+                inBetting, spectating, inMatch, tournamentParticipant, inParkour)
                 || isInTestRange(id)
                 || previewing;
     }

@@ -8,9 +8,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -50,7 +47,7 @@ import java.util.logging.Logger;
  * <p>The target is a {@code @Pseudo} mixin and this class deliberately has no
  * compile-time PacketEvents imports: PacketEvents is a bundled dependency that
  * is not on this mod's compile classpath, and event classes are reached
- * reflectively with cached {@link Method} handles.
+ * through cached {@code ClassValue<MethodHandle>} lookups.
  */
 @Pseudo
 @Mixin(targets = "com.github.retrooper.packetevents.event.EventManager", remap = false)
@@ -61,9 +58,6 @@ public class GrimPacketEventsGuardMixin {
             "com.github.retrooper.packetevents.event.PacketSendEvent";
     private static final String PACKET_RECEIVE_EVENT =
             "com.github.retrooper.packetevents.event.PacketReceiveEvent";
-
-    private static final ConcurrentHashMap<Class<?>, Method> CALL_EVENT_METHODS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> SET_LAST_WRAPPER_METHODS = new ConcurrentHashMap<>();
 
     /**
      * Redirects the single {@code EventContainer.callEvent(PacketEvent, Runnable)}
@@ -86,8 +80,17 @@ public class GrimPacketEventsGuardMixin {
         Object buffer = GrimPacketEventsGuardRules.eventBuffer(event);
         int readerIndex = GrimPacketEventsGuardRules.captureReaderIndex(buffer);
         try {
-            invokeCallEvent(container, event, resetBuffer);
-        } catch (RuntimeException failure) {
+            GrimPacketEventsGuardRules.invokeCallEvent(container, event, resetBuffer);
+            // Happy path: PacketEvents already resets the buffer after each
+            // listener, so there is nothing to restore on every normal packet.
+        } catch (RuntimeException | Error failure) {
+            // Recovery path only: a failed decode can leave the reader parked
+            // on the modded item id. Reset it once more (and restore our
+            // snapshot as a belt-and-braces fallback) so the original
+            // vanilla/Fabric bytes are always forwarded intact.
+            runResetBuffer(resetBuffer);
+            GrimPacketEventsGuardRules.restoreReaderIndex(buffer, readerIndex);
+
             if (GrimPacketEventsGuardRules.containsAny(
                     failure, GrimPacketEventsGuardRules.PROTECTED_FAILURES)) {
                 // GrimAC cancellation / disconnect feedback must keep its semantics.
@@ -113,13 +116,6 @@ public class GrimPacketEventsGuardMixin {
             GrimPacketEventsGuardRules.logOnce(outbound, packetType, failure);
             // Returning normally lets PacketEventsImplHelper restore the reader
             // index and forward the raw, untouched packet.
-        } finally {
-            // PacketEvents calls resetBuffer after every listener, but a failed
-            // decode can leave the reader parked on the modded item id. Reset it
-            // once more (and restore our snapshot as a belt-and-braces fallback)
-            // so the original vanilla/Fabric bytes are always forwarded intact.
-            runResetBuffer(resetBuffer);
-            GrimPacketEventsGuardRules.restoreReaderIndex(buffer, readerIndex);
         }
     }
 
@@ -133,47 +129,11 @@ public class GrimPacketEventsGuardMixin {
         }
     }
 
-    private static void invokeCallEvent(Object container, Object event, Runnable resetBuffer) {
-        Method method = CALL_EVENT_METHODS.computeIfAbsent(container.getClass(),
-                type -> findMethod(type, "callEvent", 2));
-        try {
-            method.invoke(container, event, resetBuffer);
-        } catch (InvocationTargetException e) {
-            rethrow(e.getCause());
-        } catch (IllegalAccessException e) {
-            throw new IllegalStateException("relicbound: cannot dispatch PacketEvents callEvent", e);
-        }
-    }
-
     private static boolean clearLastUsedWrapper(Object event) {
-        try {
-            Method method = SET_LAST_WRAPPER_METHODS.computeIfAbsent(event.getClass(),
-                    type -> findMethod(type, "setLastUsedWrapper", 1));
-            method.invoke(event, (Object) null);
-            return true;
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            LOGGER.log(Level.FINE,
-                    "relicbound: could not clear PacketEvents lastUsedWrapper", e);
-            return false;
-        }
-    }
-
-    private static Method findMethod(Class<?> type, String name, int parameterCount) {
-        for (Method method : type.getMethods()) {
-            if (method.getName().equals(name)
-                    && method.getParameterCount() == parameterCount) {
-                return method;
-            }
-        }
-        throw new IllegalStateException(
-                "relicbound: PacketEvents method " + name + "(" + parameterCount
-                        + " args) not found on " + type.getName());
-    }
-
-    private static void rethrow(Throwable cause) {
-        if (cause instanceof RuntimeException runtime) throw runtime;
-        if (cause instanceof Error error) throw error;
-        throw new IllegalStateException(cause);
+        if (GrimPacketEventsGuardRules.clearLastUsedWrapper(event)) return true;
+        LOGGER.log(Level.FINE,
+                "relicbound: could not clear PacketEvents lastUsedWrapper");
+        return false;
     }
 
     private static boolean isInstanceOf(Class<?> type, String className) {

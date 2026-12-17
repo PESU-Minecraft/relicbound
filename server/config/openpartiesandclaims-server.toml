@@ -16,7 +16,7 @@
 
 [serverConfig]
 defaultLanguage = "en_us"
-autosaveInterval = 10
+autosaveInterval = 20
 # LuckPerms is installed; use its permission nodes for OPAC staff modes.
 permissionSystem = "luck_perms"
 # Use OPAC's built-in party system (no FTB Teams/Argonauts installed).

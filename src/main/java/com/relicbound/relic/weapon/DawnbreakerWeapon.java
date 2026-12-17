@@ -43,6 +43,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -74,6 +75,15 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
     private final Map<UUID, Integer> brandCounter = new HashMap<>();
     private final Map<UUID, PendingCast> pendingCasts = new HashMap<>();
     private final Map<UUID, Sanctuary> sanctuaries = new HashMap<>();
+
+    /** Immutable attribute-modifier maps cached per bearer flag (invalidated if tuning reloads). */
+    private static volatile CachedAllyModifiers cachedAllyModifiers;
+
+    private record CachedAllyModifiers(double damageBonus, double armorBonus,
+                                       double bearerArmorBonus,
+                                       Map<Identifier, AttributeModifier> standard,
+                                       Map<Identifier, AttributeModifier> bearer) {
+    }
 
     public DawnbreakerWeapon(RelicWeaponContext ctx) {
         this.ctx = ctx;
@@ -120,6 +130,7 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         final Set<UUID> modifiedPlayers = new HashSet<>();
         final Map<UUID, SunburnMeter> sunburn = new HashMap<>();
         final Map<UUID, DesecrateWindow> desecrate = new HashMap<>();
+        final List<LivingEntity> cachedHostiles = new ArrayList<>();
 
         Sanctuary(UUID owner, ServerLevel level, Display.ItemDisplay display,
                   Interaction interaction, Vec3 center, double radius,
@@ -283,6 +294,41 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
                     bearerArmorBonus, AttributeModifier.Operation.ADD_VALUE));
         }
         return mods;
+    }
+
+    private static double rawTuning(String fullKey, double fallback) {
+        try {
+            return RelicTuning.d(fullKey);
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
+    }
+
+    private static Map<Identifier, AttributeModifier> cachedAllyModifierMap(boolean bearer) {
+        double damageBonus = rawTuning("dawnbreaker.sunspire.ally_damage_bonus", 2.0);
+        double armorBonus = rawTuning("dawnbreaker.sunspire.ally_armor_bonus", 1.0);
+        double bearerArmorBonus = rawTuning("dawnbreaker.sunspire.bearer_armor_bonus", 1.0);
+        CachedAllyModifiers cached = cachedAllyModifiers;
+        if (cached == null
+                || Double.compare(cached.damageBonus(), damageBonus) != 0
+                || Double.compare(cached.armorBonus(), armorBonus) != 0
+                || Double.compare(cached.bearerArmorBonus(), bearerArmorBonus) != 0) {
+            synchronized (DawnbreakerWeapon.class) {
+                cached = cachedAllyModifiers;
+                if (cached == null
+                        || Double.compare(cached.damageBonus(), damageBonus) != 0
+                        || Double.compare(cached.armorBonus(), armorBonus) != 0
+                        || Double.compare(cached.bearerArmorBonus(), bearerArmorBonus) != 0) {
+                    cached = new CachedAllyModifiers(damageBonus, armorBonus, bearerArmorBonus,
+                            Collections.unmodifiableMap(allyAttributeModifiers(
+                                    false, damageBonus, armorBonus, bearerArmorBonus)),
+                            Collections.unmodifiableMap(allyAttributeModifiers(
+                                    true, damageBonus, armorBonus, bearerArmorBonus)));
+                    cachedAllyModifiers = cached;
+                }
+            }
+        }
+        return bearer ? cached.bearer() : cached.standard();
     }
 
     static boolean isOutsideLeash(Vec3 center, Vec3 pos, double leashRadius) {
@@ -915,12 +961,15 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
             }
         }
 
+        refreshHostilesInside(sz, owner);
         Set<UUID> hostileIds = new HashSet<>();
         int entrySlowTicks = Math.max(1, i("sunspire.enemy_initial_slow_ticks", 30));
         int entrySlowAmp = Math.max(1, i("sunspire.enemy_initial_slow_amplifier", 1));
         int burnInterval = Math.max(1, i("sunspire.sunburn_interval_ticks", 20));
         int burnMaxStacks = Math.max(1, i("sunspire.sunburn_max_stacks", 3));
-        for (LivingEntity e : hostilesInside(sz, owner)) {
+        for (LivingEntity e : sz.cachedHostiles) {
+            if (!e.isAlive() || e.isRemoved()) continue;
+            if (!isInsideZone(sz.center, sz.radius, boxDown, boxUp, e.position())) continue;
             UUID id = e.getUUID();
             hostileIds.add(id);
             if (sz.insideHostiles.add(id)) {
@@ -955,12 +1004,13 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         }
     }
 
-    private List<LivingEntity> hostilesInside(Sanctuary sz, ServerPlayer owner) {
+    private void refreshHostilesInside(Sanctuary sz, ServerPlayer owner) {
         double boxDown = d("sunspire.box_down", 3.0);
         double boxUp = d("sunspire.box_up", 2.0);
         Vec3 sanctuaryCenter = sz.center.add(0.0, 1.0, 0.0);
         AABB box = zoneBox(sz.center, sz.radius, boxDown, boxUp);
-        List<LivingEntity> out = new ArrayList<>();
+        List<LivingEntity> out = sz.cachedHostiles;
+        out.clear();
         for (LivingEntity e : sz.level.getEntitiesOfClass(LivingEntity.class, box,
                 e -> e != owner && e.isAlive()
                         && ctx.isAttackableTarget(owner, e)
@@ -968,7 +1018,6 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
                         && ctx.hasLineOfSight(sz.level, sanctuaryCenter, e.getEyePosition()))) {
             out.add(e);
         }
-        return out;
     }
 
     private boolean isEntityInsideDawnbreakerSanctuary(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
@@ -1107,26 +1156,32 @@ public final class DawnbreakerWeapon implements RelicWeaponHandler {
         sz.insideHostiles.clear();
         sz.sunburn.clear();
         sz.desecrate.clear();
+        sz.cachedHostiles.clear();
         ctx.discardEntity(sz.display);
         ctx.discardEntity(sz.interaction);
     }
 
     private void applyAllyAttributes(ServerPlayer p, boolean bearer) {
-        Map<Identifier, AttributeModifier> mods = allyAttributeModifiers(bearer,
-                d("sunspire.ally_damage_bonus", 2.0),
-                d("sunspire.ally_armor_bonus", 1.0),
-                d("sunspire.bearer_armor_bonus", 1.0));
+        Map<Identifier, AttributeModifier> mods = cachedAllyModifierMap(bearer);
         AttributeInstance attack = p.getAttribute(Attributes.ATTACK_DAMAGE);
         if (attack != null) {
-            AttributeModifier damage = mods.get(SUNSPIRE_DAMAGE_ID);
-            if (damage != null) attack.addOrUpdateTransientModifier(damage);
+            applyAllyModifierIfChanged(attack, mods.get(SUNSPIRE_DAMAGE_ID));
         }
         AttributeInstance armor = p.getAttribute(Attributes.ARMOR);
         if (armor != null) {
-            AttributeModifier baseArmor = mods.get(SUNSPIRE_ARMOR_ID);
-            if (baseArmor != null) armor.addOrUpdateTransientModifier(baseArmor);
-            AttributeModifier bearerArmor = mods.get(SUNSPIRE_BEARER_ARMOR_ID);
-            if (bearerArmor != null) armor.addOrUpdateTransientModifier(bearerArmor);
+            applyAllyModifierIfChanged(armor, mods.get(SUNSPIRE_ARMOR_ID));
+            applyAllyModifierIfChanged(armor, mods.get(SUNSPIRE_BEARER_ARMOR_ID));
+        }
+    }
+
+    private static void applyAllyModifierIfChanged(AttributeInstance instance,
+                                                    AttributeModifier modifier) {
+        if (instance == null || modifier == null) return;
+        AttributeModifier existing = instance.getModifier(modifier.id());
+        if (existing == null
+                || Double.compare(existing.amount(), modifier.amount()) != 0
+                || existing.operation() != modifier.operation()) {
+            instance.addOrUpdateTransientModifier(modifier);
         }
     }
 

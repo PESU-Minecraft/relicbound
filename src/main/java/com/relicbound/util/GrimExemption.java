@@ -58,6 +58,12 @@ public final class GrimExemption {
                 return t;
             });
     private static final Map<UUID, ExemptionState> ACTIVE = new ConcurrentHashMap<>();
+    /**
+     * Monotonic ({@link System#nanoTime()}) deadline until which the vanilla
+     * player movement check is suppressed for a player. Tracked independently
+     * of GrimAC availability so the bridge works even when GrimAC is absent.
+     */
+    private static final Map<UUID, Long> VANILLA_MOVE_EXEMPT_UNTIL = new ConcurrentHashMap<>();
     private static final AtomicLong GENERATION = new AtomicLong();
 
     private static volatile boolean bound = false;
@@ -113,14 +119,19 @@ public final class GrimExemption {
     public static void grantForMillis(ServerPlayer player, long durationMs) {
         if (player == null || RelicboundMod.CONFIG == null
                 || !RelicboundMod.CONFIG.enableGrimExemptions) return;
-        if (!isAvailable()) return;
         int millis = (int) Math.min(Integer.MAX_VALUE, Math.max(100L, durationMs));
         UUID uuid = player.getUUID();
-        MinecraftServer server = player.level() == null ? null : player.level().getServer();
-        if (server == null) return;
         long durationNanos = TimeUnit.MILLISECONDS.toNanos(millis);
         long now = System.nanoTime();
         long requestedDeadline = now + durationNanos;
+        // Record the vanilla movement-check bridge before checking whether
+        // GrimAC is installed/bound; keep the longest active deadline.
+        VANILLA_MOVE_EXEMPT_UNTIL.compute(uuid, (key, existing) ->
+                existing == null || requestedDeadline - existing > 0L
+                        ? requestedDeadline : existing);
+        if (!isAvailable()) return;
+        MinecraftServer server = player.level() == null ? null : player.level().getServer();
+        if (server == null) return;
         try {
             Object api = apiInstance.get(null);
             if (api == null) return;
@@ -174,6 +185,19 @@ public final class GrimExemption {
         grant(player);
     }
 
+    public static boolean isVanillaMoveExempt(ServerPlayer player) {
+        return player != null && isVanillaMoveExempt(player.getUUID());
+    }
+
+    public static boolean isVanillaMoveExempt(UUID playerId) {
+        if (playerId == null) return false;
+        Long deadline = VANILLA_MOVE_EXEMPT_UNTIL.get(playerId);
+        if (deadline == null) return false;
+        if (deadline - System.nanoTime() > 0L) return true;
+        VANILLA_MOVE_EXEMPT_UNTIL.remove(playerId, deadline);
+        return false;
+    }
+
     /**
      * Clear exemption bookkeeping and restore {@code disableGrim} when a
      * player disconnects. Safe to call from any thread; restoration is always
@@ -181,20 +205,27 @@ public final class GrimExemption {
      */
     public static void onPlayerDisconnect(ServerPlayer player) {
         if (player == null) return;
+        UUID playerId = player.getUUID();
+        VANILLA_MOVE_EXEMPT_UNTIL.remove(playerId);
         MinecraftServer server = player.level() == null ? null : player.level().getServer();
-        onPlayerDisconnect(server, player.getUUID());
+        onPlayerDisconnect(server, playerId);
     }
 
     public static void onPlayerDisconnect(MinecraftServer server, ServerPlayer player) {
-        if (player != null) onPlayerDisconnect(server, player.getUUID());
+        if (player == null) return;
+        VANILLA_MOVE_EXEMPT_UNTIL.remove(player.getUUID());
+        onPlayerDisconnect(server, player.getUUID());
     }
 
     public static void onPlayerDisconnect(UUID playerId) {
+        if (playerId == null) return;
+        VANILLA_MOVE_EXEMPT_UNTIL.remove(playerId);
         onPlayerDisconnect(null, playerId);
     }
 
     public static void onPlayerDisconnect(MinecraftServer server, UUID playerId) {
         if (playerId == null) return;
+        VANILLA_MOVE_EXEMPT_UNTIL.remove(playerId);
         ExemptionState state = ACTIVE.remove(playerId);
         if (state == null) return;
         if (server != null) {

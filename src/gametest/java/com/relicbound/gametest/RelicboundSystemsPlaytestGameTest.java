@@ -1,11 +1,19 @@
 package com.relicbound.gametest;
 
 import com.relicbound.RelicboundMod;
+import com.relicbound.compat.GrimPacketEventsGuardRules;
+import com.relicbound.duel.DuelStatsStore;
 import com.relicbound.event.EventManager;
+import com.relicbound.perf.ChunkMapPerfAccess;
+import com.relicbound.perf.EntityTrackingIndex;
+import com.relicbound.perf.RecipeLookupCache;
+import com.relicbound.quest.QuestManager;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicType;
 import com.relicbound.tournament.ParkourCourse;
 import com.relicbound.tournament.TournamentManager;
+import com.relicbound.util.GrimExemption;
+import com.relicbound.util.LoadoutRules;
 import com.relicbound.util.ProgressionGuard;
 import com.relicbound.util.RelicLootConfig;
 import com.relicbound.util.RelicUidIdentity;
@@ -35,14 +43,30 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Display;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MoverType;
+import net.minecraft.world.entity.ai.goal.Goal;
+import net.minecraft.world.entity.ai.goal.GoalSelector;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.sensing.GolemSensor;
+import net.minecraft.world.entity.ai.sensing.NearestItemSensor;
+import net.minecraft.world.entity.ai.sensing.PlayerSensor;
+import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.animal.pig.Pig;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.zombie.Zombie;
+import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
+import net.minecraft.world.entity.projectile.arrow.Arrow;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
@@ -52,6 +76,10 @@ import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.item.component.ItemAttributeModifiers;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.RecipeManager;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.item.crafting.SingleRecipeInput;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -59,6 +87,7 @@ import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CampfireBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.loot.LootTable;
@@ -68,11 +97,17 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1627,6 +1662,1593 @@ public class RelicboundSystemsPlaytestGameTest {
             helper.assertTrue(RelicUidIdentity.sameItemSameComponentsIgnoringUid(plain, variant),
                     "RelicUidIdentity must treat a Terraspark reskin as the same item");
         });
+    }
+
+    // ==================================================================
+    // 10. Recipe lookup cache parity (smelting/crafting hits, misses, bypass)
+    // ==================================================================
+
+    @GameTest(maxTicks = 2000)
+    public void recipeLookupCacheParityAndClearAll(GameTestHelper helper) {
+        runNow(helper, "Recipe lookup cache", f -> {
+            boolean previous = RelicboundMod.CONFIG.enableRecipeLookupCache;
+            f.onCleanup(() -> {
+                RelicboundMod.CONFIG.enableRecipeLookupCache = previous;
+                RecipeLookupCache.clearAll();
+            });
+            RelicboundMod.CONFIG.enableRecipeLookupCache = true;
+            RecipeLookupCache.clearAll();
+
+            var recipes = f.server.getRecipeManager();
+            ServerLevel level = f.level;
+
+            // Smelting positive hit: RAW_IRON -> IRON_INGOT.
+            ItemStack rawIron = new ItemStack(Items.RAW_IRON);
+            var smeltInput = new SingleRecipeInput(rawIron);
+            var smeltHit = recipes.getRecipeFor(RecipeType.SMELTING, smeltInput, level);
+            helper.assertTrue(smeltHit.isPresent(),
+                    "vanilla smelting must resolve RAW_IRON -> IRON_INGOT");
+            helper.assertTrue(smeltHit.get().value().assemble(smeltInput).is(Items.IRON_INGOT),
+                    "the cached smelting result must stay IRON_INGOT");
+            helper.assertTrue(RecipeLookupCache.getSingle(RecipeType.SMELTING, Items.RAW_IRON)
+                            == smeltHit.get(),
+                    "smelting hit must populate the single-input cache");
+            helper.assertTrue(RecipeLookupCache.singleInputCacheSize() >= 1,
+                    "single-input cache must report the stored hit");
+
+            // Smelting negative miss: DIRT has no smelting recipe.
+            var dirtInput = new SingleRecipeInput(new ItemStack(Items.DIRT));
+            var dirtMiss = recipes.getRecipeFor(RecipeType.SMELTING, dirtInput, level);
+            helper.assertTrue(dirtMiss.isEmpty(),
+                    "DIRT must not smelt into anything");
+            helper.assertTrue(RecipeLookupCache.getSingle(RecipeType.SMELTING, Items.DIRT)
+                            == RecipeLookupCache.MISS,
+                    "smelting miss must be negative-cached with MISS");
+
+            // Crafting positive hit: 2x2 oak planks -> CRAFTING_TABLE.
+            CraftingInput planksGrid = CraftingInput.of(2, 2, List.of(
+                    new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS),
+                    new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS)));
+            var craftHit = recipes.getRecipeFor(RecipeType.CRAFTING, planksGrid, level);
+            helper.assertTrue(craftHit.isPresent(),
+                    "2x2 oak planks must resolve to a crafting recipe");
+            helper.assertTrue(craftHit.get().value().assemble(planksGrid).is(Items.CRAFTING_TABLE),
+                    "the cached crafting result must stay CRAFTING_TABLE");
+            Object[] planksKey = {Items.OAK_PLANKS, Items.OAK_PLANKS,
+                    Items.OAK_PLANKS, Items.OAK_PLANKS};
+            helper.assertTrue(RecipeLookupCache.getCrafting(RecipeType.CRAFTING, 2, 2, planksKey)
+                            == craftHit.get(),
+                    "crafting hit must populate the crafting cache");
+            helper.assertTrue(RecipeLookupCache.craftingCacheSize() >= 1,
+                    "crafting cache must report the stored hit");
+
+            // Crafting negative miss: 2x2 dirt has no crafting recipe.
+            CraftingInput dirtGrid = CraftingInput.of(2, 2, List.of(
+                    new ItemStack(Items.DIRT), new ItemStack(Items.DIRT),
+                    new ItemStack(Items.DIRT), new ItemStack(Items.DIRT)));
+            var craftMiss = recipes.getRecipeFor(RecipeType.CRAFTING, dirtGrid, level);
+            helper.assertTrue(craftMiss.isEmpty(),
+                    "2x2 dirt must not match a crafting recipe");
+            helper.assertTrue(RecipeLookupCache.getCrafting(RecipeType.CRAFTING, 2, 2,
+                            new Object[]{Items.DIRT, Items.DIRT, Items.DIRT, Items.DIRT})
+                            == RecipeLookupCache.MISS,
+                    "crafting miss must be negative-cached with MISS");
+
+            // Non-default component stack must bypass caching but keep the
+            // exact vanilla result.
+            int singleBefore = RecipeLookupCache.singleInputCacheSize();
+            int craftingBefore = RecipeLookupCache.craftingCacheSize();
+            ItemStack namedIron = new ItemStack(Items.RAW_IRON);
+            namedIron.set(DataComponents.CUSTOM_NAME, Component.literal("Named Iron"));
+            var namedInput = new SingleRecipeInput(namedIron);
+            var namedSmelt = recipes.getRecipeFor(RecipeType.SMELTING, namedInput, level);
+            helper.assertTrue(namedSmelt.isPresent()
+                            && namedSmelt.get().value().assemble(namedInput).is(Items.IRON_INGOT),
+                    "a custom-name stack must keep the vanilla smelting result");
+            helper.assertTrue(RecipeLookupCache.singleInputCacheSize() == singleBefore,
+                    "a custom-name single input must bypass the single-input cache");
+
+            ItemStack namedPlanks = new ItemStack(Items.OAK_PLANKS);
+            namedPlanks.set(DataComponents.CUSTOM_NAME, Component.literal("Named Planks"));
+            CraftingInput namedGrid = CraftingInput.of(2, 2, List.of(
+                    namedPlanks, namedPlanks.copy(), namedPlanks.copy(), namedPlanks.copy()));
+            var namedCraft = recipes.getRecipeFor(RecipeType.CRAFTING, namedGrid, level);
+            helper.assertTrue(namedCraft.isPresent()
+                            && namedCraft.get().value().assemble(namedGrid).is(Items.CRAFTING_TABLE),
+                    "a custom-name crafting grid must keep the vanilla result");
+            helper.assertTrue(RecipeLookupCache.craftingCacheSize() == craftingBefore,
+                    "a custom-name crafting grid must bypass the crafting cache");
+
+            // clearAll must empty the caches without changing vanilla results.
+            RecipeLookupCache.clearAll();
+            helper.assertTrue(RecipeLookupCache.singleInputCacheSize() == 0
+                            && RecipeLookupCache.craftingCacheSize() == 0,
+                    "clearAll must empty single and crafting caches");
+
+            var smeltAfter = recipes.getRecipeFor(RecipeType.SMELTING,
+                    new SingleRecipeInput(new ItemStack(Items.RAW_IRON)), level);
+            helper.assertTrue(smeltAfter.isPresent()
+                            && smeltAfter.get().value().assemble(
+                                    new SingleRecipeInput(new ItemStack(Items.RAW_IRON)))
+                                    .is(Items.IRON_INGOT),
+                    "smelting result must be unchanged after clearAll");
+            helper.assertTrue(recipes.getRecipeFor(RecipeType.SMELTING,
+                            new SingleRecipeInput(new ItemStack(Items.DIRT)), level).isEmpty(),
+                    "smelting miss must be unchanged after clearAll");
+            var craftAfter = recipes.getRecipeFor(RecipeType.CRAFTING, planksGrid, level);
+            helper.assertTrue(craftAfter.isPresent()
+                            && craftAfter.get().value().assemble(planksGrid)
+                                    .is(Items.CRAFTING_TABLE),
+                    "crafting result must be unchanged after clearAll");
+            helper.assertTrue(RecipeLookupCache.singleInputCacheSize() >= 2
+                            && RecipeLookupCache.craftingCacheSize() >= 1,
+                    "lookups after clearAll must repopulate the caches");
+        });
+    }
+
+    // ==================================================================
+    // 11. Perf mixin parity: ArmorStand and grounded AbstractArrow
+    // ==================================================================
+
+    @GameTest(maxTicks = 2000)
+    public void armorStandAndGroundedArrowOptimizationParity(GameTestHelper helper) {
+        runNow(helper, "ArmorStand/arrow perf parity", f -> {
+            boolean oldArmorStands = RelicboundMod.CONFIG.optimizeArmorStands;
+            boolean oldArrows = RelicboundMod.CONFIG.optimizeGroundedArrows;
+            f.onCleanup(() -> {
+                RelicboundMod.CONFIG.optimizeArmorStands = oldArmorStands;
+                RelicboundMod.CONFIG.optimizeGroundedArrows = oldArrows;
+            });
+            RelicboundMod.CONFIG.optimizeArmorStands = true;
+            RelicboundMod.CONFIG.optimizeGroundedArrows = true;
+
+            ServerLevel level = f.level;
+            Bot bot = f.bot("perf");
+            BlockPos base = f.base(2);
+            f.platform(base, 6);
+            f.place(bot, base);
+
+            // Stationary NoGravity armor stand: accepts equipment and damage.
+            ArmorStand noGravity = new ArmorStand(level,
+                    base.getX() + 1.5, base.getY(), base.getZ() + 0.5);
+            noGravity.setNoGravity(true);
+            noGravity.setDeltaMovement(Vec3.ZERO);
+            level.addFreshEntity(noGravity);
+            f.onCleanup(noGravity::discard);
+            noGravity.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+            helper.assertTrue(noGravity.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET),
+                    "a stationary NoGravity armor stand must accept equipment");
+            noGravity.tick();
+            helper.assertTrue(noGravity.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET),
+                    "equipment must survive an optimized tick");
+            helper.assertFalse(noGravity.isRemoved(), "the stand must remain before damage");
+            noGravity.lastHit = level.getGameTime();
+            boolean damaged = noGravity.hurtServer(level,
+                    level.damageSources().playerAttack(bot.player), 1.0f);
+            helper.assertTrue(damaged,
+                    "a stationary NoGravity armor stand must still take damage");
+            helper.assertTrue(noGravity.isRemoved(),
+                    "a player attack must still break the NoGravity armor stand");
+
+            // Stationary Marker armor stand: equipment works, damage stays
+            // rejected exactly like vanilla markers.
+            ArmorStand marker = new ArmorStand(level,
+                    base.getX() - 1.5, base.getY(), base.getZ() + 0.5);
+            Method setMarker = ArmorStand.class.getDeclaredMethod("setMarker", boolean.class);
+            setMarker.setAccessible(true);
+            setMarker.invoke(marker, true);
+            marker.setNoGravity(true);
+            marker.setDeltaMovement(Vec3.ZERO);
+            level.addFreshEntity(marker);
+            f.onCleanup(marker::discard);
+            marker.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.GOLDEN_HELMET));
+            helper.assertTrue(marker.isMarker(), "test must stage a marker armor stand");
+            helper.assertTrue(marker.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET),
+                    "a marker armor stand must still accept equipment");
+            // Marker pushEntities() fast-path parity: the exact marker fast path
+            // must behave identically with optimizeArmorStands OFF and ON.
+            marker.setOldPosAndRot();
+            marker.setDeltaMovement(Vec3.ZERO);
+            RelicboundMod.CONFIG.optimizeArmorStands = false;
+            marker.tick();
+            helper.assertTrue(marker.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET),
+                    "marker equipment must survive a vanilla (OFF) tick");
+            helper.assertFalse(marker.isRemoved(),
+                    "marker armor stand must remain after a vanilla (OFF) tick");
+            RelicboundMod.CONFIG.optimizeArmorStands = true;
+            marker.setOldPosAndRot();
+            marker.setDeltaMovement(Vec3.ZERO);
+            marker.tick();
+            helper.assertTrue(marker.getItemBySlot(EquipmentSlot.HEAD).is(Items.GOLDEN_HELMET),
+                    "marker equipment must survive an optimized tick");
+            helper.assertFalse(marker.isRemoved(),
+                    "marker armor stand must remain after an optimized tick");
+            helper.assertFalse(marker.hurtServer(level,
+                            level.damageSources().playerAttack(bot.player), 1.0f),
+                    "marker armor stands must remain immune to damage like vanilla");
+            helper.assertFalse(marker.isRemoved(),
+                    "a marker armor stand must not be removed by rejected damage");
+
+            // Grounded arrow: stays grounded while supported, dislodges and
+            // falls as soon as the supporting block is broken.
+            BlockPos support = base.offset(3, 0, 3);
+            level.setBlockAndUpdate(support, Blocks.STONE.defaultBlockState());
+            level.setBlockAndUpdate(support.below(), Blocks.STONE.defaultBlockState());
+            HittableArrow arrow = new HittableArrow(level);
+            arrow.setPos(support.getX() + 0.5, support.getY() + 0.5,
+                    support.getZ() + 0.5);
+            arrow.setDeltaMovement(Vec3.ZERO);
+            level.addFreshEntity(arrow);
+            f.onCleanup(arrow::discard);
+            arrow.forceBlockHit(support);
+            helper.assertTrue(arrowInGround(arrow), "forced block hit must ground the arrow");
+            arrow.tick();
+            helper.assertTrue(arrowInGround(arrow),
+                    "grounded arrow must stay grounded on the optimized tick");
+            Vec3 groundedPos = arrow.position();
+            for (int i = 0; i < 5; i++) {
+                arrow.tick();
+            }
+            helper.assertTrue(arrowInGround(arrow),
+                    "grounded arrow must stay grounded while its support block exists");
+            helper.assertTrue(arrow.position().distanceTo(groundedPos) < 0.01,
+                    "grounded arrow must not drift while supported");
+
+            level.setBlockAndUpdate(support, Blocks.AIR.defaultBlockState());
+            arrow.tick();
+            helper.assertFalse(arrowInGround(arrow),
+                    "breaking the supporting block must dislodge the arrow immediately");
+            for (int i = 0; i < 4; i++) {
+                arrow.tick();
+            }
+            helper.assertTrue(arrow.position().y < groundedPos.y - 0.05,
+                    "a dislodged arrow must fall under gravity, y=" + arrow.position().y);
+        });
+    }
+
+    // ==================================================================
+    // 12. Perf mixin parity: Villager PlayerSensor / GolemSensor
+    // ==================================================================
+
+    @GameTest(maxTicks = 2000)
+    public void brainSensorOptimizationParity(GameTestHelper helper) {
+        runNow(helper, "Brain sensor perf parity", f -> {
+            boolean oldSensors = RelicboundMod.CONFIG.optimizeBrainSensors;
+            f.onCleanup(() -> RelicboundMod.CONFIG.optimizeBrainSensors = oldSensors);
+            RelicboundMod.CONFIG.optimizeBrainSensors = true;
+
+            ServerLevel level = f.level;
+            BlockPos base = f.base(2);
+            f.platform(base, 10);
+
+            Villager villager = new Villager(EntityTypes.VILLAGER, level);
+            villager.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+            level.addFreshEntity(villager);
+            f.onCleanup(villager::discard);
+
+            Bot near = f.bot("sensnear");
+            Bot far = f.bot("sensfar");
+            Bot spectator = f.bot("sensspec");
+            f.place(near, base.offset(0, 0, 3));
+            f.place(far, base.offset(0, 0, 6));
+            f.place(spectator, base.offset(0, 0, 2));
+            spectator.player.setGameMode(GameType.SPECTATOR);
+
+            new ExposedPlayerSensor().runDoTick(level, villager);
+            List<Player> nearest = villager.getBrain()
+                    .getMemory(MemoryModuleType.NEAREST_PLAYERS).orElse(List.of());
+            helper.assertTrue(nearest.contains(near.player),
+                    "PlayerSensor must populate NEAREST_PLAYERS with the near player");
+            helper.assertTrue(nearest.contains(far.player),
+                    "PlayerSensor must populate NEAREST_PLAYERS with the far player");
+            helper.assertFalse(nearest.contains(spectator.player),
+                    "PlayerSensor must exclude spectators");
+            helper.assertTrue(nearest.indexOf(near.player) < nearest.indexOf(far.player),
+                    "PlayerSensor must keep nearest-first distance ordering");
+
+            IronGolem golem = new IronGolem(EntityTypes.IRON_GOLEM, level);
+            golem.setPos(base.getX() + 2.5, base.getY(), base.getZ() + 2.5);
+            level.addFreshEntity(golem);
+            f.onCleanup(golem::discard);
+
+            villager.getBrain().eraseMemory(MemoryModuleType.GOLEM_DETECTED_RECENTLY);
+            villager.getBrain().setMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES, List.of(golem));
+            GolemSensor.checkForNearbyGolem(villager);
+            helper.assertTrue(villager.getBrain()
+                            .getMemory(MemoryModuleType.GOLEM_DETECTED_RECENTLY).orElse(false),
+                    "GolemSensor must set GOLEM_DETECTED_RECENTLY when a golem is nearby");
+
+            Villager lonely = new Villager(EntityTypes.VILLAGER, level);
+            lonely.setPos(base.getX() - 2.5, base.getY(), base.getZ() + 0.5);
+            level.addFreshEntity(lonely);
+            f.onCleanup(lonely::discard);
+            lonely.getBrain().eraseMemory(MemoryModuleType.GOLEM_DETECTED_RECENTLY);
+            lonely.getBrain().setMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES, List.of());
+            GolemSensor.checkForNearbyGolem(lonely);
+            helper.assertFalse(lonely.getBrain()
+                            .getMemory(MemoryModuleType.GOLEM_DETECTED_RECENTLY).orElse(false),
+                    "GolemSensor must not flag a golem when the list has none");
+            lonely.getBrain().eraseMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES);
+            GolemSensor.checkForNearbyGolem(lonely);
+            helper.assertFalse(lonely.getBrain()
+                            .getMemory(MemoryModuleType.GOLEM_DETECTED_RECENTLY).orElse(false),
+                    "GolemSensor must safely no-op when the memory is absent");
+        });
+    }
+
+    // ==================================================================
+    // 13. Perf mixin parity: GoalSelector + internal optimization caches
+    // ==================================================================
+
+    @GameTest(maxTicks = 2000)
+    public void goalSelectorAndInternalOptimizationParity(GameTestHelper helper) {
+        runNow(helper, "GoalSelector/internal parity", f -> {
+            boolean oldGoals = RelicboundMod.CONFIG.optimizeGoalSelector;
+            boolean oldGrim = RelicboundMod.CONFIG.enableGrimExemptions;
+            f.onCleanup(() -> {
+                RelicboundMod.CONFIG.optimizeGoalSelector = oldGoals;
+                RelicboundMod.CONFIG.enableGrimExemptions = oldGrim;
+            });
+            RelicboundMod.CONFIG.optimizeGoalSelector = true;
+            RelicboundMod.CONFIG.enableGrimExemptions = true;
+
+            // GoalSelector: active goal ticks, stops cleanly, honors disabled
+            // flags, then restarts after the flag is re-enabled.
+            GoalSelector selector = new GoalSelector();
+            int[] starts = {0};
+            int[] ticks = {0};
+            int[] stops = {0};
+            boolean[] canUse = {true};
+            boolean[] continueUse = {true};
+            Goal goal = new Goal() {
+                @Override
+                public boolean canUse() {
+                    return canUse[0];
+                }
+
+                @Override
+                public boolean canContinueToUse() {
+                    return continueUse[0];
+                }
+
+                @Override
+                public void start() {
+                    starts[0]++;
+                }
+
+                @Override
+                public void stop() {
+                    stops[0]++;
+                }
+
+                @Override
+                public boolean requiresUpdateEveryTick() {
+                    return true;
+                }
+
+                @Override
+                public void tick() {
+                    ticks[0]++;
+                }
+            };
+            goal.setFlags(EnumSet.of(Goal.Flag.MOVE));
+            selector.addGoal(1, goal);
+
+            selector.tick();
+            helper.assertTrue(selectorHasRunningGoal(selector),
+                    "an eligible goal must start under optimized GoalSelector.tick");
+            helper.assertTrue(starts[0] == 1 && ticks[0] == 1,
+                    "goal start/tick counts must be 1/1, got " + starts[0] + "/" + ticks[0]);
+
+            selector.tick();
+            helper.assertTrue(starts[0] == 1 && ticks[0] == 2,
+                    "running goal must keep ticking without restarting, got "
+                            + starts[0] + "/" + ticks[0]);
+
+            canUse[0] = false;
+            continueUse[0] = false;
+            selector.tick();
+            helper.assertFalse(selectorHasRunningGoal(selector),
+                    "a goal that cannot continue must stop");
+            helper.assertTrue(stops[0] == 1, "goal stop count must be 1");
+
+            canUse[0] = true;
+            continueUse[0] = true;
+            selector.disableControlFlag(Goal.Flag.MOVE);
+            selector.tick();
+            helper.assertFalse(selectorHasRunningGoal(selector),
+                    "disabled control flags must prevent the goal from starting");
+            helper.assertTrue(starts[0] == 1, "disabled goal must not start");
+
+            selector.enableControlFlag(Goal.Flag.MOVE);
+            selector.tick();
+            helper.assertTrue(selectorHasRunningGoal(selector),
+                    "re-enabled goal must start under optimized GoalSelector.tick");
+            helper.assertTrue(starts[0] == 2,
+                    "re-enabled goal start count must be 2, got " + starts[0]);
+
+            // GrimExemption vanilla movement bridge.
+            Bot bot = f.bot("opt");
+            BlockPos base = f.base(2);
+            f.place(bot, base);
+            GrimExemption.onPlayerDisconnect(bot.player);
+            helper.assertFalse(GrimExemption.isVanillaMoveExempt(bot.player),
+                    "fresh player must not have a vanilla move exemption");
+            GrimExemption.grantForMillis(bot.player, 5_000L);
+            helper.assertTrue(GrimExemption.isVanillaMoveExempt(bot.player),
+                    "grantForMillis must activate vanilla move exemption");
+            helper.assertTrue(GrimExemption.isVanillaMoveExempt(bot.id),
+                    "vanilla move exemption must also resolve by UUID");
+            GrimExemption.onPlayerDisconnect(bot.player);
+            helper.assertFalse(GrimExemption.isVanillaMoveExempt(bot.player),
+                    "disconnect must clear the vanilla move exemption");
+
+            // DuelStatsStore dirty tracking.
+            DuelStatsStore statsStore = new DuelStatsStore();
+            helper.assertFalse(statsStore.isDirty(), "a fresh stats store must be clean");
+            DuelStatsStore.PlayerStats stats =
+                    statsStore.getOrCreate(UUID.randomUUID(), "PerfTester");
+            helper.assertTrue(stats != null && statsStore.isDirty(),
+                    "mutating duel stats must mark the store dirty");
+
+            // QuestManager catalogue + find cache.
+            QuestManager quests = RelicboundMod.QUESTS;
+            int countBefore = quests.questCount();
+            helper.assertTrue(countBefore == 48,
+                    "quest catalogue must contain 48 quests, got " + countBefore);
+            Field catalogField = QuestManager.class.getDeclaredField("questCatalog");
+            catalogField.setAccessible(true);
+            Object firstCatalog = catalogField.get(quests);
+            helper.assertTrue(firstCatalog != null,
+                    "QuestManager questCatalog cache must be populated");
+            helper.assertTrue(quests.questCount() == countBefore,
+                    "repeated questCount must stay stable");
+            helper.assertTrue(catalogField.get(quests) == firstCatalog,
+                    "repeated quest lookups must reuse the cached catalogue");
+            Method findQuest = QuestManager.class.getDeclaredMethod("find", String.class);
+            findQuest.setAccessible(true);
+            Object questDef = findQuest.invoke(quests, "c2_slay30");
+            helper.assertTrue(questDef != null,
+                    "QuestManager.find must resolve a known quest from the cache");
+            helper.assertTrue(findQuest.invoke(quests, "c2_slay30") == questDef,
+                    "QuestManager.find hits must return the cached quest object");
+            helper.assertTrue(findQuest.invoke(quests, "__missing_quest__") == null,
+                    "QuestManager.find must return null for unknown quest ids");
+
+            // RelicManager.isLoadoutValid single-pass parity with LoadoutRules.
+            bot.player.getInventory().clearContent();
+            helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(bot.player),
+                    "an empty loadout must be valid");
+            helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(bot.player)
+                            == LoadoutRules.isValid(
+                                    RelicboundMod.RELICS.countCombatRelics(bot.player),
+                                    RelicboundMod.RELICS.countUtilityRelics(bot.player)),
+                    "isLoadoutValid must match LoadoutRules on an empty loadout");
+            ItemStack blade = RelicboundMod.RELICS.createRelicStack(RelicType.PHANTOM_BLADE);
+            ItemStack dawn = RelicboundMod.RELICS.createRelicStack(RelicType.DAWNBREAKER);
+            ItemStack forge = RelicboundMod.RELICS.createRelicStack(RelicType.FORGEHEART);
+            ItemStack zephyr = RelicboundMod.RELICS.createRelicStack(RelicType.ZEPHYR_BOOTS);
+            bot.player.getInventory().setItem(0, blade);
+            bot.player.getInventory().setItem(1, dawn);
+            helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(bot.player)
+                            == LoadoutRules.isValid(
+                                    RelicboundMod.RELICS.countCombatRelics(bot.player),
+                                    RelicboundMod.RELICS.countUtilityRelics(bot.player)),
+                    "isLoadoutValid must match LoadoutRules for two combat relics");
+            helper.assertFalse(RelicboundMod.RELICS.isLoadoutValid(bot.player),
+                    "two combat relics must remain invalid");
+            bot.player.getInventory().setItem(1, forge);
+            bot.player.getInventory().setItem(2, zephyr);
+            helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(bot.player)
+                            == LoadoutRules.isValid(
+                                    RelicboundMod.RELICS.countCombatRelics(bot.player),
+                                    RelicboundMod.RELICS.countUtilityRelics(bot.player)),
+                    "isLoadoutValid must match LoadoutRules for two utility relics");
+            helper.assertFalse(RelicboundMod.RELICS.isLoadoutValid(bot.player),
+                    "two utility relics must remain invalid");
+            bot.player.getInventory().setItem(2, ItemStack.EMPTY);
+            helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(bot.player),
+                    "one combat and one utility relic must be valid");
+            helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(bot.player)
+                            == LoadoutRules.isValid(
+                                    RelicboundMod.RELICS.countCombatRelics(bot.player),
+                                    RelicboundMod.RELICS.countUtilityRelics(bot.player)),
+                    "isLoadoutValid must match LoadoutRules for a legal loadout");
+        });
+    }
+
+
+    // ==================================================================
+    // 14. Perf parity: entity tracking index + block effects (rain/cobweb/campfire)
+    // ==================================================================
+
+    @GameTest(maxTicks = 4000)
+    public void entityTrackingAndBlockEffectsParity(GameTestHelper helper) {
+        runNow(helper, "Entity tracking/block effects parity", f -> {
+            boolean oldTracking = RelicboundMod.CONFIG.optimizeEntityTracking;
+            boolean oldBlockEffects = RelicboundMod.CONFIG.optimizeEntityBlockEffects;
+            try {
+                RelicboundMod.CONFIG.optimizeEntityTracking = true;
+                RelicboundMod.CONFIG.optimizeEntityBlockEffects = true;
+                ServerLevel level = f.level;
+                BlockPos base = f.base(2);
+                f.platform(base, 10);
+
+                float oldRain = level.getRainLevel(1.0f);
+                level.setRainLevel(1.0f);
+                f.onCleanup(() -> level.setRainLevel(oldRain));
+
+                // --- Entity tracking visibility / unpairing ---
+                Bot viewer = f.bot("track");
+                f.place(viewer, base);
+                // Mirror the server tick's chunk tracking view sync after the
+                // teleport, since this scenario runs inside a single tick.
+                viewer.player.setChunkTrackingView(net.minecraft.server.level.ChunkTrackingView.of(
+                        viewer.player.chunkPosition(), 2));
+
+                Pig trackedPig = new Pig(EntityTypes.PIG, level);
+                trackedPig.setNoAi(true);
+                trackedPig.setNoGravity(true);
+                trackedPig.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+                trackedPig.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(trackedPig);
+                f.onCleanup(trackedPig::discard);
+
+                ChunkMapPerfAccess chunkAccess =
+                        (ChunkMapPerfAccess) (Object) level.getChunkSource().chunkMap;
+                EntityTrackingIndex index = chunkAccess.relicbound$trackingIndex();
+                index.rebuild(level.players());
+                helper.assertTrue(index.isBuilt(),
+                        "ChunkMap tracking index must rebuild from level.players()");
+                var targetChunk = trackedPig.chunkPosition();
+                var viewerBucket = index.playersInChunk(targetChunk.x(), targetChunk.z());
+                helper.assertTrue(viewerBucket != null && viewerBucket.contains(viewer.player),
+                        "tracking index must bucket the nearby viewer in the entity chunk");
+
+                Object tracked = trackedEntityFor(level, trackedPig);
+                helper.assertTrue(tracked != null,
+                        "chunk map must expose a TrackedEntity for the staged pig");
+                callUpdatePlayers(tracked, level.players());
+                Set<?> seenBy = trackedSeenBy(tracked);
+                helper.assertTrue(seenBy.contains(viewer.player.connection),
+                        "nearby viewer must be paired under optimizeEntityTracking");
+
+                double homeX = trackedPig.getX();
+                double homeY = trackedPig.getY();
+                double homeZ = trackedPig.getZ();
+                trackedPig.setPos(homeX + 400.0, homeY, homeZ);
+                index.rebuild(level.players());
+                callUpdatePlayers(tracked, level.players());
+                helper.assertFalse(seenBy.contains(viewer.player.connection),
+                        "moving the tracked entity out of range must unpair the viewer");
+
+                trackedPig.setPos(homeX, homeY, homeZ);
+                index.rebuild(level.players());
+                callUpdatePlayers(tracked, level.players());
+                helper.assertTrue(seenBy.contains(viewer.player.connection),
+                        "returning the entity into range must pair the viewer again");
+
+                // --- Burning entity in rain must still be extinguished ---
+                BlockPos burnPos = base.offset(-3, 0, 0);
+                int rainY = level.getHeightmapPos(
+                        net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING,
+                        burnPos).getY() + 1;
+                Pig burnPig = new Pig(EntityTypes.PIG, level);
+                burnPig.setNoAi(true);
+                burnPig.setNoGravity(true);
+                burnPig.setPos(burnPos.getX() + 0.5, rainY, burnPos.getZ() + 0.5);
+                burnPig.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(burnPig);
+                f.onCleanup(burnPig::discard);
+                burnPig.setOldPosAndRot();
+                burnPig.setRemainingFireTicks(200);
+                helper.assertTrue(level.isRaining(),
+                        "test must stage active rain before checking extinguish parity");
+                helper.assertTrue(level.isRainingAt(burnPig.blockPosition()),
+                        "test rain must reach the burning entity position");
+                burnPig.tick();
+                helper.assertTrue(burnPig.getRemainingFireTicks() <= 0,
+                        "burning entity in rain must still be extinguished under optimizeEntityBlockEffects, remaining="
+                                + burnPig.getRemainingFireTicks());
+
+                // --- Stationary entity inside cobweb still receives block effects ---
+                BlockPos webPos = base.offset(-1, 0, 0);
+                level.setBlockAndUpdate(webPos, Blocks.COBWEB.defaultBlockState());
+                f.onCleanup(() -> level.setBlockAndUpdate(webPos, Blocks.AIR.defaultBlockState()));
+                Pig webPig = new Pig(EntityTypes.PIG, level);
+                webPig.setNoAi(true);
+                webPig.setNoGravity(true);
+                webPig.setPos(webPos.getX() + 0.5, webPos.getY(), webPos.getZ() + 0.5);
+                webPig.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(webPig);
+                f.onCleanup(webPig::discard);
+                webPig.setOldPosAndRot();
+                webPig.tick();
+                Vec3 webStuck = stuckSpeedMultiplier(webPig);
+                helper.assertTrue(webStuck.x < 0.99 || webStuck.z < 0.99,
+                        "stationary entity inside cobweb must still be slowed by block effects, stuck="
+                                + webStuck);
+
+                // --- Stationary entity inside lit campfire still takes block damage ---
+                BlockPos firePos = base.offset(1, 0, 0);
+                level.setBlockAndUpdate(firePos,
+                        Blocks.CAMPFIRE.defaultBlockState().setValue(CampfireBlock.LIT, true));
+                f.onCleanup(() -> level.setBlockAndUpdate(firePos, Blocks.AIR.defaultBlockState()));
+                Pig firePig = new Pig(EntityTypes.PIG, level);
+                firePig.setNoAi(true);
+                firePig.setNoGravity(true);
+                firePig.setPos(firePos.getX() + 0.5, firePos.getY(), firePos.getZ() + 0.5);
+                firePig.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(firePig);
+                f.onCleanup(firePig::discard);
+                firePig.setOldPosAndRot();
+                float healthBefore = firePig.getHealth();
+                firePig.tick();
+                helper.assertTrue(firePig.getHealth() < healthBefore,
+                        "stationary entity inside lit campfire must still receive block damage, health="
+                                + firePig.getHealth());
+
+                // --- Stationary non-burning entity ticks cleanly ---
+                BlockPos idlePos = base.offset(3, 0, 0);
+                Pig idlePig = new Pig(EntityTypes.PIG, level);
+                idlePig.setNoAi(true);
+                idlePig.setNoGravity(true);
+                idlePig.setPos(idlePos.getX() + 0.5, idlePos.getY(), idlePos.getZ() + 0.5);
+                idlePig.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(idlePig);
+                f.onCleanup(idlePig::discard);
+                idlePig.setOldPosAndRot();
+                Vec3 idleStart = idlePig.position();
+                for (int i = 0; i < 5; i++) {
+                    idlePig.setDeltaMovement(Vec3.ZERO);
+                    idlePig.tick();
+                }
+                helper.assertFalse(idlePig.isRemoved(),
+                        "stationary non-burning entity must remain alive across optimized ticks");
+                helper.assertTrue(idlePig.position().distanceToSqr(idleStart) < 0.05,
+                        "stationary non-burning entity must not drift under optimizeEntityBlockEffects");
+                helper.assertTrue(idlePig.getRemainingFireTicks() <= 0,
+                        "non-burning entity in rain must stay non-burning");
+            } finally {
+                RelicboundMod.CONFIG.optimizeEntityTracking = oldTracking;
+                RelicboundMod.CONFIG.optimizeEntityBlockEffects = oldBlockEffects;
+            }
+        });
+    }
+
+    // ==================================================================
+    // 15. Perf parity: pathfinding backoff, brain behaviors, idle ticks, loadout
+    // ==================================================================
+
+    @GameTest(maxTicks = 4000)
+    public void pathfindingBackoffBehaviorsAndIdleEntityParity(GameTestHelper helper) {
+        runNow(helper, "Pathfinding/behaviors/idle parity", f -> {
+            boolean oldPath = RelicboundMod.CONFIG.optimizePathfindingBackoff;
+            boolean oldIdle = RelicboundMod.CONFIG.optimizeIdleEntityTick;
+            boolean oldGoals = RelicboundMod.CONFIG.optimizeGoalSelector;
+            boolean oldBrain = RelicboundMod.CONFIG.optimizeBrainBehaviors;
+            boolean oldSensors = RelicboundMod.CONFIG.optimizeBrainSensors;
+            try {
+                RelicboundMod.CONFIG.optimizePathfindingBackoff = true;
+                RelicboundMod.CONFIG.optimizeIdleEntityTick = true;
+                RelicboundMod.CONFIG.optimizeGoalSelector = true;
+                RelicboundMod.CONFIG.optimizeBrainBehaviors = true;
+                RelicboundMod.CONFIG.optimizeBrainSensors = true;
+
+                ServerLevel level = f.level;
+                BlockPos base = f.base(2);
+                f.platform(base, 12);
+
+                // --- Walled-off zombie pathfinding backoff ---
+                List<BlockPos> cageBlocks = new ArrayList<>();
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dz == 0) continue;
+                        for (int dy = 0; dy < 3; dy++) {
+                            BlockPos wall = base.offset(dx, dy, dz);
+                            level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+                            cageBlocks.add(wall);
+                        }
+                    }
+                }
+                f.onCleanup(() -> {
+                    for (BlockPos pos : cageBlocks) {
+                        level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                    }
+                });
+
+                BlockPos pathTarget = base.offset(5, 0, 0);
+                Zombie pathZombie = new Zombie(EntityTypes.ZOMBIE, level);
+                pathZombie.setNoAi(true);
+                pathZombie.setPos(base.getX() + 0.5, base.getY(), base.getZ() + 0.5);
+                pathZombie.setOnGround(true);
+                level.addFreshEntity(pathZombie);
+                f.onCleanup(pathZombie::discard);
+                var nav = pathZombie.getNavigation();
+                var blockedPath = nav.createPath(pathTarget, 1);
+                helper.assertTrue(blockedPath == null || !blockedPath.canReach(),
+                        "walled-off zombie must report an unreachable path");
+                helper.assertTrue(nav.createPath(pathTarget, 1) == null,
+                        "repeated unreachable path lookup must stay null during backoff");
+                nav.stop();
+                var blockedAfterStop = nav.createPath(pathTarget, 1);
+                helper.assertTrue(blockedAfterStop == null || !blockedAfterStop.canReach(),
+                        "stop() reset must still report unreachable while the wall exists");
+                for (int dy = 0; dy < 3; dy++) {
+                    level.setBlockAndUpdate(base.offset(1, dy, 0),
+                            Blocks.AIR.defaultBlockState());
+                }
+                nav.recomputePath();
+                var openPath = nav.createPath(pathTarget, 1);
+                helper.assertTrue(openPath != null && openPath.canReach(),
+                        "opening the wall plus recomputePath() reset must allow a reachable path");
+                helper.assertTrue(pathZombie.isAlive(),
+                        "pathfinding backoff must not remove or break the zombie");
+
+                // --- NearestItemSensor + villager brain behaviors ---
+                Villager villager = new Villager(EntityTypes.VILLAGER, level);
+                villager.setNoGravity(true);
+                villager.setPos(base.getX() + 3.5, base.getY(), base.getZ() + 3.5);
+                villager.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(villager);
+                f.onCleanup(villager::discard);
+                ItemEntity bread = new ItemEntity(level,
+                        base.getX() + 4.5, base.getY() + 0.25, base.getZ() + 3.5,
+                        new ItemStack(Items.BREAD));
+                bread.setNoGravity(true);
+                bread.setDeltaMovement(Vec3.ZERO);
+                bread.setNeverPickUp();
+                level.addFreshEntity(bread);
+                f.onCleanup(bread::discard);
+
+                new ExposedNearestItemSensor().runDoTick(level, villager);
+                Object memory = villager.getBrain()
+                        .getMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM).orElse(null);
+                Object selectedItem = memory instanceof Optional<?> opt
+                        ? opt.orElse(null) : memory;
+                helper.assertTrue(selectedItem == bread,
+                        "NearestItemSensor must select the nearby wanted bread under optimizeBrainBehaviors");
+                villager.getBrain().tick(level, villager);
+                villager.getBrain().tick(level, villager);
+                helper.assertTrue(villager.isAlive(),
+                        "villager brain behaviors must run cleanly under optimizeBrainBehaviors");
+                helper.assertFalse(bread.isRemoved(),
+                        "item entity must remain present while brain sensors run");
+
+                // --- Active MobEffectInstance ticks and expires under optimizeIdleEntityTick ---
+                BlockPos effectPos = base.offset(-3, 0, 0);
+                Pig effectPig = new Pig(EntityTypes.PIG, level);
+                effectPig.setNoAi(true);
+                effectPig.setNoGravity(true);
+                effectPig.setPos(effectPos.getX() + 0.5, effectPos.getY(), effectPos.getZ() + 0.5);
+                effectPig.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(effectPig);
+                f.onCleanup(effectPig::discard);
+                effectPig.setOldPosAndRot();
+                helper.assertTrue(effectPig.addEffect(
+                                new MobEffectInstance(MobEffects.SPEED, 5, 0)),
+                        "test effect must be added to the living entity");
+                helper.assertTrue(effectPig.hasEffect(MobEffects.SPEED),
+                        "living entity must report the active effect");
+                effectPig.tick();
+                MobEffectInstance afterOneTick = effectPig.getEffect(MobEffects.SPEED);
+                helper.assertTrue(afterOneTick != null && afterOneTick.getDuration() < 5,
+                        "active MobEffectInstance must still tick under optimizeIdleEntityTick");
+                for (int i = 0; i < 10 && effectPig.hasEffect(MobEffects.SPEED); i++) {
+                    effectPig.tick();
+                }
+                helper.assertFalse(effectPig.hasEffect(MobEffects.SPEED),
+                        "active MobEffectInstance must still expire under optimizeIdleEntityTick");
+
+                // --- Entity.computeSpeed stationary zero vs moving non-zero ---
+                BlockPos speedPos = base.offset(-3, 0, 3);
+                Pig speedPig = new Pig(EntityTypes.PIG, level);
+                speedPig.setNoAi(true);
+                speedPig.setNoGravity(true);
+                speedPig.setPos(speedPos.getX() + 0.5, speedPos.getY(), speedPos.getZ() + 0.5);
+                speedPig.setDeltaMovement(Vec3.ZERO);
+                level.addFreshEntity(speedPig);
+                f.onCleanup(speedPig::discard);
+                invokeComputeSpeed(speedPig);
+                Vec3 startSpeed = lastKnownSpeed(speedPig);
+                helper.assertTrue(startSpeed != null && startSpeed.lengthSqr() < 1.0E-9,
+                        "Entity.computeSpeed must report Vec3.ZERO while stationary, got "
+                                + startSpeed);
+                invokeComputeSpeed(speedPig);
+                Vec3 stillSpeed = lastKnownSpeed(speedPig);
+                helper.assertTrue(stillSpeed != null && stillSpeed.lengthSqr() < 1.0E-9,
+                        "repeated stationary computeSpeed must stay zero, got " + stillSpeed);
+                speedPig.setPos(speedPos.getX() + 1.5, speedPos.getY(),
+                        speedPos.getZ() + 0.5);
+                invokeComputeSpeed(speedPig);
+                Vec3 movedSpeed = lastKnownSpeed(speedPig);
+                helper.assertTrue(movedSpeed != null && movedSpeed.lengthSqr() > 0.25,
+                        "Entity.computeSpeed must become non-zero after moving, got " + movedSpeed);
+
+                // --- isLoadoutValid invalidates immediately on same-tick mutation ---
+                Bot loadoutBot = f.bot("loadout");
+                f.place(loadoutBot, base.offset(4, 0, -3));
+                loadoutBot.player.getInventory().clearContent();
+                ItemStack blade = RelicboundMod.RELICS.createRelicStack(RelicType.PHANTOM_BLADE);
+                ItemStack dawn = RelicboundMod.RELICS.createRelicStack(RelicType.DAWNBREAKER);
+                loadoutBot.player.getInventory().setItem(0, blade);
+                helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(loadoutBot.player),
+                        "one combat relic loadout must be valid and cached");
+                int tickBefore = f.server.getTickCount();
+                loadoutBot.player.getInventory().setItem(1, dawn);
+                helper.assertTrue(f.server.getTickCount() == tickBefore,
+                        "inventory mutation must be on the same server tick");
+                helper.assertFalse(RelicboundMod.RELICS.isLoadoutValid(loadoutBot.player),
+                        "isLoadoutValid must invalidate immediately on same-tick inventory mutation");
+                loadoutBot.player.getInventory().setItem(1, ItemStack.EMPTY);
+                helper.assertTrue(RelicboundMod.RELICS.isLoadoutValid(loadoutBot.player),
+                        "isLoadoutValid must recover when the illegal relic is removed");
+            } finally {
+                RelicboundMod.CONFIG.optimizePathfindingBackoff = oldPath;
+                RelicboundMod.CONFIG.optimizeIdleEntityTick = oldIdle;
+                RelicboundMod.CONFIG.optimizeGoalSelector = oldGoals;
+                RelicboundMod.CONFIG.optimizeBrainBehaviors = oldBrain;
+                RelicboundMod.CONFIG.optimizeBrainSensors = oldSensors;
+            }
+        });
+    }
+
+    // ==================================================================
+    // 16. Paired A/B performance benchmark (OFF vs ON, no timing thresholds)
+    // ==================================================================
+
+    @GameTest(maxTicks = 4000)
+    public void performanceBenchmarkBeforeVsAfter(GameTestHelper helper) {
+        runNow(helper, "Performance benchmark OFF vs ON", f -> {
+            ServerLevel level = f.level;
+            BlockPos base = f.base(2);
+            f.platform(base, 12);
+
+            boolean oldRecipeCache = RelicboundMod.CONFIG.enableRecipeLookupCache;
+            boolean oldBlockEffects = RelicboundMod.CONFIG.optimizeEntityBlockEffects;
+            boolean oldArrows = RelicboundMod.CONFIG.optimizeGroundedArrows;
+            boolean oldArmorStands = RelicboundMod.CONFIG.optimizeArmorStands;
+            boolean oldBrainSensors = RelicboundMod.CONFIG.optimizeBrainSensors;
+            boolean oldBrainBehaviors = RelicboundMod.CONFIG.optimizeBrainBehaviors;
+            boolean oldPathBackoff = RelicboundMod.CONFIG.optimizePathfindingBackoff;
+            boolean oldIdleTick = RelicboundMod.CONFIG.optimizeIdleEntityTick;
+            boolean oldGoalSelector = RelicboundMod.CONFIG.optimizeGoalSelector;
+            float oldRain = level.getRainLevel(1.0f);
+
+            List<Entity> allBenchEntities = new ArrayList<>();
+            List<BlockPos> allRestoreBlocks = new ArrayList<>();
+            try {
+                // --- Short JVM warmup before any timed block ---
+                long warmStart = System.nanoTime();
+                var warmRecipes = f.server.getRecipeManager();
+                var warmDirt = new SingleRecipeInput(new ItemStack(Items.DIRT));
+                var warmIron = new SingleRecipeInput(new ItemStack(Items.RAW_IRON));
+                var warmDirtGrid = CraftingInput.of(2, 2, List.of(
+                        new ItemStack(Items.DIRT), new ItemStack(Items.DIRT),
+                        new ItemStack(Items.DIRT), new ItemStack(Items.DIRT)));
+                var warmPlanksGrid = CraftingInput.of(2, 2, List.of(
+                        new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS),
+                        new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS)));
+                RecipeLookupCache.clearAll();
+                for (int mode = 0; mode < 2; mode++) {
+                    RelicboundMod.CONFIG.enableRecipeLookupCache = mode == 1;
+                    for (int i = 0; i < 150; i++) {
+                        warmRecipes.getRecipeFor(RecipeType.SMELTING, warmDirt, level);
+                        warmRecipes.getRecipeFor(RecipeType.CRAFTING, warmDirtGrid, level);
+                        warmRecipes.getRecipeFor(RecipeType.SMELTING, warmIron, level);
+                        warmRecipes.getRecipeFor(RecipeType.CRAFTING, warmPlanksGrid, level);
+                    }
+                }
+                RelicboundMod.CONFIG.enableRecipeLookupCache = oldRecipeCache;
+                Bot benchBot = f.bot("bench");
+                f.place(benchBot, base);
+                benchBot.player.getInventory().clearContent();
+                benchBot.player.getInventory().setItem(0,
+                        RelicboundMod.RELICS.createRelicStack(RelicType.PHANTOM_BLADE));
+                benchBot.player.getInventory().setItem(1,
+                        RelicboundMod.RELICS.createRelicStack(RelicType.ZEPHYR_BOOTS));
+                for (int i = 0; i < 200; i++) RelicboundMod.RELICS.isLoadoutValid(benchBot.player);
+                Object warmBuffer = new Object();
+                FakeBenchEvent warmEvent = new FakeBenchEvent(warmBuffer);
+                for (int i = 0; i < 5000; i++) {
+                    if (GrimPacketEventsGuardRules.eventBuffer(warmEvent) != warmBuffer) {
+                        throw new AssertionError("warmup eventBuffer mismatch");
+                    }
+                }
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "warmup off_ms=%.2f",
+                        (System.nanoTime() - warmStart) / 1_000_000.0));
+
+                // ----------------------------------------------------------
+                // 1. recipe_lookup: 2000 smelting misses + 2000 crafting misses + 2000 hits
+                // ----------------------------------------------------------
+                var recipes = f.server.getRecipeManager();
+                var dirtSmelt = new SingleRecipeInput(new ItemStack(Items.DIRT));
+                var ironSmelt = new SingleRecipeInput(new ItemStack(Items.RAW_IRON));
+                var dirtGrid = CraftingInput.of(2, 2, List.of(
+                        new ItemStack(Items.DIRT), new ItemStack(Items.DIRT),
+                        new ItemStack(Items.DIRT), new ItemStack(Items.DIRT)));
+                var planksGrid = CraftingInput.of(2, 2, List.of(
+                        new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS),
+                        new ItemStack(Items.OAK_PLANKS), new ItemStack(Items.OAK_PLANKS)));
+                RelicboundMod.CONFIG.enableRecipeLookupCache = false;
+                RecipeLookupCache.clearAll();
+                long t0 = System.nanoTime();
+                int offRecipeOk = runRecipeBenchmark(recipes, level, dirtSmelt, ironSmelt,
+                        dirtGrid, planksGrid, 2000);
+                long offRecipeNs = System.nanoTime() - t0;
+                RelicboundMod.CONFIG.enableRecipeLookupCache = true;
+                RecipeLookupCache.clearAll();
+                t0 = System.nanoTime();
+                int onRecipeOk = runRecipeBenchmark(recipes, level, dirtSmelt, ironSmelt,
+                        dirtGrid, planksGrid, 2000);
+                long onRecipeNs = System.nanoTime() - t0;
+                helper.assertTrue(offRecipeOk == 6000 && onRecipeOk == 6000,
+                        "recipe benchmark must return exact miss/hit results, off=" + offRecipeOk
+                                + " on=" + onRecipeOk);
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "recipe_lookup off_ns=%d on_ns=%d calls=6000 speedup=%.2fx",
+                        offRecipeNs, onRecipeNs, speedup(offRecipeNs, onRecipeNs)));
+                RecipeLookupCache.clearAll();
+
+                // ----------------------------------------------------------
+                // 2. entity_block_effects_rain: 150 stationary non-burning entities x 20 ticks
+                // ----------------------------------------------------------
+                level.setRainLevel(1.0f);
+                List<ArmorStand> rainStands = new ArrayList<>();
+                for (int i = 0; i < 150; i++) {
+                    double x = base.getX() + 0.5 + ((i % 15) - 7) * 1.2;
+                    double z = base.getZ() + 0.5 + ((i / 15) - 4) * 1.2;
+                    ArmorStand stand = new ArmorStand(level, x, base.getY(), z);
+                    stand.setNoGravity(true);
+                    stand.setDeltaMovement(Vec3.ZERO);
+                    stand.setOldPosAndRot();
+                    level.addFreshEntity(stand);
+                    allBenchEntities.add(stand);
+                    rainStands.add(stand);
+                }
+                RelicboundMod.CONFIG.optimizeEntityBlockEffects = false;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (ArmorStand stand : rainStands) {
+                        stand.setDeltaMovement(Vec3.ZERO);
+                        stand.tick();
+                    }
+                }
+                long offBlockNs = System.nanoTime() - t0;
+                RelicboundMod.CONFIG.optimizeEntityBlockEffects = true;
+                for (ArmorStand stand : rainStands) {
+                    stand.setOldPosAndRot();
+                    stand.setDeltaMovement(Vec3.ZERO);
+                }
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (ArmorStand stand : rainStands) {
+                        stand.setDeltaMovement(Vec3.ZERO);
+                        stand.tick();
+                    }
+                }
+                long onBlockNs = System.nanoTime() - t0;
+                for (ArmorStand stand : rainStands) {
+                    helper.assertFalse(stand.isRemoved(),
+                            "rain benchmark entity must survive optimized block-effect ticks");
+                    helper.assertTrue(stand.getRemainingFireTicks() <= 0,
+                            "rain benchmark entity must stay non-burning");
+                }
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "entity_block_effects_rain off_ns=%d on_ns=%d entities=150 ticks=20 speedup=%.2fx",
+                        offBlockNs, onBlockNs, speedup(offBlockNs, onBlockNs)));
+                discardEntities(rainStands);
+                level.setRainLevel(oldRain);
+
+                // ----------------------------------------------------------
+                // 3. grounded_arrows: 150 grounded arrows x 20 ticks
+                // ----------------------------------------------------------
+                BlockPos arrowSupport = base.offset(8, 0, 8);
+                level.setBlockAndUpdate(arrowSupport, Blocks.STONE.defaultBlockState());
+                allRestoreBlocks.add(arrowSupport);
+                List<HittableArrow> arrows = new ArrayList<>();
+                for (int i = 0; i < 150; i++) {
+                    HittableArrow arrow = new HittableArrow(level);
+                    arrow.setPos(arrowSupport.getX() + 0.5, arrowSupport.getY() + 0.5,
+                            arrowSupport.getZ() + 0.5);
+                    arrow.setDeltaMovement(Vec3.ZERO);
+                    level.addFreshEntity(arrow);
+                    arrow.forceBlockHit(arrowSupport);
+                    allBenchEntities.add(arrow);
+                    arrows.add(arrow);
+                }
+                RelicboundMod.CONFIG.optimizeGroundedArrows = false;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (HittableArrow arrow : arrows) arrow.tick();
+                }
+                long offArrowNs = System.nanoTime() - t0;
+                RelicboundMod.CONFIG.optimizeGroundedArrows = true;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (HittableArrow arrow : arrows) arrow.tick();
+                }
+                long onArrowNs = System.nanoTime() - t0;
+                for (HittableArrow arrow : arrows) {
+                    helper.assertTrue(arrowInGround(arrow),
+                            "grounded arrow must stay grounded across benchmark ticks");
+                    helper.assertFalse(arrow.isRemoved(),
+                            "grounded arrow must survive benchmark ticks");
+                }
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "grounded_arrows off_ns=%d on_ns=%d entities=150 ticks=20 speedup=%.2fx",
+                        offArrowNs, onArrowNs, speedup(offArrowNs, onArrowNs)));
+                discardEntities(arrows);
+                level.setBlockAndUpdate(arrowSupport, Blocks.AIR.defaultBlockState());
+                allRestoreBlocks.remove(arrowSupport);
+
+                // ----------------------------------------------------------
+                // 4. armor_stand_push: 150 stationary Marker ArmorStands x 20 ticks
+                // ----------------------------------------------------------
+                Method benchSetMarker = ArmorStand.class.getDeclaredMethod("setMarker", boolean.class);
+                benchSetMarker.setAccessible(true);
+                List<ArmorStand> pushStands = new ArrayList<>();
+                for (int i = 0; i < 150; i++) {
+                    double x = base.getX() + 0.5 + ((i % 15) - 7) * 1.2;
+                    double z = base.getZ() + 0.5 + ((i / 15) - 4) * 1.2;
+                    ArmorStand stand = new ArmorStand(level, x, base.getY(), z);
+                    stand.setNoGravity(true);
+                    benchSetMarker.invoke(stand, true);
+                    stand.setDeltaMovement(Vec3.ZERO);
+                    stand.setOldPosAndRot();
+                    level.addFreshEntity(stand);
+                    allBenchEntities.add(stand);
+                    pushStands.add(stand);
+                }
+                RelicboundMod.CONFIG.optimizeArmorStands = false;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (ArmorStand stand : pushStands) {
+                        stand.setDeltaMovement(Vec3.ZERO);
+                        stand.tick();
+                    }
+                }
+                long offStandNs = System.nanoTime() - t0;
+                RelicboundMod.CONFIG.optimizeArmorStands = true;
+                for (ArmorStand stand : pushStands) {
+                    stand.setOldPosAndRot();
+                    stand.setDeltaMovement(Vec3.ZERO);
+                }
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (ArmorStand stand : pushStands) {
+                        stand.setDeltaMovement(Vec3.ZERO);
+                        stand.tick();
+                    }
+                }
+                long onStandNs = System.nanoTime() - t0;
+                for (ArmorStand stand : pushStands) {
+                    helper.assertTrue(stand.isMarker(),
+                            "armor_stand_push benchmark must stage Marker ArmorStands");
+                    helper.assertFalse(stand.isRemoved(),
+                            "Marker armor stand must survive optimized push ticks");
+                }
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "armor_stand_push off_ns=%d on_ns=%d entities=150 ticks=20 speedup=%.2fx",
+                        offStandNs, onStandNs, speedup(offStandNs, onStandNs)));
+                discardEntities(pushStands);
+
+                // ----------------------------------------------------------
+                // 5. brain_sensors_items: 40 villagers + 40 item entities x 20 sensor ticks
+                // ----------------------------------------------------------
+                List<Villager> benchVillagers = new ArrayList<>();
+                List<ItemEntity> benchItems = new ArrayList<>();
+                for (int i = 0; i < 40; i++) {
+                    double x = base.getX() + 0.5 + ((i % 8) - 3.5) * 2.5;
+                    double z = base.getZ() + 0.5 + ((i / 8) - 2) * 2.5;
+                    Villager villager = new Villager(EntityTypes.VILLAGER, level);
+                    villager.setNoAi(true);
+                    villager.setNoGravity(true);
+                    villager.setPos(x, base.getY(), z);
+                    villager.setDeltaMovement(Vec3.ZERO);
+                    level.addFreshEntity(villager);
+                    allBenchEntities.add(villager);
+                    benchVillagers.add(villager);
+                    ItemEntity item = new ItemEntity(level, x + 0.8, base.getY() + 0.25, z,
+                            new ItemStack(Items.BREAD));
+                    item.setNoGravity(true);
+                    item.setDeltaMovement(Vec3.ZERO);
+                    item.setNeverPickUp();
+                    level.addFreshEntity(item);
+                    allBenchEntities.add(item);
+                    benchItems.add(item);
+                }
+                ExposedPlayerSensor benchPlayerSensor = new ExposedPlayerSensor();
+                ExposedNearestItemSensor benchItemSensor = new ExposedNearestItemSensor();
+                RelicboundMod.CONFIG.optimizeBrainSensors = false;
+                RelicboundMod.CONFIG.optimizeBrainBehaviors = false;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (Villager villager : benchVillagers) {
+                        benchPlayerSensor.runDoTick(level, villager);
+                        benchItemSensor.runDoTick(level, villager);
+                    }
+                }
+                long offBrainNs = System.nanoTime() - t0;
+                RelicboundMod.CONFIG.optimizeBrainSensors = true;
+                RelicboundMod.CONFIG.optimizeBrainBehaviors = true;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (Villager villager : benchVillagers) {
+                        benchPlayerSensor.runDoTick(level, villager);
+                        benchItemSensor.runDoTick(level, villager);
+                    }
+                }
+                long onBrainNs = System.nanoTime() - t0;
+                int sensorSelections = 0;
+                for (Villager villager : benchVillagers) {
+                    Object mem = villager.getBrain()
+                            .getMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM).orElse(null);
+                    Object item = mem instanceof Optional<?> opt ? opt.orElse(null) : mem;
+                    if (item instanceof ItemEntity) sensorSelections++;
+                    helper.assertFalse(villager.isRemoved(),
+                            "sensor benchmark villager must survive sensor ticks");
+                }
+                helper.assertTrue(sensorSelections > 0,
+                        "NearestItemSensor must select wanted items under optimized brain behaviors, selections="
+                                + sensorSelections);
+                for (ItemEntity item : benchItems) {
+                    helper.assertFalse(item.isRemoved(),
+                            "sensor benchmark item must survive sensor ticks");
+                }
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "brain_sensors_items off_ns=%d on_ns=%d villagers=40 items=40 ticks=20 speedup=%.2fx",
+                        offBrainNs, onBrainNs, speedup(offBrainNs, onBrainNs)));
+                discardEntities(benchItems);
+                discardEntities(benchVillagers);
+
+                // ----------------------------------------------------------
+                // 6. unreachable_pathfinding: 25 walled-off zombies x 20 ticks
+                // ----------------------------------------------------------
+                List<Zombie> pathZombies = new ArrayList<>();
+                List<BlockPos> pathTargets = new ArrayList<>();
+                List<BlockPos> pathWalls = new ArrayList<>();
+                for (int index = 0; index < 25; index++) {
+                    int col = index % 5;
+                    int row = index / 5;
+                    BlockPos center = base.offset((col - 2) * 4, 0, (row - 2) * 4);
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            if (dx == 0 && dz == 0) continue;
+                            for (int dy = 0; dy < 2; dy++) {
+                                BlockPos wall = center.offset(dx, dy, dz);
+                                level.setBlockAndUpdate(wall, Blocks.STONE.defaultBlockState());
+                                pathWalls.add(wall);
+                                allRestoreBlocks.add(wall);
+                            }
+                        }
+                    }
+                    Zombie zombie = new Zombie(EntityTypes.ZOMBIE, level);
+                    zombie.setNoAi(true);
+                    zombie.setNoGravity(true);
+                    zombie.setPos(center.getX() + 0.5, center.getY(), center.getZ() + 0.5);
+                    zombie.setDeltaMovement(Vec3.ZERO);
+                    level.addFreshEntity(zombie);
+                    allBenchEntities.add(zombie);
+                    pathZombies.add(zombie);
+                    pathTargets.add(center.offset(2, 0, 0));
+                }
+                RelicboundMod.CONFIG.optimizePathfindingBackoff = false;
+                int offPathNulls = 0;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (int i = 0; i < pathZombies.size(); i++) {
+                        if (pathZombies.get(i).getNavigation()
+                                .createPath(pathTargets.get(i), 1) == null) {
+                            offPathNulls++;
+                        }
+                    }
+                }
+                long offPathNs = System.nanoTime() - t0;
+                RelicboundMod.CONFIG.optimizePathfindingBackoff = true;
+                int onPathNulls = 0;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 20; tick++) {
+                    for (int i = 0; i < pathZombies.size(); i++) {
+                        if (pathZombies.get(i).getNavigation()
+                                .createPath(pathTargets.get(i), 1) == null) {
+                            onPathNulls++;
+                        }
+                    }
+                }
+                long onPathNs = System.nanoTime() - t0;
+                helper.assertTrue(offPathNulls == 500 && onPathNulls == 500,
+                        "walled-off zombies must stay unreachable, off=" + offPathNulls
+                                + " on=" + onPathNulls);
+                for (Zombie zombie : pathZombies) {
+                    helper.assertTrue(zombie.isAlive(),
+                            "walled-off zombie must survive pathfinding benchmark");
+                }
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "unreachable_pathfinding off_ns=%d on_ns=%d zombies=25 ticks=20 speedup=%.2fx",
+                        offPathNs, onPathNs, speedup(offPathNs, onPathNs)));
+                discardEntities(pathZombies);
+                for (BlockPos wall : pathWalls) {
+                    level.setBlockAndUpdate(wall, Blocks.AIR.defaultBlockState());
+                }
+                allRestoreBlocks.removeAll(pathWalls);
+
+                // ----------------------------------------------------------
+                // 7. idle_entity_and_goals: 150 idle zombies x 30 ticks
+                // ----------------------------------------------------------
+                List<ExposedZombie> idleZombies = new ArrayList<>();
+                for (int i = 0; i < 150; i++) {
+                    double x = base.getX() + 0.5 + ((i % 15) - 7) * 1.2;
+                    double z = base.getZ() + 0.5 + ((i / 15) - 4) * 1.2;
+                    ExposedZombie zombie = new ExposedZombie(level);
+                    zombie.setNoAi(true);
+                    zombie.setNoGravity(true);
+                    zombie.setPos(x, base.getY(), z);
+                    zombie.setDeltaMovement(Vec3.ZERO);
+                    zombie.getGoalSelector().removeAllGoals(goal -> true);
+                    NoopBenchGoal idleGoal = new NoopBenchGoal();
+                    idleGoal.setFlags(EnumSet.of(Goal.Flag.MOVE));
+                    zombie.getGoalSelector().addGoal(1, idleGoal);
+                    level.addFreshEntity(zombie);
+                    allBenchEntities.add(zombie);
+                    idleZombies.add(zombie);
+                }
+                Method refreshAttributes = LivingEntity.class
+                        .getDeclaredMethod("refreshDirtyAttributes");
+                refreshAttributes.setAccessible(true);
+                RelicboundMod.CONFIG.optimizeIdleEntityTick = false;
+                RelicboundMod.CONFIG.optimizeGoalSelector = false;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 30; tick++) {
+                    for (ExposedZombie zombie : idleZombies) {
+                        zombie.runTickEffects();
+                        refreshAttributes.invoke(zombie);
+                        zombie.runComputeSpeed();
+                        zombie.getGoalSelector().tick();
+                    }
+                }
+                long offIdleNs = System.nanoTime() - t0;
+                RelicboundMod.CONFIG.optimizeIdleEntityTick = true;
+                RelicboundMod.CONFIG.optimizeGoalSelector = true;
+                t0 = System.nanoTime();
+                for (int tick = 0; tick < 30; tick++) {
+                    for (ExposedZombie zombie : idleZombies) {
+                        zombie.runTickEffects();
+                        refreshAttributes.invoke(zombie);
+                        zombie.runComputeSpeed();
+                        zombie.getGoalSelector().tick();
+                    }
+                }
+                long onIdleNs = System.nanoTime() - t0;
+                for (ExposedZombie zombie : idleZombies) {
+                    helper.assertFalse(zombie.isRemoved(),
+                            "idle benchmark zombie must survive optimized ticks");
+                    Vec3 speed = lastKnownSpeed(zombie);
+                    helper.assertTrue(speed != null && speed.lengthSqr() < 1.0E-9,
+                            "stationary idle zombie computeSpeed must stay zero");
+                }
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "idle_entity_and_goals off_ns=%d on_ns=%d zombies=150 ticks=30 speedup=%.2fx",
+                        offIdleNs, onIdleNs, speedup(offIdleNs, onIdleNs)));
+                discardEntities(idleZombies);
+
+                // ----------------------------------------------------------
+                // 8. relicbound_hotpaths
+                // ----------------------------------------------------------
+                // 8a. RelicManager.isLoadoutValid (2,000 calls)
+                for (int i = 0; i < 100; i++) {
+                    boolean warmValid = RelicboundMod.RELICS.isLoadoutValid(benchBot.player);
+                    if (!warmValid) throw new AssertionError("warmup loadout invalid");
+                }
+                boolean offValidAgree = true;
+                t0 = System.nanoTime();
+                for (int i = 0; i < 2000; i++) {
+                    boolean valid = LoadoutRules.isValid(
+                            RelicboundMod.RELICS.countCombatRelics(benchBot.player),
+                            RelicboundMod.RELICS.countUtilityRelics(benchBot.player));
+                    offValidAgree &= valid;
+                }
+                long offLoadoutNs = System.nanoTime() - t0;
+                boolean onValidAgree = true;
+                t0 = System.nanoTime();
+                for (int i = 0; i < 2000; i++) {
+                    onValidAgree &= RelicboundMod.RELICS.isLoadoutValid(benchBot.player);
+                }
+                long onLoadoutNs = System.nanoTime() - t0;
+                helper.assertTrue(offValidAgree && onValidAgree,
+                        "isLoadoutValid cached path must agree with uncached LoadoutRules");
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "relicbound_hotpaths.isLoadoutValid off_ns=%d on_ns=%d calls=2000 note=off_uncached_counts_on_cached speedup=%.2fx",
+                        offLoadoutNs, onLoadoutNs, speedup(offLoadoutNs, onLoadoutNs)));
+
+                // 8b. QuestManager.find (10,000 calls)
+                QuestManager quests = RelicboundMod.QUESTS;
+                Method findQuest = QuestManager.class.getDeclaredMethod("find", String.class);
+                findQuest.setAccessible(true);
+                MethodHandle findQuestHandle = MethodHandles.privateLookupIn(
+                        QuestManager.class, MethodHandles.lookup()).unreflect(findQuest);
+                for (int i = 0; i < 500; i++) findQuest.invoke(quests, "c2_slay30");
+                Object offQuest = null;
+                t0 = System.nanoTime();
+                for (int i = 0; i < 10000; i++) {
+                    offQuest = findQuest.invoke(quests, "c2_slay30");
+                    if (offQuest == null) throw new AssertionError("quest lookup returned null");
+                }
+                long offQuestNs = System.nanoTime() - t0;
+                Object onQuest = null;
+                t0 = System.nanoTime();
+                try {
+                    for (int i = 0; i < 10000; i++) {
+                        onQuest = findQuestHandle.invoke(quests, "c2_slay30");
+                        if (onQuest == null) throw new AssertionError("quest lookup returned null");
+                    }
+                } catch (Throwable t) {
+                    throw t instanceof Exception ex ? ex : new RuntimeException(t);
+                }
+                long onQuestNs = System.nanoTime() - t0;
+                helper.assertTrue(offQuest != null && offQuest == onQuest,
+                        "QuestManager.find must return the same cached quest through every invocation path");
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "relicbound_hotpaths.quest_find off_ns=%d on_ns=%d calls=10000 note=off_reflection_on_methodhandle speedup=%.2fx",
+                        offQuestNs, onQuestNs, speedup(offQuestNs, onQuestNs)));
+
+                // 8c. GrimPacketEventsGuardRules cached MethodHandle vs reflective Method.invoke
+                Object expectedBuffer = new Object();
+                FakeBenchEvent benchEvent = new FakeBenchEvent(expectedBuffer);
+                Method reflectiveGetByteBuf = FakeBenchEvent.class.getMethod("getByteBuf");
+                for (int i = 0; i < 2000; i++) {
+                    reflectiveGetByteBuf.invoke(benchEvent);
+                    GrimPacketEventsGuardRules.eventBuffer(benchEvent);
+                }
+                Object offBuffer = null;
+                t0 = System.nanoTime();
+                for (int i = 0; i < 50000; i++) {
+                    offBuffer = reflectiveGetByteBuf.invoke(benchEvent);
+                }
+                long offGuardNs = System.nanoTime() - t0;
+                Object onBuffer = null;
+                t0 = System.nanoTime();
+                for (int i = 0; i < 50000; i++) {
+                    onBuffer = GrimPacketEventsGuardRules.eventBuffer(benchEvent);
+                }
+                long onGuardNs = System.nanoTime() - t0;
+                helper.assertTrue(offBuffer == expectedBuffer && onBuffer == expectedBuffer,
+                        "Grim guard cached MethodHandle must return the same event buffer as reflection");
+                perfLog(String.format(java.util.Locale.ROOT,
+                        "relicbound_hotpaths.guard_event_buffer off_ns=%d on_ns=%d calls=50000 note=off_reflection_on_cached_methodhandle speedup=%.2fx",
+                        offGuardNs, onGuardNs, speedup(offGuardNs, onGuardNs)));
+            } finally {
+                RelicboundMod.CONFIG.enableRecipeLookupCache = oldRecipeCache;
+                RelicboundMod.CONFIG.optimizeEntityBlockEffects = oldBlockEffects;
+                RelicboundMod.CONFIG.optimizeGroundedArrows = oldArrows;
+                RelicboundMod.CONFIG.optimizeArmorStands = oldArmorStands;
+                RelicboundMod.CONFIG.optimizeBrainSensors = oldBrainSensors;
+                RelicboundMod.CONFIG.optimizeBrainBehaviors = oldBrainBehaviors;
+                RelicboundMod.CONFIG.optimizePathfindingBackoff = oldPathBackoff;
+                RelicboundMod.CONFIG.optimizeIdleEntityTick = oldIdleTick;
+                RelicboundMod.CONFIG.optimizeGoalSelector = oldGoalSelector;
+                RecipeLookupCache.clearAll();
+                level.setRainLevel(oldRain);
+                for (BlockPos pos : allRestoreBlocks) {
+                    try {
+                        level.setBlockAndUpdate(pos, Blocks.AIR.defaultBlockState());
+                    } catch (Throwable ignored) {
+                    }
+                }
+                for (Entity entity : allBenchEntities) {
+                    try {
+                        if (entity != null && !entity.isRemoved()) entity.discard();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                allBenchEntities.clear();
+                allRestoreBlocks.clear();
+            }
+        });
+    }
+
+    private static int runRecipeBenchmark(RecipeManager recipes, ServerLevel level,
+                                          SingleRecipeInput dirtSmelt,
+                                          SingleRecipeInput ironSmelt,
+                                          CraftingInput dirtGrid,
+                                          CraftingInput planksGrid,
+                                          int count) {
+        int ok = 0;
+        for (int i = 0; i < count; i++) {
+            if (recipes.getRecipeFor(RecipeType.SMELTING, dirtSmelt, level).isEmpty()) {
+                ok++;
+            }
+            if (recipes.getRecipeFor(RecipeType.CRAFTING, dirtGrid, level).isEmpty()) {
+                ok++;
+            }
+            boolean hit = (i & 1) == 0
+                    ? recipes.getRecipeFor(RecipeType.SMELTING, ironSmelt, level).isPresent()
+                    : recipes.getRecipeFor(RecipeType.CRAFTING, planksGrid, level).isPresent();
+            if (hit) ok++;
+        }
+        return ok;
+    }
+
+    private static void perfLog(String line) {
+        String message = "[PERF-BENCH] " + line;
+        RelicboundMod.LOGGER.info("{}", message);
+        System.out.println(message);
+    }
+
+    private static double speedup(long offNs, long onNs) {
+        return onNs <= 0L ? 0.0 : (double) offNs / (double) onNs;
+    }
+
+    private static void discardEntities(List<? extends Entity> entities) {
+        for (Entity entity : entities) {
+            try {
+                if (entity != null && !entity.isRemoved()) entity.discard();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void invokeComputeSpeed(Entity entity) throws Exception {
+        Method computeSpeed = Entity.class.getDeclaredMethod("computeSpeed");
+        computeSpeed.setAccessible(true);
+        computeSpeed.invoke(entity);
+    }
+
+    private static Vec3 lastKnownSpeed(Entity entity) throws Exception {
+        Field field = Entity.class.getDeclaredField("lastKnownSpeed");
+        field.setAccessible(true);
+        return (Vec3) field.get(entity);
+    }
+
+    private static Vec3 stuckSpeedMultiplier(Entity entity) throws Exception {
+        Field field = Entity.class.getDeclaredField("stuckSpeedMultiplier");
+        field.setAccessible(true);
+        return (Vec3) field.get(entity);
+    }
+
+    private static Object trackedField(Object tracked, String name) throws Exception {
+        Field field = tracked.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(tracked);
+    }
+
+    private static Object trackedEntityFor(ServerLevel level, Entity target) throws Exception {
+        Object chunkMap = level.getChunkSource().chunkMap;
+        Object found = scanEntityMapFor(chunkMap, target);
+        if (found != null) return found;
+        try {
+            Method addEntity = chunkMap.getClass().getDeclaredMethod("addEntity", Entity.class);
+            addEntity.setAccessible(true);
+            addEntity.invoke(chunkMap, target);
+        } catch (Throwable ignored) {
+        }
+        return scanEntityMapFor(chunkMap, target);
+    }
+
+    private static Object scanEntityMapFor(Object chunkMap, Entity target) throws Exception {
+        Field mapField = chunkMap.getClass().getDeclaredField("entityMap");
+        mapField.setAccessible(true);
+        Object map = mapField.get(chunkMap);
+        if (map == null) return null;
+        Iterable<?> values = null;
+        if (map instanceof java.util.Map<?, ?> asMap) {
+            values = asMap.values();
+        } else {
+            try {
+                Method valuesMethod = map.getClass().getMethod("values");
+                Object raw = valuesMethod.invoke(map);
+                if (raw instanceof Iterable<?> iterable) values = iterable;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (values == null) return null;
+        for (Object tracked : values) {
+            if (tracked == null) continue;
+            try {
+                if (trackedField(tracked, "entity") == target) return tracked;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static void callUpdatePlayers(Object tracked, List<ServerPlayer> players)
+            throws Exception {
+        Method updatePlayers = tracked.getClass()
+                .getDeclaredMethod("updatePlayers", List.class);
+        updatePlayers.setAccessible(true);
+        updatePlayers.invoke(tracked, players);
+    }
+
+    private static Set<?> trackedSeenBy(Object tracked) throws Exception {
+        return (Set<?>) trackedField(tracked, "seenBy");
+    }
+
+    private static final class ExposedNearestItemSensor extends NearestItemSensor {
+        void runDoTick(ServerLevel level, Mob mob) {
+            doTick(level, mob);
+        }
+    }
+
+    private static final class ExposedZombie extends Zombie {
+        ExposedZombie(ServerLevel level) {
+            super(EntityTypes.ZOMBIE, level);
+        }
+
+        void runTickEffects() {
+            tickEffects();
+        }
+
+        void runComputeSpeed() {
+            computeSpeed();
+        }
+    }
+
+    private static final class NoopBenchGoal extends Goal {
+        @Override
+        public boolean canUse() {
+            return true;
+        }
+
+        @Override
+        public boolean canContinueToUse() {
+            return true;
+        }
+
+        @Override
+        public boolean requiresUpdateEveryTick() {
+            return true;
+        }
+
+        @Override
+        public void tick() {
+        }
+    }
+
+    public static final class FakeBenchEvent {
+        private final Object buffer;
+
+        FakeBenchEvent(Object buffer) {
+            this.buffer = buffer;
+        }
+
+        public Object getByteBuf() {
+            return buffer;
+        }
+    }
+
+    private static boolean selectorHasRunningGoal(GoalSelector selector) {
+        for (var wrapped : selector.getAvailableGoals()) {
+            if (wrapped.isRunning()) return true;
+        }
+        return false;
+    }
+
+    private static boolean arrowInGround(AbstractArrow arrow) {
+        try {
+            Method isInGround = AbstractArrow.class.getDeclaredMethod("isInGround");
+            isInGround.setAccessible(true);
+            return (Boolean) isInGround.invoke(arrow);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("could not read AbstractArrow.isInGround", e);
+        }
+    }
+
+    private static final class ExposedPlayerSensor extends PlayerSensor {
+        void runDoTick(ServerLevel level, LivingEntity entity) {
+            doTick(level, entity);
+        }
+    }
+
+    private static final class HittableArrow extends Arrow {
+        HittableArrow(ServerLevel level) {
+            super(EntityTypes.ARROW, level);
+        }
+
+        void forceBlockHit(BlockPos pos) {
+            onHitBlock(new BlockHitResult(position(), Direction.UP, pos, false));
+        }
     }
 
     private static Vec3 nearestJavelin(ServerLevel level, BlockPos base) {

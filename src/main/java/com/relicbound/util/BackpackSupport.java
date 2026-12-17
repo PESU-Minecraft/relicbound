@@ -1,13 +1,20 @@
 package com.relicbound.util;
 import com.relicbound.RelicboundMod;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.core.component.DataComponentGetter;
 import net.minecraft.core.component.DataComponentType;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemInstance;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
 
@@ -15,6 +22,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Reflection-only access to Traveler's Backpack inventories.
@@ -45,6 +53,15 @@ public final class BackpackSupport {
     public record ComponentSlot(DataComponentType<ItemContainerContents> type, List<ItemStack> items) {
     }
 
+    /**
+     * Read-only view of one backpack component. We keep the component's
+     * {@link ItemStackTemplate}s instead of materializing/copying ItemStacks so
+     * hot read-only scans are allocation-light.
+     */
+    public record ComponentTemplateSlot(DataComponentType<ItemContainerContents> type,
+                                        Iterable<ItemStackTemplate> items) {
+    }
+
     private static volatile boolean bindAttempted = false;
     private static volatile boolean bound = false;
     private static volatile String bindError = "";
@@ -73,13 +90,44 @@ public final class BackpackSupport {
         return FabricLoader.getInstance().isModLoaded("travelersbackpack") && bind();
     }
 
+    /** True when the stack carries at least one Traveler's Backpack component. */
+    private static boolean isBackpackStack(ItemStack stack) {
+        return stack != null && !stack.isEmpty() && isBackpackHolder(stack);
+    }
+
+    private static boolean isBackpackHolder(DataComponentGetter holder) {
+        return (backpackContainer != null && holder.get(backpackContainer) != null)
+                || (upgradesContainer != null && holder.get(upgradesContainer) != null)
+                || (toolsContainer != null && holder.get(toolsContainer) != null);
+    }
+
     /** Reads the three backpack content components from a backpack ItemStack. */
     public static List<ComponentSlot> read(ItemStack stack) {
-        if (!isAvailable() || stack == null || stack.isEmpty()) return List.of();
+        if (!isAvailable() || !isBackpackStack(stack)) return List.of();
         List<ComponentSlot> slots = new ArrayList<>(3);
         addComponent(stack, backpackContainer, slots);
         addComponent(stack, upgradesContainer, slots);
         addComponent(stack, toolsContainer, slots);
+        return slots;
+    }
+
+    /**
+     * Read-only variant of {@link #read(ItemStack)} that exposes the component
+     * templates directly instead of copying every stored ItemStack.
+     */
+    public static List<ComponentTemplateSlot> readNonCopy(ItemStack stack) {
+        return readNonCopy((ItemInstance) stack);
+    }
+
+    public static List<ComponentTemplateSlot> readNonCopy(ItemInstance instance) {
+        if (!isAvailable() || instance == null || instance.count() <= 0
+                || !isBackpackHolder(instance)) {
+            return List.of();
+        }
+        List<ComponentTemplateSlot> slots = new ArrayList<>(3);
+        addComponentNonCopy(instance, backpackContainer, slots);
+        addComponentNonCopy(instance, upgradesContainer, slots);
+        addComponentNonCopy(instance, toolsContainer, slots);
         return slots;
     }
 
@@ -92,6 +140,15 @@ public final class BackpackSupport {
         // cannot shift every later storage/tool/upgrade slot.
         List<ItemStack> items = new ArrayList<>(contents.allItemsCopyStream().toList());
         out.add(new ComponentSlot(type, items));
+    }
+
+    private static void addComponentNonCopy(DataComponentGetter holder,
+                                            DataComponentType<ItemContainerContents> type,
+                                            List<ComponentTemplateSlot> out) {
+        if (type == null) return;
+        ItemContainerContents contents = holder.get(type);
+        if (contents == null) return;
+        out.add(new ComponentTemplateSlot(type, contents.nonEmptyItems()));
     }
 
     public static void write(ItemStack stack, ComponentSlot slot, List<ItemStack> kept) {
@@ -219,36 +276,43 @@ public final class BackpackSupport {
     }
 
     /** Visits every stored item in placed backpacks in nearby loaded chunks. */
-    public static void scanPlacedNear(ServerPlayer player, java.util.Set<String> scanned,
+    public static void scanPlacedNear(ServerPlayer player,
+                                      Map<ResourceKey<Level>, LongOpenHashSet> scanned,
                                       ItemVisitor visitor) {
         scanPlacedNear(player, scanned, null, visitor);
     }
 
     /**
-     * @param scannedChunks optional per-tick set of already-inspected chunks;
+     * @param scannedChunks optional per-scan set of already-inspected chunks;
      *                      the anti-dupe ledger is shared across players, so a
      *                      chunk never needs to be walked once per player.
      */
-    public static void scanPlacedNear(ServerPlayer player, java.util.Set<String> scanned,
-                                      java.util.Set<String> scannedChunks, ItemVisitor visitor) {
+    public static void scanPlacedNear(ServerPlayer player,
+                                      Map<ResourceKey<Level>, LongOpenHashSet> scanned,
+                                      Map<ResourceKey<Level>, LongOpenHashSet> scannedChunks,
+                                      ItemVisitor visitor) {
         if (!isAvailable() || player == null) return;
         if (!(player.level() instanceof ServerLevel level)) return;
-        String dimension = level.dimension().identifier().toString();
+        ResourceKey<Level> dimension = level.dimension();
         int centerX = player.chunkPosition().x();
         int centerZ = player.chunkPosition().z();
         for (int dx = -SCAN_RADIUS_CHUNKS; dx <= SCAN_RADIUS_CHUNKS; dx++) {
             for (int dz = -SCAN_RADIUS_CHUNKS; dz <= SCAN_RADIUS_CHUNKS; dz++) {
                 int cx = centerX + dx;
                 int cz = centerZ + dz;
-                if (scannedChunks != null && !scannedChunks.add(dimension + "@" + cx + "," + cz)) {
-                    continue;
+                if (scannedChunks != null) {
+                    LongOpenHashSet seenChunks = scannedChunks.computeIfAbsent(
+                            dimension, ignored -> new LongOpenHashSet());
+                    if (!seenChunks.add(ChunkPos.pack(cx, cz))) continue;
                 }
                 LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
                 if (chunk == null) continue;
                 for (BlockEntity blockEntity : chunk.getBlockEntities().values()) {
                     if (!placedBackpackClass.isInstance(blockEntity)) continue;
-                    if (scanned != null && !scanned.add(dimension + "@" + blockEntity.getBlockPos().asLong())) {
-                        continue;
+                    if (scanned != null) {
+                        LongOpenHashSet seenBlocks = scanned.computeIfAbsent(
+                                dimension, ignored -> new LongOpenHashSet());
+                        if (!seenBlocks.add(blockEntity.getBlockPos().asLong())) continue;
                     }
                     try {
                         Object wrapper = getPlacedWrapper.invoke(blockEntity);

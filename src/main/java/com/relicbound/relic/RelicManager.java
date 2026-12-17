@@ -15,6 +15,8 @@ import com.relicbound.util.UidDedupe;
 import com.relicbound.event.EventManager;
 import com.relicbound.net.ArchitectSyncPayload;
 
+import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -52,9 +54,12 @@ import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemInstance;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
 import net.minecraft.world.item.Items;
@@ -70,6 +75,7 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.item.equipment.Equippable;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
@@ -152,6 +158,12 @@ public class RelicManager {
     private final Map<UUID, Long> lastContextMessage = new ConcurrentHashMap<>();
     /** Throttles the invalid-loadout action-bar warning (3000 ms per player). */
     private final Map<UUID, Long> lastLoadoutWarning = new ConcurrentHashMap<>();
+    /** Last server tick each player had ender-chest + placed-backpack scans run. */
+    private final Map<UUID, Long> lastWorldContainerScanTick = new HashMap<>();
+    /** Per-player memoized loadout validity, invalidated by any observable inventory/menu change. */
+    private final Map<UUID, LoadoutCacheEntry> loadoutValidCache = new ConcurrentHashMap<>();
+    /** Lazily built identity lookup for the base relic items once RelicboundItems registered them. */
+    private static volatile IdentityHashMap<Item, RelicType> relicTypeByItem;
     /** ~200 ms coalescing window for action-bar combat feedback. */
     private static final long COMBAT_FEEDBACK_WINDOW_MS = 200L;
     private static final long LOADOUT_WARNING_THROTTLE_MS = 3000L;
@@ -242,6 +254,140 @@ public class RelicManager {
 
     /** A player launched upward whose head might meet a ceiling this window. */
     private record BonkWatch(long startTick, long expiryTick) {
+    }
+
+    /**
+     * Memoizes the last recursive loadout scan for one player. The snapshot
+     * covers every cheap top-level mutation source that can change the count
+     * without bumping {@code Inventory.timesChanged} (notably direct
+     * {@code Inventory.setItem} calls in tests): slot identities/counts, menu
+     * slots/state, cursor stack and worn backpack.
+     */
+    private static final class LoadoutCacheEntry {
+        long tick;
+        int timesChanged;
+        AbstractContainerMenu menu;
+        int menuStateId;
+        ItemStack carried;
+        int carriedCount;
+        ItemStack worn;
+        int wornCount;
+        ItemStack[] inventoryStacks;
+        int[] inventoryCounts;
+        Object[] inventoryCustomData;
+        Object[] inventoryContainers;
+        Object[] inventoryBundles;
+        ItemStack[] menuStacks;
+        int[] menuCounts;
+        Object[] menuCustomData;
+        Object[] menuContainers;
+        Object[] menuBundles;
+        boolean valid;
+
+        boolean matchesMeta(long tick, int timesChanged, AbstractContainerMenu menu,
+                            int menuStateId, ItemStack carried, ItemStack worn) {
+            return this.tick == tick
+                    && this.timesChanged == timesChanged
+                    && this.menu == menu
+                    && this.menuStateId == menuStateId
+                    && this.carried == carried
+                    && this.carriedCount == countOf(carried)
+                    && this.worn == worn
+                    && this.wornCount == countOf(worn);
+        }
+
+        boolean matchesContents(Inventory inventory, AbstractContainerMenu menu) {
+            int size = inventory.getContainerSize();
+            if (inventoryStacks == null || inventoryStacks.length != size) return false;
+            for (int i = 0; i < size; i++) {
+                ItemStack stack = inventory.getItem(i);
+                if (stack != inventoryStacks[i] || stack.getCount() != inventoryCounts[i]
+                        || !sameComponents(stack, inventoryCustomData[i],
+                                inventoryContainers[i], inventoryBundles[i])) {
+                    return false;
+                }
+            }
+            List<Slot> slots = menu == null ? null : menu.slots;
+            int slotCount = slots == null ? 0 : slots.size();
+            if (menuStacks == null || menuStacks.length != slotCount) return false;
+            for (int i = 0; i < slotCount; i++) {
+                Slot slot = slots.get(i);
+                ItemStack stack = slot == null ? null : slot.getItem();
+                if (stack != menuStacks[i] || countOf(stack) != menuCounts[i]
+                        || !sameComponents(stack, menuCustomData[i],
+                                menuContainers[i], menuBundles[i])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void capture(long tick, int timesChanged, AbstractContainerMenu menu,
+                     int menuStateId, ItemStack carried, ItemStack worn,
+                     Inventory inventory, boolean valid) {
+            this.tick = tick;
+            this.timesChanged = timesChanged;
+            this.menu = menu;
+            this.menuStateId = menuStateId;
+            this.carried = carried;
+            this.carriedCount = countOf(carried);
+            this.worn = worn;
+            this.wornCount = countOf(worn);
+            int size = inventory.getContainerSize();
+            if (this.inventoryStacks == null || this.inventoryStacks.length != size) {
+                this.inventoryStacks = new ItemStack[size];
+                this.inventoryCounts = new int[size];
+                this.inventoryCustomData = new Object[size];
+                this.inventoryContainers = new Object[size];
+                this.inventoryBundles = new Object[size];
+            }
+            for (int i = 0; i < size; i++) {
+                ItemStack stack = inventory.getItem(i);
+                this.inventoryStacks[i] = stack;
+                this.inventoryCounts[i] = stack.getCount();
+                this.inventoryCustomData[i] = componentOf(stack, DataComponents.CUSTOM_DATA);
+                this.inventoryContainers[i] = componentOf(stack, DataComponents.CONTAINER);
+                this.inventoryBundles[i] = componentOf(stack, DataComponents.BUNDLE_CONTENTS);
+            }
+            List<Slot> slots = menu == null ? null : menu.slots;
+            int slotCount = slots == null ? 0 : slots.size();
+            if (this.menuStacks == null || this.menuStacks.length != slotCount) {
+                this.menuStacks = new ItemStack[slotCount];
+                this.menuCounts = new int[slotCount];
+                this.menuCustomData = new Object[slotCount];
+                this.menuContainers = new Object[slotCount];
+                this.menuBundles = new Object[slotCount];
+            }
+            for (int i = 0; i < slotCount; i++) {
+                Slot slot = slots.get(i);
+                ItemStack stack = slot == null ? null : slot.getItem();
+                this.menuStacks[i] = stack;
+                this.menuCounts[i] = countOf(stack);
+                this.menuCustomData[i] = componentOf(stack, DataComponents.CUSTOM_DATA);
+                this.menuContainers[i] = componentOf(stack, DataComponents.CONTAINER);
+                this.menuBundles[i] = componentOf(stack, DataComponents.BUNDLE_CONTENTS);
+            }
+            this.valid = valid;
+        }
+
+        private static int countOf(ItemStack stack) {
+            return stack == null ? 0 : stack.getCount();
+        }
+
+        private static Object componentOf(ItemStack stack,
+                                          net.minecraft.core.component.DataComponentType<?> type) {
+            return stack == null || stack.isEmpty() ? null : stack.get(type);
+        }
+
+        private static boolean sameComponents(ItemStack stack, Object customData,
+                                              Object container, Object bundle) {
+            if (stack == null || stack.isEmpty()) {
+                return customData == null && container == null && bundle == null;
+            }
+            return stack.get(DataComponents.CUSTOM_DATA) == customData
+                    && stack.get(DataComponents.CONTAINER) == container
+                    && stack.get(DataComponents.BUNDLE_CONTENTS) == bundle;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -443,8 +589,12 @@ public class RelicManager {
                 RelicPersonality.resolveAnvilEasterEgg(rt.id, plainName);
         CustomModelData currentModel = stack.get(DataComponents.CUSTOM_MODEL_DATA);
         if (match != null && match.modelKey() != null) {
-            List<String> wanted = List.of(match.modelKey());
-            if (currentModel == null || !wanted.equals(currentModel.strings())) {
+            List<String> currentStrings = currentModel != null ? currentModel.strings() : null;
+            boolean modelMatches = currentStrings != null
+                    && currentStrings.size() == 1
+                    && match.modelKey().equals(currentStrings.get(0));
+            if (!modelMatches) {
+                List<String> wanted = List.of(match.modelKey());
                 stack.set(DataComponents.CUSTOM_MODEL_DATA,
                         new CustomModelData(List.of(), List.of(), wanted, List.of()));
             }
@@ -466,17 +616,19 @@ public class RelicManager {
 
         // 2. Provenance + living counters.
         CustomData data = stack.get(DataComponents.CUSTOM_DATA);
-        CompoundTag tag = data != null ? data.copyTag() : new CompoundTag();
+        boolean hasTagData = data != null && !data.isEmpty();
+        CompoundTag tag = hasTagData ? data.copyTag() : null;
         boolean tagDirty = false;
-        String forgedBy = tag.getStringOr(RelicPersonality.FORGED_BY_KEY, "");
+        String forgedBy = tag != null ? tag.getStringOr(RelicPersonality.FORGED_BY_KEY, "") : "";
         if (!inMatchOrTourney && forgedBy.isBlank()) {
+            if (tag == null) tag = new CompoundTag();
             forgedBy = owner.getName().getString();
             tag.putString(RelicPersonality.FORGED_BY_KEY, forgedBy);
             tagDirty = true;
         }
-        int pvpKills = Math.max(0, tag.getIntOr(RelicPersonality.PVP_KILLS_KEY, 0));
-        int stolenCount = Math.max(0, tag.getIntOr(RelicPersonality.STOLEN_COUNT_KEY, 0));
-        String lastTakenFrom = tag.getStringOr(RelicPersonality.LAST_TAKEN_FROM_KEY, "");
+        int pvpKills = tag != null ? Math.max(0, tag.getIntOr(RelicPersonality.PVP_KILLS_KEY, 0)) : 0;
+        int stolenCount = tag != null ? Math.max(0, tag.getIntOr(RelicPersonality.STOLEN_COUNT_KEY, 0)) : 0;
+        String lastTakenFrom = tag != null ? tag.getStringOr(RelicPersonality.LAST_TAKEN_FROM_KEY, "") : "";
 
         // 3. Rebuild lore from the single source of truth, inserting the secret
         //    subtitle + provenance directly below flavor/description and above
@@ -509,11 +661,11 @@ public class RelicManager {
                     .withStyle(ChatFormatting.LIGHT_PURPLE));
         }
         lore.addAll(base.subList(insertAt, base.size()));
-        ItemLore rebuilt = new ItemLore(lore);
-        if (!Objects.equals(stack.get(DataComponents.LORE), rebuilt)) {
-            stack.set(DataComponents.LORE, rebuilt);
+        ItemLore currentLore = stack.get(DataComponents.LORE);
+        if (currentLore == null || !currentLore.lines().equals(lore)) {
+            stack.set(DataComponents.LORE, new ItemLore(lore));
         }
-        if (tagDirty) {
+        if (tagDirty && tag != null) {
             CustomData rebuiltTag = CustomData.of(tag);
             // Strict idempotency: never dirty the slot when the rebuilt tag is
             // byte-for-byte the same value already on the stack.
@@ -711,22 +863,48 @@ public class RelicManager {
     }
 
     public RelicType getRelicType(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return null;
-        if (stack.is(RelicboundItems.MYTHIC_ARCANITE_REAPER)) return RelicType.STORMCALLER_AXE;
-        if (stack.is(RelicboundItems.MYTHIC_PHANTOM_BLADE)) return RelicType.PHANTOM_BLADE;
-        if (stack.is(RelicboundItems.MYTHIC_BLACKHAND)) return RelicType.BLOODFANG_MACE;
-        if (stack.is(RelicboundItems.MYTHIC_SOULREAPER_BOW)) return RelicType.SOULREAPER_BOW;
+        return getRelicType((ItemInstance) stack);
+    }
+
+    private RelicType getRelicType(ItemInstance instance) {
+        if (instance == null || instance.count() <= 0) return null;
+        if (instance.is(RelicboundItems.MYTHIC_ARCANITE_REAPER)) return RelicType.STORMCALLER_AXE;
+        if (instance.is(RelicboundItems.MYTHIC_PHANTOM_BLADE)) return RelicType.PHANTOM_BLADE;
+        if (instance.is(RelicboundItems.MYTHIC_BLACKHAND)) return RelicType.BLOODFANG_MACE;
+        if (instance.is(RelicboundItems.MYTHIC_SOULREAPER_BOW)) return RelicType.SOULREAPER_BOW;
         // Item-identity fallback for stacks that have no relicbound_relic_id tag
         // (vanilla /give, Creative, REI, or an anvil-renamed relic): the
         // registered relic item itself is authoritative.
-        for (RelicType t : RelicType.values()) {
-            if (stack.is(t.getItem())) return t;
-        }
-        CustomData cd = stack.get(DataComponents.CUSTOM_DATA);
+        RelicType byItem = relicTypeByItem().get(instance.typeHolder().value());
+        if (byItem != null) return byItem;
+        CustomData cd = instance.get(DataComponents.CUSTOM_DATA);
         if (cd == null) return null;
         CompoundTag tag = cd.copyTag();
         if (!tag.contains(TAG_RELIC_ID)) return null;
         return RelicType.byId(tag.getStringOr(TAG_RELIC_ID, ""));
+    }
+
+    private static IdentityHashMap<Item, RelicType> relicTypeByItem() {
+        IdentityHashMap<Item, RelicType> map = relicTypeByItem;
+        if (map != null) return map;
+        synchronized (RelicManager.class) {
+            map = relicTypeByItem;
+            if (map != null) return map;
+            IdentityHashMap<Item, RelicType> built = new IdentityHashMap<>();
+            boolean complete = true;
+            for (RelicType type : RelicType.values()) {
+                Item item = type.getItem();
+                if (item == null) {
+                    complete = false;
+                    continue;
+                }
+                built.put(item, type);
+            }
+            // Only publish the cache once RelicboundItems.register() has
+            // populated every base relic item.
+            if (complete) relicTypeByItem = built;
+            return built;
+        }
     }
 
     public boolean isRelicShard(ItemStack stack) {
@@ -789,7 +967,8 @@ public class RelicManager {
     }
 
     public int countPlayerRelics(Player player) {
-        return countCombatRelics(player) + countUtilityRelics(player);
+        int[] counts = countRelicsBoth(player);
+        return counts[0] + counts[1];
     }
 
     public int countCombatRelics(Player player) {
@@ -808,16 +987,23 @@ public class RelicManager {
      * containers nested inside those stacks.
      */
     private int countRelics(Player player, boolean combat) {
-        int[] count = {0};
+        int[] counts = countRelicsBoth(player);
+        return combat ? counts[0] : counts[1];
+    }
+
+    /** Single-pass loadout scan: returns {combatCount, utilityCount}. */
+    private int[] countRelicsBoth(Player player) {
+        int[] combat = {0};
+        int[] utility = {0};
         int[] visited = {0, 0};
         var inventory = player.getInventory();
         for (int i = 0; i < inventory.getContainerSize(); i++) {
-            collectRelicStacks(inventory.getItem(i), combat, count, visited, 0);
+            collectRelicStacks(inventory.getItem(i), combat, utility, visited, 0);
         }
         // A worn Traveler's Backpack is an attachment, not an inventory slot,
         // so its contents must be counted explicitly or it becomes a second
         // loadout that can hold an extra combat relic.
-        collectRelicStacks(BackpackSupport.wornBackpack(player), combat, count, visited, 0);
+        collectRelicStacks(BackpackSupport.wornBackpack(player), combat, utility, visited, 0);
         // The cursor stack is also a real (temporary) inventory slot. Open
         // container/crafting-table slots are scanned too so hiding a relic in
         // a chest UI or the 2x2 crafting grid cannot bypass the loadout cap.
@@ -826,7 +1012,7 @@ public class RelicManager {
                 if (player.containerMenu.slots != null) {
                     for (Slot slot : player.containerMenu.slots) {
                         if (slot != null && slot.container != inventory) {
-                            collectRelicStacks(slot.getItem(), combat, count, visited, 0);
+                            collectRelicStacks(slot.getItem(), combat, utility, visited, 0);
                         }
                     }
                 }
@@ -834,17 +1020,18 @@ public class RelicManager {
                 for (int i = 1; i <= 4 && i < player.containerMenu.slots.size(); i++) {
                     Slot slot = player.containerMenu.slots.get(i);
                     if (slot != null) {
-                        collectRelicStacks(slot.getItem(), combat, count, visited, 0);
+                        collectRelicStacks(slot.getItem(), combat, utility, visited, 0);
                     }
                 }
             }
-            collectRelicStacks(player.containerMenu.getCarried(), combat, count, visited, 0);
+            collectRelicStacks(player.containerMenu.getCarried(), combat, utility, visited, 0);
         }
         if (visited[1] != 0) {
             warnScanCap(player, "loadout");
-            return Math.max(count[0], Math.max(LoadoutRules.MAX_COMBAT, LoadoutRules.MAX_UTILITY) + 1);
+            int failClosed = Math.max(LoadoutRules.MAX_COMBAT, LoadoutRules.MAX_UTILITY) + 1;
+            return new int[]{Math.max(combat[0], failClosed), Math.max(utility[0], failClosed)};
         }
-        return count[0];
+        return new int[]{combat[0], utility[0]};
     }
 
     /**
@@ -852,39 +1039,73 @@ public class RelicManager {
      * (shulker boxes, bundles), so loadout limits and anti-dupe scans cannot be
      * bypassed by hiding relics one layer down.
      */
-    private void collectRelicStacks(ItemStack stack, boolean combat, int[] count,
+    private void collectRelicStacks(ItemStack stack, int[] combat, int[] utility,
                                     int[] visited, int depth) {
         if (stack == null || stack.isEmpty()) return;
-        if (depth > MAX_SCAN_DEPTH) {
-            if (visited.length > 1) visited[1] = 1;
-            return;
-        }
-        if (visited[0] >= MAX_SCAN_STACKS) {
-            if (visited.length > 1) visited[1] = 1;
-            return;
-        }
-        visited[0]++;
-        RelicType rt = getRelicType(stack);
-        if (rt != null && rt != RelicType.ARCHITECT_SCEPTER
-                && (combat ? rt.isCombat : rt.isUtility)) {
-            count[0]++;
-        }
+        if (!enterRelicScan(visited, depth)) return;
+        countRelicType(getRelicType(stack), combat, utility);
 
         ItemContainerContents container = stack.get(DataComponents.CONTAINER);
         if (container != null) {
-            container.nonEmptyItemCopyStream()
-                    .forEach(inner -> collectRelicStacks(inner, combat, count, visited, depth + 1));
+            for (ItemStackTemplate inner : container.nonEmptyItems()) {
+                collectRelicStacks(inner, combat, utility, visited, depth + 1);
+            }
         }
         BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
         if (bundle != null) {
-            bundle.itemCopyStream()
-                    .forEach(inner -> collectRelicStacks(inner, combat, count, visited, depth + 1));
-        }
-        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
-            for (ItemStack inner : slot.items()) {
-                collectRelicStacks(inner, combat, count, visited, depth + 1);
+            for (ItemStackTemplate inner : bundle.items()) {
+                collectRelicStacks(inner, combat, utility, visited, depth + 1);
             }
         }
+        for (BackpackSupport.ComponentTemplateSlot slot : BackpackSupport.readNonCopy(stack)) {
+            for (ItemStackTemplate inner : slot.items()) {
+                collectRelicStacks(inner, combat, utility, visited, depth + 1);
+            }
+        }
+    }
+
+    private void collectRelicStacks(ItemStackTemplate template, int[] combat, int[] utility,
+                                    int[] visited, int depth) {
+        if (template == null) return;
+        if (!enterRelicScan(visited, depth)) return;
+        countRelicType(getRelicType((ItemInstance) template), combat, utility);
+
+        ItemContainerContents container = template.get(DataComponents.CONTAINER);
+        if (container != null) {
+            for (ItemStackTemplate inner : container.nonEmptyItems()) {
+                collectRelicStacks(inner, combat, utility, visited, depth + 1);
+            }
+        }
+        BundleContents bundle = template.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            for (ItemStackTemplate inner : bundle.items()) {
+                collectRelicStacks(inner, combat, utility, visited, depth + 1);
+            }
+        }
+        for (BackpackSupport.ComponentTemplateSlot slot : BackpackSupport.readNonCopy(template)) {
+            for (ItemStackTemplate inner : slot.items()) {
+                collectRelicStacks(inner, combat, utility, visited, depth + 1);
+            }
+        }
+    }
+
+    private static boolean enterRelicScan(int[] visited, int depth) {
+        if (depth > MAX_SCAN_DEPTH) {
+            if (visited.length > 1) visited[1] = 1;
+            return false;
+        }
+        if (visited[0] >= MAX_SCAN_STACKS) {
+            if (visited.length > 1) visited[1] = 1;
+            return false;
+        }
+        visited[0]++;
+        return true;
+    }
+
+    private static void countRelicType(RelicType rt, int[] combat, int[] utility) {
+        if (rt == null || rt == RelicType.ARCHITECT_SCEPTER) return;
+        if (rt.isCombat) combat[0]++;
+        if (rt.isUtility) utility[0]++;
     }
 
     private boolean containsRelic(ItemStack stack, int depth) {
@@ -900,30 +1121,46 @@ public class RelicManager {
 
     private boolean containsRelic(ItemStack stack, int depth, int[] visited) {
         if (stack == null || stack.isEmpty()) return false;
-        if (depth > MAX_SCAN_DEPTH) {
-            if (visited.length > 1) visited[1] = 1;
-            return false;
-        }
-        if (visited[0] >= MAX_SCAN_STACKS) {
-            if (visited.length > 1) visited[1] = 1;
-            return false;
-        }
-        visited[0]++;
+        if (!enterRelicScan(visited, depth)) return false;
         if (getRelicType(stack) != null) return true;
         ItemContainerContents container = stack.get(DataComponents.CONTAINER);
         if (container != null) {
-            for (ItemStack inner : container.nonEmptyItemCopyStream().toList()) {
+            for (ItemStackTemplate inner : container.nonEmptyItems()) {
                 if (containsRelic(inner, depth + 1, visited)) return true;
             }
         }
         BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
         if (bundle != null) {
-            for (ItemStack inner : bundle.itemCopyStream().toList()) {
+            for (ItemStackTemplate inner : bundle.items()) {
                 if (containsRelic(inner, depth + 1, visited)) return true;
             }
         }
-        for (BackpackSupport.ComponentSlot slot : BackpackSupport.read(stack)) {
-            for (ItemStack inner : slot.items()) {
+        for (BackpackSupport.ComponentTemplateSlot slot : BackpackSupport.readNonCopy(stack)) {
+            for (ItemStackTemplate inner : slot.items()) {
+                if (containsRelic(inner, depth + 1, visited)) return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean containsRelic(ItemStackTemplate template, int depth, int[] visited) {
+        if (template == null) return false;
+        if (!enterRelicScan(visited, depth)) return false;
+        if (getRelicType((ItemInstance) template) != null) return true;
+        ItemContainerContents container = template.get(DataComponents.CONTAINER);
+        if (container != null) {
+            for (ItemStackTemplate inner : container.nonEmptyItems()) {
+                if (containsRelic(inner, depth + 1, visited)) return true;
+            }
+        }
+        BundleContents bundle = template.get(DataComponents.BUNDLE_CONTENTS);
+        if (bundle != null) {
+            for (ItemStackTemplate inner : bundle.items()) {
+                if (containsRelic(inner, depth + 1, visited)) return true;
+            }
+        }
+        for (BackpackSupport.ComponentTemplateSlot slot : BackpackSupport.readNonCopy(template)) {
+            for (ItemStackTemplate inner : slot.items()) {
                 if (containsRelic(inner, depth + 1, visited)) return true;
             }
         }
@@ -947,7 +1184,35 @@ public class RelicManager {
 
     public boolean isLoadoutValid(Player player) {
         if (player instanceof ServerPlayer sp && isInTestRange(sp)) return true;
-        return LoadoutRules.isValid(countCombatRelics(player), countUtilityRelics(player));
+        MinecraftServer server = null;
+        if (player instanceof ServerPlayer sp) {
+            Level level = sp.level();
+            server = level == null ? null : level.getServer();
+        }
+        if (!(player instanceof ServerPlayer) || server == null || !server.isSameThread()) {
+            int[] counts = countRelicsBoth(player);
+            return LoadoutRules.isValid(counts[0], counts[1]);
+        }
+        long tick = server.getTickCount();
+        UUID id = player.getUUID();
+        Inventory inventory = player.getInventory();
+        AbstractContainerMenu menu = player.containerMenu;
+        int menuStateId = menu == null ? -1 : menu.getStateId();
+        int timesChanged = inventory.getTimesChanged();
+        ItemStack carried = menu == null ? null : menu.getCarried();
+        ItemStack worn = BackpackSupport.wornBackpack(player);
+        LoadoutCacheEntry entry = loadoutValidCache.get(id);
+        if (entry != null
+                && entry.matchesMeta(tick, timesChanged, menu, menuStateId, carried, worn)
+                && entry.matchesContents(inventory, menu)) {
+            return entry.valid;
+        }
+        int[] counts = countRelicsBoth(player);
+        boolean valid = LoadoutRules.isValid(counts[0], counts[1]);
+        if (entry == null) entry = new LoadoutCacheEntry();
+        entry.capture(tick, timesChanged, menu, menuStateId, carried, worn, inventory, valid);
+        loadoutValidCache.put(id, entry);
+        return valid;
     }
 
     public boolean canUseRelic(ServerPlayer player) {
@@ -1315,39 +1580,8 @@ public class RelicManager {
         // Expire status resources.
         bossTotemCooldowns.entrySet().removeIf(e -> now > e.getValue());
         mutedAbilities.entrySet().removeIf(e -> now > e.getValue());
-        pruneOfflineExpiredCooldowns(server, now);
-    }
-
-    /** Drops already-expired cooldown keys for players who are not online. */
-    private void pruneOfflineExpiredCooldowns(MinecraftServer server, long now) {
-        if (cooldowns.isEmpty() || server == null) return;
-        var playerList = server.getPlayerList();
-        if (playerList == null) return;
-        Iterator<Map.Entry<String, Long>> it = cooldowns.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<String, Long> entry = it.next();
-            String key = entry.getKey();
-            Long until = entry.getValue();
-            if (until == null || until > now) continue;
-            if (key == null) {
-                it.remove();
-                continue;
-            }
-            int sep = key.indexOf(':');
-            if (sep <= 0) {
-                it.remove();
-                continue;
-            }
-            UUID owner;
-            try {
-                owner = UUID.fromString(key.substring(0, sep));
-            } catch (IllegalArgumentException ignored) {
-                it.remove();
-                continue;
-            }
-            if (playerList.getPlayer(owner) == null) {
-                it.remove();
-            }
+        if (server.getTickCount() % 200 == 0 && !cooldowns.isEmpty()) {
+            cooldowns.entrySet().removeIf(e -> e.getValue() == null || e.getValue() <= now);
         }
     }
 
@@ -1434,14 +1668,15 @@ public class RelicManager {
     public void tickPlayers(MinecraftServer server) {
         RelicboundState state = RelicboundMod.STATE;
         long now = System.currentTimeMillis();
+        long serverTick = server.getTickCount();
         updateFreshLedgerRecovery(state, now);
         boolean[] dirty = {false};
         // One shared UID ledger per scan: the same relic instance may only exist
         // once across every online player's inventory (including nested containers).
         Set<String> seenUidsThisTick = new HashSet<>();
         // Placed backpacks can sit between two players; scan each one/chunk once.
-        Set<String> scannedBackpacks = new HashSet<>();
-        Set<String> scannedBackpackChunks = new HashSet<>();
+        Map<ResourceKey<Level>, LongOpenHashSet> scannedBackpacks = new HashMap<>();
+        Map<ResourceKey<Level>, LongOpenHashSet> scannedBackpackChunks = new HashMap<>();
 
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             // The kit editor is a sterile chamber: its preview inventory must
@@ -1451,37 +1686,22 @@ public class RelicManager {
             }
             boolean inMatchOrTourney = isInDuelOrTourney(player);
             boolean inTestRange = isInTestRange(player);
+            UUID playerId = player.getUUID();
 
-            // Any stamped test item that somehow escaped the range is stripped
-            // from regular players as defense-in-depth.
-            if (!inTestRange && RelicboundMod.TEST_RANGE != null) {
-                boolean leaked = false;
-                Inventory inv = player.getInventory();
-                for (int i = 0; i < inv.getContainerSize(); i++) {
-                    if (RelicTestRangeManager.isTestItem(inv.getItem(i))) {
-                        leaked = true;
-                        break;
-                    }
-                }
-                if (!leaked && player.containerMenu != null
-                        && RelicTestRangeManager.isTestItem(player.containerMenu.getCarried())) {
-                    leaked = true;
-                }
-                if (leaked) {
-                    ProgressionGuard.beginInventorySwap(player.getUUID());
-                    try {
-                        RelicboundMod.TEST_RANGE.stripTestItems(player);
-                    } finally {
-                        ProgressionGuard.endInventorySwap(player.getUUID());
-                    }
-                }
+            // Ender Chest and placed-backpack sweeps are expensive; run them on
+            // the first tick for a player and then at most once per 60 ticks.
+            Long lastWorldScan = lastWorldContainerScanTick.get(playerId);
+            boolean scanWorldContainers = serverTick % 60 == 0
+                    || lastWorldScan == null || serverTick - lastWorldScan >= 60;
+            if (scanWorldContainers) {
+                lastWorldContainerScanTick.put(playerId, serverTick);
             }
 
             // 1. Enforce No Ender Chest storage for Relics — including relics
             // nested inside shulker boxes/bundles. Exclusive sessions use a
             // temporary/vaulted inventory whose Ender Chest sweep can pop live
             // items out of the stored survival inventory, so skip it entirely.
-            if (!SessionLock.hasExclusiveSession(player)) {
+            if (scanWorldContainers && !SessionLock.hasExclusiveSession(player)) {
                 var ender = player.getEnderChestInventory();
                 for (int i = 0; i < ender.getContainerSize(); i++) {
                     ItemStack s = ender.getItem(i);
@@ -1501,32 +1721,71 @@ public class RelicManager {
             }
 
             if (!inTestRange) {
-                // 2. Track live ownership & enforce the anti-dupe fingerprint.
-                // The recursive scan includes shulker boxes, bundles, and Traveler's
-                // Backpack components so relics cannot bypass the ledger one layer down.
+                // 2. Track live ownership & enforce the anti-dupe fingerprint,
+                // strip leaked test items, and sync held-relic cosmetics in one
+                // inventory pass. The recursive scan includes shulker boxes,
+                // bundles, and Traveler's Backpack components so relics cannot
+                // bypass the ledger one layer down.
                 // One shared budget per player sweep guards against malformed bundles.
+                boolean leakedTestItem = false;
+                boolean checkTestItems = RelicboundMod.TEST_RANGE != null;
                 int[] visitedStacks = {0, 0};
                 boolean[] scanWarned = {false};
-                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                    ItemStack invStack = player.getInventory().getItem(i);
+                Inventory inventory = player.getInventory();
+                int inventorySize = inventory.getContainerSize();
+                for (int i = 0; i < inventorySize; i++) {
+                    ItemStack invStack = inventory.getItem(i);
+                    if (checkTestItems && RelicTestRangeManager.isTestItem(invStack)) {
+                        leakedTestItem = true;
+                        continue;
+                    }
                     int result = scanTopLevelRelicStack(player, invStack, true,
                             seenUidsThisTick, now, dirty, visitedStacks, scanWarned, "inventory");
                     if ((result & BackpackSupport.REMOVE) != 0) {
-                        player.getInventory().setItem(i, ItemStack.EMPTY);
+                        inventory.setItem(i, ItemStack.EMPTY);
+                        continue;
+                    }
+                    // 2c. Secret anvil reskins + provenance/kill lore. Runs after
+                    // the anti-dupe pass so a stolen Mythic already carries its new history.
+                    RelicType heldType = getRelicType(invStack);
+                    if (heldType != null) {
+                        syncRelicCosmeticsAndLore(invStack, heldType, isMythicStack(invStack),
+                                player, inMatchOrTourney);
                     }
                 }
 
                 // Cursor stack is a real temporary inventory slot too.
                 if (player.containerMenu != null) {
                     ItemStack carried = player.containerMenu.getCarried();
-                    if (carried != null && !carried.isEmpty()) {
+                    if (checkTestItems && RelicTestRangeManager.isTestItem(carried)) {
+                        leakedTestItem = true;
+                    } else if (carried != null && !carried.isEmpty()) {
                         int result = scanTopLevelRelicStack(player, carried, true,
                                 seenUidsThisTick, now, dirty, visitedStacks, scanWarned, "cursor");
                         if ((result & BackpackSupport.REMOVE) != 0) {
                             player.containerMenu.setCarried(ItemStack.EMPTY);
-                        } else if ((result & BackpackSupport.CHANGED) != 0) {
-                            player.containerMenu.setCarried(carried);
+                        } else {
+                            if ((result & BackpackSupport.CHANGED) != 0) {
+                                player.containerMenu.setCarried(carried);
+                            }
+                            ItemStack carriedNow = player.containerMenu.getCarried();
+                            RelicType carriedType = getRelicType(carriedNow);
+                            if (carriedType != null) {
+                                syncRelicCosmeticsAndLore(carriedNow, carriedType,
+                                        isMythicStack(carriedNow), player, inMatchOrTourney);
+                            }
                         }
+                    }
+                }
+
+                // Any stamped test item that somehow escaped the range is stripped
+                // from regular players as defense-in-depth.
+                if (leakedTestItem) {
+                    ProgressionGuard.beginInventorySwap(playerId);
+                    try {
+                        RelicboundMod.TEST_RANGE.stripTestItems(player);
+                    } finally {
+                        ProgressionGuard.endInventorySwap(playerId);
                     }
                 }
 
@@ -1538,32 +1797,17 @@ public class RelicManager {
                 BackpackSupport.ItemVisitor wornVisitor = stack ->
                         scanTopLevelRelicStack(player, stack, true,
                                 seenUidsThisTick, now, dirty, visitedStacks, scanWarned, "worn backpack");
-                BackpackSupport.ItemVisitor placedVisitor = stack ->
-                        scanTopLevelRelicStack(player, stack, false,
-                                seenUidsThisTick, now, dirty, visitedStacks, scanWarned, "placed backpack");
                 BackpackSupport.scanWorn(player, wornVisitor);
-                BackpackSupport.scanPlacedNear(player, scannedBackpacks, scannedBackpackChunks, placedVisitor);
-
-                // 2c. Secret anvil reskins + provenance/kill lore. Runs after the
-                // anti-dupe pass so a stolen Mythic already carries its new history.
-                for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                    ItemStack held = player.getInventory().getItem(i);
-                    RelicType heldType = getRelicType(held);
-                    if (heldType == null) continue;
-                    syncRelicCosmeticsAndLore(held, heldType, isMythicStack(held), player, inMatchOrTourney);
-                }
-                if (player.containerMenu != null) {
-                    ItemStack carried = player.containerMenu.getCarried();
-                    RelicType carriedType = getRelicType(carried);
-                    if (carriedType != null) {
-                        syncRelicCosmeticsAndLore(carried, carriedType,
-                                isMythicStack(carried), player, inMatchOrTourney);
-                    }
+                if (scanWorldContainers) {
+                    BackpackSupport.ItemVisitor placedVisitor = stack ->
+                            scanTopLevelRelicStack(player, stack, false,
+                                    seenUidsThisTick, now, dirty, visitedStacks, scanWarned, "placed backpack");
+                    BackpackSupport.scanPlacedNear(player, scannedBackpacks, scannedBackpackChunks, placedVisitor);
                 }
             }
 
-            // 3. Passives + tradeoffs (loadout-aware). Test-range copies are
-            // exempt from the 1C+1U cap and server-unique ledger checks.
+            // 3. Passives (loadout-aware). Test-range copies are exempt from the
+            // 1C+1U cap and server-unique ledger checks.
             boolean allowed = inTestRange || isLoadoutValid(player);
             if (allowed) {
                 if (getRelicType(player.getMainHandItem()) == RelicType.ARCHITECT_SCEPTER) {
@@ -1577,7 +1821,6 @@ public class RelicManager {
                     // fall damage (100% immunity) without breaking Mace smash bonuses.
                 }
             }
-            applyTradeoffs(player);
         }
 
         // 3b. Ownership last-seen timestamps are refreshed only when the
@@ -1632,7 +1875,9 @@ public class RelicManager {
         }
 
         if (dirty[0]) {
-            state.saveNow(server);
+            // Last-seen heartbeats and reclaim housekeeping are debounced; actual
+            // ownership/claim mutations still flush synchronously via saveLedgerNow.
+            state.save(server);
         }
     }
 
@@ -2219,7 +2464,7 @@ public class RelicManager {
         if (target instanceof ServerPlayer other
                 && (OpacPartyCompat.areSameOrAllyParty(sp.level().getServer(),
                         sp.getUUID(), other.getUUID())
-                    || OpacPartyCompat.isTrustedOrAlly(sp, other))) {
+                    || OpacPartyCompat.isTrustedOrAllyAssumingNotParty(sp, other))) {
             return true;
         }
         if (!(target instanceof OwnableEntity ownable)) return false;
@@ -2351,6 +2596,7 @@ public class RelicManager {
     }
 
     public void onPlayerDeath(ServerPlayer sp) {
+        invalidateLoadoutCache(sp.getUUID());
         lastPassiveProcTick.remove(sp.getUUID());
         ceilingBonks.remove(sp.getUUID());
         // NOTE: recentAbilityHits must survive ALLOW_DEATH long enough for the
@@ -2360,12 +2606,24 @@ public class RelicManager {
     }
 
     /**
+     * Login hook: strips legacy negative-stat curse modifiers once per session
+     * instead of re-applying nine zeroed modifier operations every tick.
+     */
+    public void onPlayerJoin(ServerPlayer player) {
+        if (player == null) return;
+        invalidateLoadoutCache(player.getUUID());
+        lastWorldContainerScanTick.remove(player.getUUID());
+        applyTradeoffs(player);
+    }
+
+    /**
      * Prunes all per-player state on disconnect (wired from the DISCONNECT hook).
      * Only already-expired cooldown entries are dropped so relogging can never
      * clear a live relic cooldown.
      */
     public void clearPlayer(UUID uuid) {
         if (uuid == null) return;
+        invalidateLoadoutCache(uuid);
         if (ticking) {
             // Never mutate handler collections from inside an active iteration.
             pendingExitCleanup.add(uuid);
@@ -2395,7 +2653,12 @@ public class RelicManager {
         RelicboundMod.STATE.saveNow(server);
     }
 
+    private void invalidateLoadoutCache(UUID uuid) {
+        if (uuid != null) loadoutValidCache.remove(uuid);
+    }
+
     private void cleanupOnDisconnect(UUID uuid) {
+        invalidateLoadoutCache(uuid);
         undoHistory.remove(uuid);
         redoHistory.remove(uuid);
         buildConfigs.remove(uuid);
@@ -2404,6 +2667,7 @@ public class RelicManager {
         lastPassiveProcTick.remove(uuid);
         lastContextMessage.remove(uuid);
         lastLoadoutWarning.remove(uuid);
+        lastWorldContainerScanTick.remove(uuid);
         recentCombatFeedback.remove(uuid);
         ceilingBonks.remove(uuid);
         recentAbilityHits.remove(uuid);
@@ -2421,6 +2685,7 @@ public class RelicManager {
     public void cleanupAllEffects(MinecraftServer server) {
         weapons.cleanupAll(server);
         cooldowns.clear();
+        loadoutValidCache.clear();
         // The singleton survives an integrated-server reload in the same JVM;
         // stale undo/build state must not leak into the next world.
         undoHistory.clear();
@@ -2436,6 +2701,7 @@ public class RelicManager {
         lastPassiveProcTick.clear();
         lastContextMessage.clear();
         lastLoadoutWarning.clear();
+        lastWorldContainerScanTick.clear();
         recentCombatFeedback.clear();
         ceilingBonks.clear();
         recentAbilityHits.clear();
@@ -2673,8 +2939,7 @@ public class RelicManager {
     public boolean onBlockBreakBefore(Level level, Player player, BlockPos pos, BlockState state, BlockEntity be) {
         if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return true;
         if (sp.isShiftKeyDown() || sp.isCreative()) return true;
-        if (!canForgeheartModify(sp, level, pos)) return true;
-        if (getRelicType(sp.getMainHandItem()) != RelicType.FORGEHEART || !canUseRelic(sp)) return true;
+        if (getRelicType(sp.getMainHandItem()) != RelicType.FORGEHEART) return true;
         if (!state.is(BlockTags.MINEABLE_WITH_PICKAXE)) return true;
         boolean copperOre = state.is(BlockTags.COPPER_ORES);
         boolean netherGoldOre = state.is(Blocks.NETHER_GOLD_ORE);
@@ -2682,6 +2947,8 @@ public class RelicManager {
                 || state.is(BlockTags.IRON_ORES)
                 || state.is(BlockTags.GOLD_ORES);
         if (!commonOre) return true;
+        if (!canForgeheartModify(sp, level, pos)) return true;
+        if (!canUseRelic(sp)) return true;
 
         ItemStack tool = sp.getMainHandItem();
         // Silk Touch must win: auto-smelting would destroy the intact ore block
@@ -2732,10 +2999,11 @@ public class RelicManager {
     public void onBlockBreakAfter(Level level, Player player, BlockPos pos, BlockState state, BlockEntity be) {
         if (level.isClientSide() || !(player instanceof ServerPlayer sp)) return;
         if (sp.isShiftKeyDown() || sp.isCreative()) return;
-        if (getRelicType(sp.getMainHandItem()) != RelicType.FORGEHEART || !canUseRelic(sp)) return;
+        if (getRelicType(sp.getMainHandItem()) != RelicType.FORGEHEART) return;
         if (!state.is(BlockTags.LOGS)) return;
         String path = BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
         if (path.endsWith("_wood") || path.endsWith("_hyphae")) return;
+        if (!canUseRelic(sp)) return;
 
         Set<BlockPos> logs = collectConnectedLogs(level, pos, state.getBlock());
         if (logs.isEmpty()) return;
@@ -2745,11 +3013,14 @@ public class RelicManager {
         List<BlockPos> ordered = new ArrayList<>(logs);
         ordered.sort(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed());
         int felled = 0;
+        // OPAC claim access is chunk-scoped: cache it across the whole tree so
+        // a tall jungle tree performs one claim check per touched chunk.
+        Long2BooleanOpenHashMap opacChunkCache = new Long2BooleanOpenHashMap();
         for (BlockPos log : ordered) {
             if (tool.isEmpty()) break;
             // Every secondary felled log must still pass claim/duel/test-range/
             // tournament/event protection and vanilla interaction checks.
-            if (!canForgeheartModify(sp, level, log)) continue;
+            if (!canForgeheartModify(sp, level, log, opacChunkCache)) continue;
             if (level.destroyBlock(log, true, sp)) {
                 felled++;
                 if (!sp.isCreative()) {
@@ -2767,13 +3038,18 @@ public class RelicManager {
 
     /** Shared block-modification guard for Forgeheart's primary and secondary logs. */
     private boolean canForgeheartModify(ServerPlayer sp, Level level, BlockPos pos) {
+        return canForgeheartModify(sp, level, pos, null);
+    }
+
+    private boolean canForgeheartModify(ServerPlayer sp, Level level, BlockPos pos,
+                                        Long2BooleanOpenHashMap opacChunkCache) {
         if (sp == null || level == null || pos == null) return false;
         if (!level.isLoaded(pos)) return false;
         ServerLevel sl = level instanceof ServerLevel serverLevel
                 ? serverLevel
                 : (sp.level() instanceof ServerLevel playerLevel ? playerLevel : null);
         if (sl == null) return false;
-        if (!OpacPartyCompat.canModifyBlock(sp, sl, pos)) return false;
+        if (!opacCanModifyBlock(sp, sl, pos, opacChunkCache)) return false;
         if (RelicboundMod.DUELS != null && !RelicboundMod.DUELS.canModifyBlock(sp, pos)) return false;
         if (RelicboundMod.TEST_RANGE != null && !RelicboundMod.TEST_RANGE.isAllowedBlockEdit(sp, pos)) {
             return false;
@@ -2785,6 +3061,17 @@ public class RelicManager {
             return false;
         }
         return level.mayInteract(sp, pos);
+    }
+
+    /** Chunk-scoped OPAC wrapper: claims are chunk-level, so batch loops reuse one result per chunk. */
+    private static boolean opacCanModifyBlock(ServerPlayer sp, ServerLevel level, BlockPos pos,
+                                              Long2BooleanOpenHashMap chunkCache) {
+        if (chunkCache == null) return OpacPartyCompat.canModifyBlock(sp, level, pos);
+        long key = ChunkPos.pack(pos);
+        if (chunkCache.containsKey(key)) return chunkCache.get(key);
+        boolean allowed = OpacPartyCompat.canModifyBlock(sp, level, pos);
+        chunkCache.put(key, allowed);
+        return allowed;
     }
 
     private Set<BlockPos> collectConnectedLogs(Level level, BlockPos origin, Block originBlock) {
@@ -3087,41 +3374,57 @@ public class RelicManager {
         List<CompoundTag> previousBlockEntities = new ArrayList<>();
         int consumed = 0;
 
-        for (BlockPos target : rawTargets) {
-            if (!canApplyBuildAt(sp, level, target, c.mode)) continue;
-            BlockState old = level.getBlockState(target);
-            BlockEntity oldBe = level.getBlockEntity(target);
-            CompoundTag oldTag = oldBe != null ? oldBe.saveWithFullMetadata(level.registryAccess()) : null;
-
-            BlockState placeState;
-            if (c.mode == BuildMode.ERASE) {
-                placeState = Blocks.AIR.defaultBlockState();
-            } else {
-                BlockPlaceContext ctx = BlockPlaceContext.at(baseContext, target, face);
-                placeState = material.getStateForPlacement(ctx);
-                if (placeState == null) placeState = material.defaultBlockState();
-                if (!placeState.canSurvive(level, target)) continue;
-                if (!sp.isCreative()) {
-                    if (!consumeBlock(sp, material)) break;
-                    consumed++;
-                }
+        if (sp != null && level != null) {
+            if (!playerCanBuild(sp)) {
+                sp.sendSystemMessage(Component.literal("[Architect] No room to build there (or you're out of blocks).")
+                        .withStyle(ChatFormatting.GRAY), true);
+                return false;
             }
+            double reach = RelicboundMod.CONFIG.builderReach;
+            double reachSq = reach * reach;
+            Vec3 eyePos = sp.getEyePosition();
+            Long2BooleanOpenHashMap opacChunkCache = new Long2BooleanOpenHashMap();
+            List<LivingEntity> placementBlockers = c.mode == BuildMode.PLACE
+                    ? collectPlacementBlockers(level, rawTargets) : null;
+            for (BlockPos target : rawTargets) {
+                if (target == null) continue;
+                if (!level.isInWorldBounds(target) || !level.isLoaded(target)) continue;
+                BlockState old = level.getBlockState(target);
+                if (!canApplyBuildAt(sp, level, target, c.mode, old, opacChunkCache,
+                        placementBlockers, eyePos, reachSq)) continue;
+                BlockEntity oldBe = level.getBlockEntity(target);
+                CompoundTag oldTag = oldBe != null ? oldBe.saveWithFullMetadata(level.registryAccess()) : null;
 
-            if (!level.setBlock(target, placeState, 3)) {
-                if (c.mode != BuildMode.ERASE && !sp.isCreative()) {
-                    giveBlockBack(sp, material);
-                    consumed--;
+                BlockState placeState;
+                if (c.mode == BuildMode.ERASE) {
+                    placeState = Blocks.AIR.defaultBlockState();
+                } else {
+                    BlockPlaceContext ctx = BlockPlaceContext.at(baseContext, target, face);
+                    placeState = material.getStateForPlacement(ctx);
+                    if (placeState == null) placeState = material.defaultBlockState();
+                    if (!placeState.canSurvive(level, target)) continue;
+                    if (!sp.isCreative()) {
+                        if (!consumeBlock(sp, material)) break;
+                        consumed++;
+                    }
                 }
-                continue;
-            }
-            BlockPos placedPos = target.immutable();
-            positions.add(placedPos);
-            previous.add(old);
-            placedStates.add(placeState);
-            previousBlockEntities.add(oldTag);
-            if (c.mode != BuildMode.ERASE) {
-                if (RelicboundMod.QUESTS != null) RelicboundMod.QUESTS.onBlockPlaced(sp, placedPos);
-                if (RelicboundMod.DUELS != null) RelicboundMod.DUELS.onBlockPlaced(sp, placedPos);
+
+                if (!level.setBlock(target, placeState, 3)) {
+                    if (c.mode != BuildMode.ERASE && !sp.isCreative()) {
+                        giveBlockBack(sp, material);
+                        consumed--;
+                    }
+                    continue;
+                }
+                BlockPos placedPos = target.immutable();
+                positions.add(placedPos);
+                previous.add(old);
+                placedStates.add(placeState);
+                previousBlockEntities.add(oldTag);
+                if (c.mode != BuildMode.ERASE) {
+                    if (RelicboundMod.QUESTS != null) RelicboundMod.QUESTS.onBlockPlaced(sp, placedPos);
+                    if (RelicboundMod.DUELS != null) RelicboundMod.DUELS.onBlockPlaced(sp, placedPos);
+                }
             }
         }
 
@@ -3162,14 +3465,28 @@ public class RelicManager {
      * Unified Scepter build guard applied to the clicked block, every target
      * position, fill corners, undo and redo.
      */
-    private boolean canBuildAt(ServerPlayer sp, ServerLevel level, BlockPos pos, boolean checkReach) {
-        if (sp == null || level == null || pos == null) return false;
+    private boolean playerCanBuild(ServerPlayer sp) {
+        if (sp == null) return false;
         if (ProgressionGuard.isActionLocked(sp)) return false;
         if (sp.isSpectator() || sp.isDeadOrDying()) return false;
         if (sp.gameMode.getGameModeForPlayer() == GameType.ADVENTURE) return false;
-        if (!canUseRelic(sp)) return false;
+        return canUseRelic(sp);
+    }
+
+    private boolean canBuildAt(ServerPlayer sp, ServerLevel level, BlockPos pos, boolean checkReach) {
+        if (sp == null || level == null || pos == null) return false;
+        if (!playerCanBuild(sp)) return false;
         if (!level.isInWorldBounds(pos) || !level.isLoaded(pos)) return false;
-        if (!OpacPartyCompat.canModifyBlock(sp, level, pos)) return false;
+        BlockState state = level.getBlockState(pos);
+        return canBuildTarget(sp, level, pos, checkReach, state, null, null, -1.0);
+    }
+
+    private boolean canBuildTarget(ServerPlayer sp, ServerLevel level, BlockPos pos,
+                                   boolean checkReach, BlockState state,
+                                   Long2BooleanOpenHashMap opacChunkCache,
+                                   Vec3 eyePos, double reachSq) {
+        if (!level.isInWorldBounds(pos) || !level.isLoaded(pos)) return false;
+        if (!opacCanModifyBlock(sp, level, pos, opacChunkCache)) return false;
         if (RelicboundMod.DUELS != null && !RelicboundMod.DUELS.canModifyBlock(sp, pos)) return false;
         if (RelicboundMod.TEST_RANGE != null
                 && !RelicboundMod.TEST_RANGE.isAllowedBlockEdit(sp, pos)) return false;
@@ -3177,19 +3494,25 @@ public class RelicManager {
                 && !RelicboundMod.TOURNAMENTS.canModifyBlock(sp, pos)) return false;
         if (RelicboundMod.EVENTS != null && RelicboundMod.EVENTS.isProtectedEventBlock(pos)) return false;
         if (!level.mayInteract(sp, pos)) return false;
-        BlockState state = level.getBlockState(pos);
         if (isForbiddenMaterial(state.getBlock())) return false;
         if (checkReach) {
-            double reach = RelicboundMod.CONFIG.builderReach;
-            if (sp.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) > reach * reach) return false;
+            double reachSqEffective = reachSq >= 0.0
+                    ? reachSq
+                    : RelicboundMod.CONFIG.builderReach * RelicboundMod.CONFIG.builderReach;
+            Vec3 eye = eyePos != null ? eyePos : sp.getEyePosition();
+            if (eye.distanceToSqr(Vec3.atCenterOf(pos)) > reachSqEffective) return false;
         }
         return true;
     }
 
     /** Shared canBuildAt plus the mode-specific placement/erase constraints. */
-    private boolean canApplyBuildAt(ServerPlayer sp, ServerLevel level, BlockPos pos, BuildMode mode) {
-        if (!canBuildAt(sp, level, pos, true)) return false;
-        BlockState state = level.getBlockState(pos);
+    private boolean canApplyBuildAt(ServerPlayer sp, ServerLevel level, BlockPos pos, BuildMode mode,
+                                    BlockState state, Long2BooleanOpenHashMap opacChunkCache,
+                                    List<LivingEntity> placementBlockers,
+                                    Vec3 eyePos, double reachSq) {
+        if (!canBuildTarget(sp, level, pos, true, state, opacChunkCache, eyePos, reachSq)) {
+            return false;
+        }
         // Never let Erase/Replace quietly wipe a block entity (chests, shulkers,
         // beacons, spawners, signs...).
         if (mode != BuildMode.PLACE
@@ -3197,10 +3520,45 @@ public class RelicManager {
         if (mode == BuildMode.PLACE && !state.canBeReplaced()) return false;
         if (mode == BuildMode.ERASE && state.isAir()) return false;
         if (mode == BuildMode.PLACE) {
-            AABB box = new AABB(pos).deflate(0.05);
-            if (!level.getEntitiesOfClass(LivingEntity.class, box, LivingEntity::isAlive).isEmpty()) return false;
+            if (placementBlockedByLiving(level, pos, placementBlockers)) return false;
         }
         return true;
+    }
+
+    private static List<LivingEntity> collectPlacementBlockers(ServerLevel level, List<BlockPos> targets) {
+        if (level == null || targets == null || targets.isEmpty()) return null;
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        boolean any = false;
+        for (BlockPos pos : targets) {
+            if (pos == null) continue;
+            any = true;
+            minX = Math.min(minX, pos.getX());
+            minY = Math.min(minY, pos.getY());
+            minZ = Math.min(minZ, pos.getZ());
+            maxX = Math.max(maxX, pos.getX());
+            maxY = Math.max(maxY, pos.getY());
+            maxZ = Math.max(maxZ, pos.getZ());
+        }
+        if (!any) return null;
+        double volume = (maxX - minX + 1.0) * (maxY - minY + 1.0) * (maxZ - minZ + 1.0);
+        if (volume > Math.max(4096.0, targets.size() * 16.0)) return null;
+        AABB union = new AABB(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0);
+        return level.getEntitiesOfClass(LivingEntity.class, union, LivingEntity::isAlive);
+    }
+
+    private static boolean placementBlockedByLiving(ServerLevel level, BlockPos pos,
+                                                    List<LivingEntity> placementBlockers) {
+        AABB box = new AABB(pos).deflate(0.05);
+        if (placementBlockers != null) {
+            for (LivingEntity entity : placementBlockers) {
+                if (entity != null && entity.isAlive() && entity.getBoundingBox().intersects(box)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return !level.getEntitiesOfClass(LivingEntity.class, box, LivingEntity::isAlive).isEmpty();
     }
 
     private boolean isBlacklisted(Block block) {

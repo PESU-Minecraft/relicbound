@@ -7,6 +7,7 @@ import com.relicbound.net.RelicboundHudPayload;
 import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.ContentTargets;
 import com.relicbound.util.DiscordEventWebhook;
+import com.relicbound.util.JsonSaveQueue;
 import com.relicbound.util.OpacPartyCompat;
 import com.relicbound.util.SessionLock;
 
@@ -64,6 +65,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.BundleContents;
 import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -172,6 +174,14 @@ public class EventManager {
     // lookup so persistent bosses are not orphaned in unloaded chunks.
     private BlockPos lastBossPos = null;
 
+    // Marker dirtiness tracks chunks (not exact block positions) and the
+    // block-state serialization is cached until event terrain changes.
+    private long lastBossMarkerChunk = Long.MIN_VALUE;
+    private final Map<UUID, Long> eventGuardMarkerChunks = new HashMap<>();
+    private final List<MarkerBlock> cachedMarkerBlocks = new ArrayList<>();
+    private boolean markerBlocksDirty = true;
+    private boolean markerActive = false;
+
     // Blackout restores the exact team players belonged to before the event.
     // Keyed by player UUID so the mapping can be persisted even when a player
     // is offline during an unclean shutdown. Concurrent because relic ally
@@ -204,6 +214,8 @@ public class EventManager {
 
     /** UUID -> epoch millis when the player was first observed online this login. */
     private final Map<UUID, Long> playerLoginSeenMillis = new java.util.concurrent.ConcurrentHashMap<>();
+    /** UUID -> last HUD payload sent, so idle ticks do not resend identical packets. */
+    private final Map<UUID, RelicboundHudPayload> lastSentHud = new java.util.concurrent.ConcurrentHashMap<>();
     /** UUID -> epoch millis of last genuine PvP interaction. */
     private final Map<UUID, Long> lastPvpMillis = new java.util.concurrent.ConcurrentHashMap<>();
     /** UUID -> epoch millis of last Bounty hunter claim (1h cooldown). */
@@ -329,6 +341,7 @@ public class EventManager {
     public void clearCombatTags() {
         combatTaggedUntil.clear();
         playerLoginSeenMillis.clear();
+        lastSentHud.clear();
     }
 
     public long getTicksUntilNextEvent(MinecraftServer server) {
@@ -347,8 +360,11 @@ public class EventManager {
     public void tick(MinecraftServer server) {
         long tick = server.getTickCount();
         long nowMillis = System.currentTimeMillis();
-        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            playerLoginSeenMillis.putIfAbsent(p.getUUID(), nowMillis);
+        if (tick % 20 == 0) {
+            // JOIN normally seeds this; fallback covers fake bots/tests that skip JOIN.
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                playerLoginSeenMillis.putIfAbsent(p.getUUID(), nowMillis);
+            }
         }
         servicePendingItemSweep(server, tick);
         tickPendingBlackoutRestores(server);
@@ -591,11 +607,8 @@ public class EventManager {
         }
 
         BlockPos bossPos = boss.blockPosition().immutable();
-        boolean bossChunkChanged = lastBossPos == null
-                || (lastBossPos.getX() >> 4) != (bossPos.getX() >> 4)
-                || (lastBossPos.getZ() >> 4) != (bossPos.getZ() >> 4);
         lastBossPos = bossPos;
-        if (bossChunkChanged) {
+        if (ChunkPos.pack(bossPos) != lastBossMarkerChunk) {
             writeEventMarker(server);
         }
 
@@ -1011,14 +1024,19 @@ public class EventManager {
         hazardBlastCenter = null;
         nextEnrageBlastTick = 0L;
         lastBossPos = null;
+        lastBossMarkerChunk = Long.MIN_VALUE;
         mythicBossSpawned = false;
         mythicDropUnlocked = false;
         eventBlocks.clear();
         eventBlockEntityTags.clear();
+        cachedMarkerBlocks.clear();
+        markerBlocksDirty = true;
+        markerActive = false;
         eventPos = null;
         eventChestPos = null;
         eventGuardUuids.clear();
         eventGuardPositions.clear();
+        eventGuardMarkerChunks.clear();
         kothPresenceSeconds.clear();
         eventAttendees.clear();
         eventParticipationAwarded.clear();
@@ -1205,8 +1223,13 @@ public class EventManager {
             int a2Cd = rt != null ? RelicboundMod.RELICS.getCooldownRemainingSec(p, rt.ability2CooldownKey) : 0;
             int a2Max = rt != null ? RelicboundMod.RELICS.getEffectiveCooldownSec(p, rt, true) : 0;
             String status = rt != null ? RelicboundMod.RELICS.getStatusLine(p) : "";
-            ServerPlayNetworking.send(p, new RelicboundHudPayload(evTitle, evSub, rName,
-                    a1, a1Cd, a1Max, a2, a2Cd, a2Max, status, eventKind));
+            RelicboundHudPayload payload = new RelicboundHudPayload(evTitle, evSub, rName,
+                    a1, a1Cd, a1Max, a2, a2Cd, a2Max, status, eventKind);
+            UUID id = p.getUUID();
+            if (!payload.equals(lastSentHud.get(id))) {
+                ServerPlayNetworking.send(p, payload);
+                lastSentHud.put(id, payload);
+            }
         }
     }
 
@@ -2023,6 +2046,7 @@ public class EventManager {
                             key, t.getMessage());
                 }
             }
+            markerBlocksDirty = true;
         }
         // UPDATE_CLIENTS only: never run neighbour shape updates that pop
         // adjacent torches/redstone while the temporary event block is placed.
@@ -2063,6 +2087,8 @@ public class EventManager {
         }
         eventBlocks.clear();
         eventBlockEntityTags.clear();
+        cachedMarkerBlocks.clear();
+        markerBlocksDirty = true;
         if (min != null && max != null) {
             scheduleItemSweep(server, level, min, max);
         }
@@ -2380,11 +2406,20 @@ public class EventManager {
         return server.getPlayerList().getPlayer(attribution.playerUuid());
     }
 
+    /** Seeds login grace tracking and drops stale per-login HUD cache state. */
+    public void onPlayerJoin(ServerPlayer player) {
+        if (player == null) return;
+        UUID uuid = player.getUUID();
+        playerLoginSeenMillis.putIfAbsent(uuid, System.currentTimeMillis());
+        lastSentHud.remove(uuid);
+    }
+
     /** Immediately ends a Bounty Hunt when its marked target disconnects. */
     public void onPlayerDisconnect(MinecraftServer server, UUID uuid) {
         if (server == null || uuid == null) return;
         clearCombatTag(uuid);
         playerLoginSeenMillis.remove(uuid);
+        lastSentHud.remove(uuid);
         if (activeEvent == EventKind.BOUNTY_HUNT && uuid.equals(bountyTarget)) {
             broadcast(server, "The Bounty target went offline — the hunt is cancelled.", ChatFormatting.RED);
             finishCurrentEvent(server, true);
@@ -2706,6 +2741,8 @@ public class EventManager {
             activeBossUuid = null;
         }
         lastBossPos = null;
+        lastBossMarkerChunk = Long.MIN_VALUE;
+        eventGuardMarkerChunks.clear();
         if (bossBar != null) {
             bossBar.removeAllPlayers();
             bossBar = null;
@@ -2743,6 +2780,7 @@ public class EventManager {
         // Clean end: terrain and event entities are already restored/removed,
         // so the crash marker must not survive into the next startup.
         deleteEventMarker(server);
+        lastSentHud.clear();
         if (!silent) {
             broadcast(server, "The Relicbound Event has ended.", ChatFormatting.GRAY);
         }
@@ -2812,18 +2850,18 @@ public class EventManager {
             Entity boss = ow.getEntity(activeBossUuid);
             if (boss != null) {
                 BlockPos pos = boss.blockPosition().immutable();
-                if (!pos.equals(lastBossPos)) {
-                    lastBossPos = pos;
-                    changed = true;
-                }
+                lastBossPos = pos;
+                if (ChunkPos.pack(pos) != lastBossMarkerChunk) changed = true;
             }
         }
         for (UUID id : eventGuardUuids) {
             Entity guard = ow.getEntity(id);
             if (guard == null) continue;
             BlockPos pos = guard.blockPosition().immutable();
-            if (!pos.equals(eventGuardPositions.get(id))) {
-                eventGuardPositions.put(id, pos);
+            eventGuardPositions.put(id, pos);
+            long chunk = ChunkPos.pack(pos);
+            Long previousChunk = eventGuardMarkerChunks.get(id);
+            if (previousChunk == null || previousChunk.longValue() != chunk) {
                 changed = true;
             }
         }
@@ -2836,14 +2874,19 @@ public class EventManager {
 
     private void buffNearbyMonsters(MinecraftServer server, boolean mythic) {
         int amp = mythic ? 1 : 0;
+        boolean emitParticles = server.getTickCount() % 40 == 0;
+        Set<UUID> buffedThisTick = new HashSet<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             ServerLevel sl = (ServerLevel) p.level();
             AABB box = p.getBoundingBox().inflate(32);
             for (Monster m : sl.getEntitiesOfClass(Monster.class, box)) {
+                if (!buffedThisTick.add(m.getUUID())) continue;
                 m.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 60, amp, true, false));
                 m.addEffect(new MobEffectInstance(MobEffects.SPEED, 60, amp, true, false));
-                sl.sendParticles(mythic ? ParticleTypes.WITCH : ParticleTypes.FLAME, m.getX(), m.getY() + 1.0, m.getZ(), 4, 0.35, 0.5, 0.35, 0.02);
-                sl.sendParticles(ParticleTypes.CRIMSON_SPORE, m.getX(), m.getY() + 1.0, m.getZ(), 6, 0.4, 0.6, 0.4, 0.02);
+                if (emitParticles) {
+                    sl.sendParticles(mythic ? ParticleTypes.WITCH : ParticleTypes.FLAME, m.getX(), m.getY() + 1.0, m.getZ(), 4, 0.35, 0.5, 0.35, 0.02);
+                    sl.sendParticles(ParticleTypes.CRIMSON_SPORE, m.getX(), m.getY() + 1.0, m.getZ(), 6, 0.4, 0.6, 0.4, 0.02);
+                }
             }
         }
     }
@@ -3073,34 +3116,46 @@ public class EventManager {
         return server.getWorldPath(LevelResource.DATA).resolve("relicbound_event_marker.json");
     }
 
+    private void rebuildMarkerBlocksCache() {
+        cachedMarkerBlocks.clear();
+        for (Map.Entry<BlockPos, BlockState> entry : eventBlocks.entrySet()) {
+            BlockPos pos = entry.getKey();
+            try {
+                CompoundTag tag = NbtUtils.writeBlockState(entry.getValue());
+                CompoundTag beTag = eventBlockEntityTags.get(pos);
+                cachedMarkerBlocks.add(new MarkerBlock(pos.getX(), pos.getY(), pos.getZ(),
+                        tag.toString(), beTag != null ? beTag.toString() : null));
+            } catch (Throwable ignored) {
+                // Never let an exotic blockstate block crash-marker persistence.
+            }
+        }
+        markerBlocksDirty = false;
+    }
+
     private void writeEventMarker(MinecraftServer server) {
         if (server == null) return;
-        if (eventBlocks.isEmpty() && activeBossUuid == null && eventGuardUuids.isEmpty()) {
-            deleteFile(eventMarkerPath(server));
+        if (activeEvent == null || activeEvent == EventKind.NONE
+                || (eventBlocks.isEmpty() && activeBossUuid == null && eventGuardUuids.isEmpty())) {
+            deleteEventMarker(server);
             return;
         }
         EventMarker marker = new EventMarker();
         marker.event = activeEvent != null ? activeEvent.name() : EventKind.NONE.name();
         marker.dimension = server.overworld().dimension().identifier().toString();
         marker.savedAtEpochMs = System.currentTimeMillis();
-        for (Map.Entry<BlockPos, BlockState> entry : eventBlocks.entrySet()) {
-            BlockPos pos = entry.getKey();
-            try {
-                CompoundTag tag = NbtUtils.writeBlockState(entry.getValue());
-                CompoundTag beTag = eventBlockEntityTags.get(pos);
-                marker.blocks.add(new MarkerBlock(pos.getX(), pos.getY(), pos.getZ(),
-                        tag.toString(), beTag != null ? beTag.toString() : null));
-            } catch (Throwable ignored) {
-                // Never let an exotic blockstate block crash-marker persistence.
-            }
-        }
+        if (markerBlocksDirty) rebuildMarkerBlocksCache();
+        marker.blocks = cachedMarkerBlocks;
         if (activeBossUuid != null) {
             BlockPos bossPos = lastBossPos != null ? lastBossPos : eventPos;
             int cx = bossPos != null ? bossPos.getX() >> 4 : 0;
             int cz = bossPos != null ? bossPos.getZ() >> 4 : 0;
             marker.entities.add(new MarkerEntity(activeBossUuid.toString(), cx, cz));
             marker.entityUuids.add(activeBossUuid.toString());
+            lastBossMarkerChunk = ChunkPos.pack(cx, cz);
+        } else {
+            lastBossMarkerChunk = Long.MIN_VALUE;
         }
+        eventGuardMarkerChunks.clear();
         for (UUID guardId : eventGuardUuids) {
             BlockPos guardPos = eventGuardPositions.get(guardId);
             if (guardPos == null) guardPos = eventPos;
@@ -3108,12 +3163,36 @@ public class EventManager {
             int cz = guardPos != null ? guardPos.getZ() >> 4 : 0;
             marker.entities.add(new MarkerEntity(guardId.toString(), cx, cz));
             marker.entityUuids.add(guardId.toString());
+            eventGuardMarkerChunks.put(guardId, ChunkPos.pack(cx, cz));
         }
-        writeJsonAtomic(eventMarkerPath(server), EVENT_MARKER_GSON.toJson(marker));
+        Path path = eventMarkerPath(server);
+        String json = EVENT_MARKER_GSON.toJson(marker);
+        if (!markerActive) {
+            // Initial crash-marker creation stays synchronous so a crash in the
+            // very next ticks still sees terrain/mobs on disk.
+            JsonSaveQueue.cancel(path);
+            writeJsonAtomic(path, json);
+            markerActive = true;
+        } else {
+            // Routine chunk-move updates are debounced off the main thread.
+            // deleteEventMarker cancels pending work under JsonSaveQueue's
+            // write lock before deleting, so a stale snapshot cannot resurrect it.
+            JsonSaveQueue.schedule(path, json);
+        }
     }
 
-    private static void deleteEventMarker(MinecraftServer server) {
-        if (server != null) deleteFile(eventMarkerPath(server));
+    private void deleteEventMarker(MinecraftServer server) {
+        if (server == null) return;
+        Path path = eventMarkerPath(server);
+        // cancel() drains any in-flight writer before returning, then the delete
+        // below wins; no queued snapshot can resurrect the marker afterwards.
+        JsonSaveQueue.cancel(path);
+        deleteFile(path);
+        markerActive = false;
+        cachedMarkerBlocks.clear();
+        markerBlocksDirty = true;
+        lastBossMarkerChunk = Long.MIN_VALUE;
+        eventGuardMarkerChunks.clear();
     }
 
     /**

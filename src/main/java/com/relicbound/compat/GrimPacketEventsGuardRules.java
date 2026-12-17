@@ -1,6 +1,7 @@
 package com.relicbound.compat;
 
-import java.lang.reflect.InvocationTargetException;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
 import java.util.Locale;
 import java.util.Set;
@@ -221,14 +222,77 @@ public final class GrimPacketEventsGuardRules {
             "ENTITY_EQUIPMENT"
     );
 
-    private static final ConcurrentHashMap<Class<?>, Method> GET_PACKET_TYPE_METHODS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> GET_PACKET_TYPE_NAME_METHODS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> GET_BYTE_BUF_METHODS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> READER_INDEX_GETTERS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> READER_INDEX_SETTERS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> LAST_USED_WRAPPER_METHODS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> IS_EMPTY_METHODS = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Class<?>, Method> FROM_FABRIC_ITEM_STACK_METHODS = new ConcurrentHashMap<>();
+    /** Sentinel wrapper so ClassValue never caches a raw null lookup. */
+    private record HandleRef(MethodHandle handle) {
+        static final HandleRef NONE = new HandleRef(null);
+    }
+
+    private record EventAccess(MethodHandle getPacketType, MethodHandle getByteBuf,
+                               MethodHandle getLastUsedWrapper) {
+    }
+
+    private record PacketTypeAccess(MethodHandle getName) {
+    }
+
+    private record BufferAccess(MethodHandle getter, MethodHandle setter) {
+    }
+
+    private static final ClassValue<EventAccess> EVENT_ACCESS = new ClassValue<>() {
+        @Override
+        protected EventAccess computeValue(Class<?> type) {
+            return new EventAccess(
+                    optionalHandle(type, "getPacketType", 0),
+                    optionalHandle(type, "getByteBuf", 0),
+                    optionalHandle(type, "getLastUsedWrapper", 0));
+        }
+    };
+
+    private static final ClassValue<PacketTypeAccess> PACKET_TYPE_ACCESS = new ClassValue<>() {
+        @Override
+        protected PacketTypeAccess computeValue(Class<?> type) {
+            return new PacketTypeAccess(optionalHandle(type, "getName", 0));
+        }
+    };
+
+    private static final ClassValue<BufferAccess> BUFFER_ACCESS = new ClassValue<>() {
+        @Override
+        protected BufferAccess computeValue(Class<?> type) {
+            return new BufferAccess(
+                    optionalHandle(type, "readerIndex", 0),
+                    optionalHandle(type, "readerIndex", 1));
+        }
+    };
+
+    private static final ClassValue<HandleRef> IS_EMPTY_METHODS = new ClassValue<>() {
+        @Override
+        protected HandleRef computeValue(Class<?> type) {
+            MethodHandle handle = optionalHandle(type, "isEmpty", 0);
+            return handle == null ? HandleRef.NONE : new HandleRef(handle);
+        }
+    };
+
+    private static final ClassValue<HandleRef> FROM_FABRIC_ITEM_STACK_METHODS = new ClassValue<>() {
+        @Override
+        protected HandleRef computeValue(Class<?> type) {
+            return new HandleRef(requiredHandle(type, "fromFabricItemStack", 1));
+        }
+    };
+
+    private static final ClassValue<HandleRef> CALL_EVENT_METHODS = new ClassValue<>() {
+        @Override
+        protected HandleRef computeValue(Class<?> type) {
+            return new HandleRef(requiredHandle(type, "callEvent", 2));
+        }
+    };
+
+    private static final ClassValue<HandleRef> SET_LAST_WRAPPER_METHODS = new ClassValue<>() {
+        @Override
+        protected HandleRef computeValue(Class<?> type) {
+            MethodHandle handle = optionalHandle(type, "setLastUsedWrapper", 1);
+            return handle == null ? HandleRef.NONE : new HandleRef(handle);
+        }
+    };
+
     private static final Set<String> LOGGED_FAILURES = ConcurrentHashMap.newKeySet();
     /** One vanilla inventory resync request per player per second at most. */
     private static final long VANILLA_RESYNC_THROTTLE_MS = 1000L;
@@ -284,12 +348,11 @@ public final class GrimPacketEventsGuardRules {
     /** Reflective {@code ItemStack.isEmpty()} for either stack implementation. */
     public static boolean isStackEmpty(Object stack) {
         if (stack == null) return true;
+        MethodHandle method = IS_EMPTY_METHODS.get(stack.getClass()).handle();
+        if (method == null) return false;
         try {
-            Method method = IS_EMPTY_METHODS.computeIfAbsent(stack.getClass(),
-                    type -> findMethodOrNull(type, "isEmpty", 0));
-            if (method == null) return false;
-            return Boolean.TRUE.equals(method.invoke(stack));
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return (boolean) method.invoke(stack);
+        } catch (Throwable e) {
             return false;
         }
     }
@@ -327,12 +390,44 @@ public final class GrimPacketEventsGuardRules {
     /** The event's cached wrapper, resolved without a PacketEvents class dependency. */
     public static Object lastUsedWrapper(Object event) {
         if (event == null) return null;
+        MethodHandle method = EVENT_ACCESS.get(event.getClass()).getLastUsedWrapper();
+        if (method == null) return null;
         try {
-            Method method = LAST_USED_WRAPPER_METHODS.computeIfAbsent(event.getClass(),
-                    type -> findMethodOrNull(type, "getLastUsedWrapper", 0));
-            return method == null ? null : method.invoke(event);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return method.invoke(event);
+        } catch (Throwable e) {
             return null;
+        }
+    }
+
+    /**
+     * Clears {@code ProtocolPacketEvent.lastUsedWrapper} once on the exception
+     * recovery path. Uses a ClassValue-cached MethodHandle; never throws.
+     */
+    public static boolean clearLastUsedWrapper(Object event) {
+        if (event == null) return false;
+        MethodHandle method = SET_LAST_WRAPPER_METHODS.get(event.getClass()).handle();
+        if (method == null) return false;
+        try {
+            method.invoke(event, (Object) null);
+            return true;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** Dispatches {@code EventContainer.callEvent(event, resetBuffer)} via a cached MethodHandle. */
+    public static void invokeCallEvent(Object container, Object event, Runnable resetBuffer) {
+        if (container == null) {
+            throw new IllegalStateException("relicbound: cannot dispatch PacketEvents callEvent");
+        }
+        MethodHandle method = CALL_EVENT_METHODS.get(container.getClass()).handle();
+        try {
+            method.invoke(container, event, resetBuffer);
+        } catch (Throwable cause) {
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error error) throw error;
+            throw new IllegalStateException(
+                    "relicbound: cannot dispatch PacketEvents callEvent", cause);
         }
     }
 
@@ -343,6 +438,61 @@ public final class GrimPacketEventsGuardRules {
             }
         }
         return null;
+    }
+
+    private static MethodHandle optionalHandle(Class<?> type, String name, int parameterCount) {
+        return unreflectOrNull(findMethodOrNull(type, name, parameterCount));
+    }
+
+    private static MethodHandle requiredHandle(Class<?> type, String name, int parameterCount) {
+        Method method = findMethod(type, name, parameterCount);
+        MethodHandle handle = unreflectOrNull(method);
+        if (handle == null) {
+            throw new IllegalStateException(
+                    "relicbound: PacketEvents method " + name + "(" + parameterCount
+                            + " args) is not accessible on " + type.getName());
+        }
+        return handle;
+    }
+
+    private static MethodHandle unreflectOrNull(Method method) {
+        if (method == null) return null;
+        try {
+            return MethodHandles.publicLookup().unreflect(method);
+        } catch (IllegalAccessException | RuntimeException publicFailure) {
+            try {
+                if (method.trySetAccessible()) {
+                    return MethodHandles.lookup().unreflect(method);
+                }
+            } catch (IllegalAccessException | RuntimeException ignored) {
+                // Try the declaring class's private lookup as a last resort.
+            }
+            try {
+                return MethodHandles.privateLookupIn(
+                        method.getDeclaringClass(), MethodHandles.lookup()).unreflect(method);
+            } catch (IllegalAccessException | RuntimeException ignored) {
+                // Fall back to an equivalent public declaration on a supertype
+                // (e.g. a package-private Netty ByteBuf implementation).
+                return accessibleEquivalent(method.getDeclaringClass(),
+                        method.getName(), method.getParameterTypes());
+            }
+        }
+    }
+
+    private static MethodHandle accessibleEquivalent(Class<?> type, String name,
+                                                     Class<?>[] parameterTypes) {
+        if (type == null) return null;
+        try {
+            Method declared = type.getMethod(name, parameterTypes);
+            return MethodHandles.publicLookup().unreflect(declared);
+        } catch (NoSuchMethodException | IllegalAccessException | RuntimeException ignored) {
+            // Keep walking supertypes below.
+        }
+        for (Class<?> iface : type.getInterfaces()) {
+            MethodHandle handle = accessibleEquivalent(iface, name, parameterTypes);
+            if (handle != null) return handle;
+        }
+        return accessibleEquivalent(type.getSuperclass(), name, parameterTypes);
     }
 
     /**
@@ -356,15 +506,16 @@ public final class GrimPacketEventsGuardRules {
         if (type == null) {
             return "UNKNOWN";
         }
-        try {
-            Method method = GET_PACKET_TYPE_NAME_METHODS.computeIfAbsent(type.getClass(),
-                    candidate -> findMethod(candidate, "getName", 0));
-            Object name = method.invoke(type);
-            if (name != null) {
-                return String.valueOf(name);
+        MethodHandle method = PACKET_TYPE_ACCESS.get(type.getClass()).getName();
+        if (method != null) {
+            try {
+                Object name = method.invoke(type);
+                if (name != null) {
+                    return String.valueOf(name);
+                }
+            } catch (Throwable ignored) {
+                // Fall back to the enum toString() below.
             }
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            // Fall back to the enum toString() below.
         }
         return String.valueOf(type);
     }
@@ -376,11 +527,11 @@ public final class GrimPacketEventsGuardRules {
      */
     public static Object eventBuffer(Object event) {
         if (event == null) return null;
+        MethodHandle method = EVENT_ACCESS.get(event.getClass()).getByteBuf();
+        if (method == null) return null;
         try {
-            Method method = GET_BYTE_BUF_METHODS.computeIfAbsent(event.getClass(),
-                    type -> findMethod(type, "getByteBuf", 0));
             return method.invoke(event);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -391,12 +542,11 @@ public final class GrimPacketEventsGuardRules {
      */
     public static int captureReaderIndex(Object buffer) {
         if (buffer == null) return -1;
+        MethodHandle getter = BUFFER_ACCESS.get(buffer.getClass()).getter();
+        if (getter == null) return -1;
         try {
-            Method getter = READER_INDEX_GETTERS.computeIfAbsent(buffer.getClass(),
-                    type -> findMethod(type, "readerIndex", 0));
-            Object value = getter.invoke(buffer);
-            return value instanceof Integer index ? index : -1;
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return (int) getter.invoke(buffer);
+        } catch (Throwable e) {
             return -1;
         }
     }
@@ -410,22 +560,23 @@ public final class GrimPacketEventsGuardRules {
      */
     public static boolean restoreReaderIndex(Object buffer, int readerIndex) {
         if (buffer == null || readerIndex < 0) return false;
+        MethodHandle setter = BUFFER_ACCESS.get(buffer.getClass()).setter();
+        if (setter == null) return false;
         try {
-            Method setter = READER_INDEX_SETTERS.computeIfAbsent(buffer.getClass(),
-                    type -> findMethod(type, "readerIndex", 1));
             setter.invoke(buffer, readerIndex);
             return true;
-        } catch (ReflectiveOperationException | RuntimeException e) {
+        } catch (Throwable e) {
             return false;
         }
     }
 
     private static Object getPacketType(Object event) {
+        if (event == null) return null;
+        MethodHandle method = EVENT_ACCESS.get(event.getClass()).getPacketType();
+        if (method == null) return null;
         try {
-            Method method = GET_PACKET_TYPE_METHODS.computeIfAbsent(event.getClass(),
-                    type -> findMethod(type, "getPacketType", 0));
             return method.invoke(event);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -600,13 +751,14 @@ public final class GrimPacketEventsGuardRules {
         return null;
     }
 
-    /** Invokes a public no-arg method reflectively; {@code null} when absent. */
+    /** Invokes a public no-arg method through a MethodHandle; {@code null} when absent. */
     public static Object invokeNoArg(Object target, String name) {
         if (target == null || name == null) return null;
+        MethodHandle method = unreflectOrNull(findMethodOrNull(target.getClass(), name, 0));
+        if (method == null) return null;
         try {
-            Method method = findMethodOrNull(target.getClass(), name, 0);
-            return method == null ? null : method.invoke(target);
-        } catch (ReflectiveOperationException | RuntimeException e) {
+            return method.invoke(target);
+        } catch (Throwable e) {
             return null;
         }
     }
@@ -620,21 +772,16 @@ public final class GrimPacketEventsGuardRules {
     public static Object invokeFabricItemStackConversion(Object conversionUtil, Object nativeStack) {
         if (conversionUtil == null) return null;
         try {
-            Method method = FROM_FABRIC_ITEM_STACK_METHODS.computeIfAbsent(
-                    conversionUtil.getClass(),
-                    type -> findMethod(type, "fromFabricItemStack", 1));
+            MethodHandle method = FROM_FABRIC_ITEM_STACK_METHODS
+                    .get(conversionUtil.getClass()).handle();
             return method.invoke(conversionUtil, nativeStack);
-        } catch (InvocationTargetException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException runtime) throw runtime;
-            if (cause instanceof Error error) throw error;
-            throw new IllegalStateException(
-                    "relicbound: fromFabricItemStack failed", cause);
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException(
-                    "relicbound: cannot invoke fromFabricItemStack", e);
         } catch (RuntimeException e) {
             throw e;
+        } catch (Error e) {
+            throw e;
+        } catch (Throwable cause) {
+            throw new IllegalStateException(
+                    "relicbound: fromFabricItemStack failed", cause);
         }
     }
 }

@@ -167,12 +167,14 @@ public final class DuelManager {
     public void tick(MinecraftServer server) {
         if (!started) return;
         long now = server.getTickCount();
-        for (DuelMatch match : new ArrayList<>(matches)) {
-            try {
-                match.tick();
-            } catch (RuntimeException e) {
-                RelicboundMod.LOGGER.error("[Duel] Match tick failed; cancelling match", e);
-                match.cancel();
+        if (!matches.isEmpty()) {
+            for (DuelMatch match : new ArrayList<>(matches)) {
+                try {
+                    match.tick();
+                } catch (RuntimeException e) {
+                    RelicboundMod.LOGGER.error("[Duel] Match tick failed; cancelling match", e);
+                    match.cancel();
+                }
             }
         }
         guis.tick(server);
@@ -184,7 +186,7 @@ public final class DuelManager {
         if (now % 200 == 0) cleanupSnapshots();
         if (now - lastStatsSave >= 6000) {
             lastStatsSave = now;
-            stats.saveNow(server);
+            if (stats.isDirty()) stats.save(server);
         }
     }
 

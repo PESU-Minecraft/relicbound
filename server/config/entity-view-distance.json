@@ -1,0 +1,12 @@
+{
+  "CONFIG_VERSION_DONT_TOUCH_THIS": 1,
+  "_comment": "Zero-gameplay-compromise default: disabled (no tracking-range reduction / pop-in on items, XP orbs, armor stands, or item frames). Set to \"server\" only as an opt-in throttle.",
+  "mode": "disabled",
+  "entityViewDistance": {
+    "minecraft:item": 32,
+    "minecraft:experience_orb": 32,
+    "minecraft:armor_stand": 48,
+    "minecraft:item_frame": 48,
+    "minecraft:glow_item_frame": 48
+  }
+}

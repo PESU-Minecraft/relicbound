@@ -88,13 +88,13 @@ white-list=true
 enforce-whitelist=true
 difficulty=hard
 allow-flight=true
-max-players=50
+max-players=100
 max-world-size=5000
 spawn-protection=16
 server-ip=
 server-port=25565
-view-distance=10
-simulation-distance=10
+view-distance=12
+simulation-distance=12
 pause-when-empty-seconds=60
 level-type=wover\:normal
 ```
@@ -108,7 +108,9 @@ level-type=wover\:normal
 - [ ] `max-world-size=5000` is a **radius** cap (10,000 blocks across), enough for the
       Week 1→3 border schedule without a restart.
 - [ ] `difficulty=hard` is the season setting; `allow-flight=true` prevents Hang Glider
-      false kicks; `max-players=50` is the public-launch cap.
+      false kicks; `max-players=100` matches the `pesumc.top` production capacity;
+      `view-distance=12` / `simulation-distance=12` keep zero-gameplay-compromise world
+      visibility.
 
 ### 1.4 Whitelist and ops
 
@@ -160,21 +162,21 @@ prevent-offline-players-with-online-usernames = true
 check-offline-players-with-online-usernames = true
 ip-limit {
     enabled = true
-    max-accounts-per-ip = 100
+    max-accounts-per-ip = 250
     block-excess-registration = true
     notify-admins = true
     exempt-ips = ["127.0.0.1", "localhost"]
     cache-expiry-seconds = 300
-    max-concurrent-sessions-per-ip = 60
+    max-concurrent-sessions-per-ip = 110
     exempt-online-players = true
 }
 ```
 
 - [ ] `allowed-custom-packets` contains exactly `relicbound:mod_check`; all other
       pre-auth custom payloads stay blocked.
-- [ ] `ip-limit` is NAT-safe for campus/hostel Wi-Fi (100 registrations per IP / 5 min,
-      60 concurrent sessions per IP). If your venue gives every player a unique public IP,
-      tighten it to 3–5.
+- [ ] `ip-limit` is NAT-safe for campus/hostel Wi-Fi (250 registrations per IP / 5 min,
+      110 concurrent sessions per IP — headroom above `max-players=100`). If your venue
+      gives every player a unique public IP, tighten it to 3–5.
 - [ ] On a **fresh world**, verify `world-spawn` is solid ground before setting
       `hide-player-coords=true`. The S4 reference spawn is `(80, 72, -112)`; the live
       world has been verified.
@@ -316,6 +318,13 @@ unzip -tq dist/PESU-MC-S4-26.2.mrpack          # No errors detected
 
 ### 1.11 systemd
 
+The production host (`pesumc.top`, Google Cloud C4D `c4d-highmem-8`, 8 vCPUs /
+64 GB RAM) is managed through **Crafty Controller**; paste the ready-to-use Java 25
+Generational ZGC execution command from `docs/SERVER_OPS.md` → **`pesumc.top`
+Production Profile & Crafty Controller Command** there. The systemd unit below is
+the equivalent template (`-Xms16G -Xmx16G -XX:SoftMaxHeapSize=14G`, `-XX:+UseZGC`,
+`-XX:+UseCompactObjectHeaders`, `-XX:ConcGCThreads=2`, `MALLOC_ARENA_MAX=2`):
+
 ```bash
 sudo install -m 0644 server/pesu-mc-s4.service /etc/systemd/system/pesu-mc-s4.service
 # edit WorkingDirectory / memory / JAVA_HOME if your layout differs
@@ -324,7 +333,8 @@ sudo systemctl enable --now pesu-mc-s4
 journalctl -u pesu-mc-s4 -f
 ```
 
-- [ ] `systemctl status pesu-mc-s4` is `active (running)`.
+- [ ] `systemctl status pesu-mc-s4` is `active (running)` (or Crafty shows the server
+      `Running` with the production ZGC command).
 - [ ] Server log shows the world loaded, all mods initialized, no missing dependencies.
 - [ ] `systemctl stop pesu-mc-s4` saves and exits within `TimeoutStopSec=180`.
 - [ ] `systemctl start` brings it back with the same world/border.
@@ -585,7 +595,7 @@ Run the events **back-to-back** with 5–10 players so state transitions and cle
 | EasyAuth Mode B details | [`server/config/EasyAuth/README.md`](../server/config/EasyAuth/README.md) |
 | GrimAC tolerance/fallback | [`server/config/GrimAC/README.md`](../server/config/GrimAC/README.md) |
 | LuckPerms groups | [`server/config/luckperms/setup-groups.txt`](../server/config/luckperms/setup-groups.txt) |
-| systemd unit | [`server/pesu-mc-s4.service`](../server/pesu-mc-s4.service) |
+| systemd unit / Crafty command | [`server/pesu-mc-s4.service`](../server/pesu-mc-s4.service) (`pesumc.top` ZGC command in [`SERVER_OPS.md`](SERVER_OPS.md)) |
 | Pack address stamper | [`tools/set-pack-server.py`](../tools/set-pack-server.py) |
 | Backup script | [`server/backup.sh`](../server/backup.sh) |
 | Mod manifest | [`server/mods-manifest.tsv`](../server/mods-manifest.tsv) |
