@@ -13,9 +13,10 @@ public final class ModCheckRetryPolicy {
     /** Cadence between handshake sends. */
     public static final long RETRY_INTERVAL_MILLIS = 2_000L;
     /**
-     * 60 attempts x 2s = 120s of retries. This must outlast the server's 90s
-     * mod-check timeout, otherwise a slow login/config phase can exhaust the
-     * client's retries while the server is still waiting for the handshake.
+     * 60 attempts x 2s = 120s of retries. The server's mod-check timeout is
+     * 150s ({@code RelicboundMod.MOD_CHECK_TIMEOUT_MILLIS = 150_000L}), so this
+     * client retry window is intentionally bounded below that cap; the server
+     * timeout remains authoritative for unresponsive clients.
      */
     public static final int MAX_ATTEMPTS = 60;
 

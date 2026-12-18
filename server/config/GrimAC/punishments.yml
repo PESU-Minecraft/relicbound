@@ -21,7 +21,9 @@
 #  * Alert staff early, but do not spam: the first number is the active
 #    violation count, the second is the repeat interval (0 = once).
 #  * No bans, no tempbans, no mutes. A human reviews the alert/log line and
-#    runs /grim history or Ledger before acting.
+#    checks live /grim alerts, `grep -i grim logs/latest.log`, and Ledger
+#    before acting. Persistent /grim history is unavailable because
+#    database.yml has database.enabled: false (no sqlite-jdbc on Fabric).
 #  * Kicks are deliberately high-VL and sustained-only for protocol/placement
 #    abuse. Simulation and Reach are alert/log-only because campus Wi-Fi jitter,
 #    packet loss, Better Combat reach animations, Hang Glider movement and
@@ -47,7 +49,7 @@ Punishments:
       - "NoFall"
     commands:
       - "15:15 [alert]"
-      - "1:1 [log]"
+      - "5:5 [log]"
 
   # Knockback/explosion prediction is very ping-sensitive. Alert only.
   Knockback:
@@ -57,7 +59,7 @@ Punishments:
       - "Explosion"
     commands:
       - "10:10 [alert]"
-      - "1:1 [log]"
+      - "5:5 [log]"
 
   # Post/transaction ordering flags are usually lag, not cheating. Alert only.
   Post:
@@ -66,7 +68,7 @@ Punishments:
       - "Post"
     commands:
       - "20:20 [alert]"
-      - "1:1 [log]"
+      - "5:5 [log]"
 
   # Protocol abuse, crash attempts and impossible packet order. These are
   # stronger signals, but still require sustained flags before a kick.
@@ -89,7 +91,7 @@ Punishments:
       - "Reach"
     commands:
       - "5:5 [alert]"
-      - "1:1 [log]"
+      - "3:3 [log]"
 
   Hitboxes:
     remove-violations-after: 300
@@ -97,7 +99,7 @@ Punishments:
       - "Hitboxes"
     commands:
       - "10:5 [alert]"
-      - "1:1 [log]"
+      - "3:3 [log]"
 
   # Misc covers placement, break, elytra, chat and vehicle checks. Better
   # Combat swings, modded bows/food (NoSlow) and the Hang Glider (Elytra)
@@ -118,7 +120,7 @@ Punishments:
       - "Exploit"
     commands:
       - "15:10 [alert]"
-      - "1:1 [log]"
+      - "5:5 [log]"
 
   # Combat aim/interact is intentionally alert-only on Day 1.
   Combat:
@@ -128,7 +130,7 @@ Punishments:
       - "Aim"
     commands:
       - "20:20 [alert]"
-      - "1:1 [log]"
+      - "5:5 [log]"
 
   # Placeholder group in the upstream schema; no AutoClicker checks exist yet.
   Autoclicker:
@@ -137,4 +139,4 @@ Punishments:
       - "Autoclicker"
     commands:
       - "20:20 [alert]"
-      - "1:1 [log]"
+      - "5:5 [log]"

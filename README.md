@@ -70,7 +70,11 @@ Mod entrypoints (`RelicboundMod`, `RelicboundClientMod`,
 Deployment-ready server files:
 
 - `mods-manifest.tsv` — pinned mod list used by `sync-mods.sh`.
-- `sync-mods.sh` / `backup.sh` — mod sync and backup helpers.
+- `sync-mods.sh` — idempotent SHA-512-verified mod downloader.
+- `backup.sh` — right-sized backup helper (default `KEEP=3`, `MIN_FREE_MB=5120` floor); verifies the tar listing before publishing and writes a `.sha256` sidecar.
+- `quiesce-backup.sh` — live-safe backup wrapper: systemd stop/backup/start by default, or `QUIESCE_CMD`/`RESUME_CMD` hooks, or a console FIFO sending `save-off` / `save-all flush` / `save-on` (RCON is disabled).
+- `restore-drill.sh` — verifies a backup archive + `.sha256` sidecar and test-extracts it into an isolated scratch directory without touching the live server.
+- `preflight-world.sh` — static bundle + optional world readiness check (`server.properties`, OPAC defaults, parkour regions, sky-arena coords, border).
 - `server.properties`, `ops.json`, `whitelist.json`,
   `client-allowlist-sha256.tsv`.
 - `pesu-mc-s4.service` — systemd unit for the live server.
@@ -95,7 +99,7 @@ Deployment-ready server files:
 
 Authoring and packaging helpers:
 
-- `set-pack-server.py` — point the pack at a server address.
+- `set-pack-server.py` — stamp raw-NBT `servers.dat` and sync both `pack/` and `dist/` `.mrpack` archives.
 - `build_parkour_courses.py` — parkour structure generation.
 - `import_weapon_models.py` — weapon model/texture importer.
 - `playtest-staging/` and `playtest-client-bridge/` — **dev-only** headless
@@ -111,10 +115,14 @@ Authoring and packaging helpers:
 
 ### `.github/` and Gradle files
 
-- `.github/workflows/build.yml` — CI that runs `./gradlew build` (JUnit 5 +
-  Fabric GameTests) and uploads reports.
+- `.github/workflows/build.yml` — CI with commit-SHA-pinned actions: runs
+  `./gradlew build` (JUnit 5 + 45 required Fabric GameTests), asset validation,
+  `pack/verify_pack.py --ci`, and a `release-gate` job that extracts the
+  tracked `.mrpack`, exports the client zip, runs full `verify_pack.py`, and
+  reruns tests with the real ZIP so no checks are skipped.
 - `build.gradle`, `settings.gradle`, `gradle.properties`, `gradlew`,
-  `gradlew.bat`, `gradle/` — the Gradle build and wrapper.
+  `gradlew.bat`, `gradle/` — the Gradle build and wrapper (wrapper pins
+  `distributionSha256Sum`).
 
 ### Git-ignored local folders
 
@@ -147,11 +155,12 @@ Generated at build/run time and not committed: `.gradle/`, `build/`, `run/`,
   knockback, LOS-checked) and spawns 3 thematic minions. At **25% HP** the boss
   enrages (Strength/Speed), emits red/glowing pulses every 8t and every 12s
   telegraphs a 4.5b ground hazard blast with a 20t warning ring first.
-- Boss damage is tracked on a leaderboard (`bossDamageByPlayer`); the top
-  damage contributor is announced as **MVP** and recorded with the kill
-  (`recordBossKill` / `recordBossMvp`). The killer and assisting players (≥10%
-  max HP) receive bonus Shards, Diamonds, and event rewards. View career stats
-  with `/relics leaderboard`.
+- Boss damage is tracked on a leaderboard (`bossDamageByPlayer`); the **#1
+  damage contributor (MVP)** claims the primary loot and the **1-of-1 Mythic
+  roll**, and is announced/recorded as MVP (`recordBossKill` / `recordBossMvp`).
+  The killing blow earns a separate bonus + kill credit (no kill-stealing), and
+  assisting players (≥10% max HP) also receive Shards, Diamonds, and event
+  rewards. View career stats with `/relics leaderboard`.
 - Boss raids can drop uncollected **End Remastered** eyes: 5% per Normal Boss
   Raid and 50% per Mythic Boss Raid. **Eye hints are locked by default**;
   unlock one for **1 Relic Shard** with the **Hint** button in the Quest Book
@@ -254,10 +263,14 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   damage is multiplied by **0.75**.
 - Base relics are **personal** (`personalRelics = true`), so every player can
   earn their own. Set it to `false` to restore server-unique relics. The
-  season-start relic grace period is **72 hours**; Mythic relics return to the
-  Mythic pool after **10 days** of owner inactivity.
+  season-start relic grace period is **72 hours** and gates both `/relics craft`
+  and `/relics choose` (Relic Tokens earned early can be saved and redeemed once
+  relics unlock). Mythic relics return to the Mythic pool under the **10-day**
+  reclaim rule: carry the Mythic or open its chest at least once every 10 days
+  (the server sends a login reminder starting Day 7). The Architect's Scepter is
+  always available via Chapter 1 — Nether Pioneer.
 - Boss/event drops give **Relic Tokens**; players choose a relic with
-  `/relics choose <relic>`.
+  `/relics choose <relic>` once relics are unlocked.
 - Relic Shards can be spent with `/relics craft <relic>` (**10 Shards** per
   forgeable relic); tokens with `/relics choose <relic>`. A Boss Summon Totem
   costs **8 Shards**. Both cost/choose any forgeable relic.
@@ -336,15 +349,15 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
     BetterF3, …) are logged for online OPs instead of being kicked.
 - The client retries the handshake every 2s until the server acknowledges it,
   then stops; this survives EasyAuth dropping custom payloads before `/login`.
-  Unacknowledged clients are kicked after 90 seconds on dedicated servers
-  (leaves headroom for EasyAuth's 120s kick timeout and slow JAR hashing).
+  Unacknowledged clients are kicked after 150 seconds on dedicated servers
+  (leaves 30s headroom for EasyAuth's 120s kick timeout and slow JAR hashing).
 - Optional `strictWhitelistMode=true` restores the exact-pack mode: every
   non-optional mod ID must be in `allowedModIds` and every JAR hash in
   `allowedJarHashes`; a client that omits its JAR hashes is rejected. Keep both
   lists populated before enabling it. This is a deterrent, not a cryptographic
   attestation: a modified client controls the list and hashes it reports, so
   the server cannot prove a client's mods. Use a server-side anti-cheat
-  (GrimAC is included in the pack) for enforcement.
+  (GrimAC is bundled server-side) for enforcement.
 - `allowedOptionalModIds` remains a narrow escape hatch for an explicitly
   trusted optional mod with an unpinned JAR hash. Required core IDs, protected
   loader IDs and every `blockedModIds` entry can never be waived this way.
@@ -364,6 +377,14 @@ The S4 client pack ships **Xaero's Minimap 26.6.3** and **Xaero's World Map
 - Party members and mutual allies stay visible on the minimap/world map through
   OPAC's location sharing. Defaults for a fresh world live in
   `server/defaultconfigs/openpartiesandclaims-default-player-config.toml`.
+- **KOTH ring sharing** works with OPAC parties, OPAC mutual allies, `/party`
+  groups, and vanilla scoreboard teams; a ring held by any of these groups is
+  uncontested and shares capture progress.
+- The shared sky arena zone around `(1600, 230, -1600)` is reserved with OPAC
+  admin claims; the Architect's Scepter blocks stray building there. All
+  `DuelArenaPool` sky slots (up to radius ~3,000) fit comfortably inside the
+  20,000-block initial border (±10,000) and are protected by the Scepter
+  sky-zone guard.
 
 The pack also adds **Mouse Tweaks**, **Inventory Sorting** (`=` sort, `;`
 config), **Zoomify** (`C`; trade cycling moved to `,`), **Better Advancements**,
@@ -395,11 +416,11 @@ folder outside the git checkout** so the world, logs and secrets never enter
 version control (this guide uses `/srv/minecraft/pesu-mc-s4`).
 
 ```bash
-# 1. Populate server/mods (88 jars, SHA-512-verified against the manifest)
+# 1. Populate server/mods (97 jars, SHA-512-verified against the manifest)
 sh server/sync-mods.sh
 
 # 2. Copy the bundle to the runtime folder, outside the repo
-rsync -av --delete server/ minecraft@play.example.org:/srv/minecraft/pesu-mc-s4/
+rsync -av --delete server/ minecraft@pesumc.top:/srv/minecraft/pesu-mc-s4/
 
 # 3. On the host: accept the EULA, verify the world preset, install the preloaded
 #    parkour dimension (adds world/dimensions/relicbound/parkour/region;
@@ -409,6 +430,7 @@ cd /srv/minecraft/pesu-mc-s4
 echo "eula=true" > eula.txt          # read the EULA first
 grep '^level-type=' server.properties # must be level-type=wover\:normal
 sh install-parkour-dimension.sh world
+sh preflight-world.sh world          # static + world checks; must exit 0
 java -version                        # must report 25.x
 java -Xms6G -Xmx10G -jar fabric-server-launch.jar nogui
 ```
@@ -432,22 +454,66 @@ journalctl -u pesu-mc-s4 -f          # logs
 
 | Area | File | What to set |
 | --- | --- | --- |
-| Admission | `server/server.properties` | Mode B offline (`online-mode=false`, `enforce-secure-profile=false`) **and** `white-list=true` + `enforce-whitelist=true`; `max-players=50`, `difficulty=hard`, `allow-flight=true` (Hang Glider), `max-world-size=5000` (radius) and `spawn-protection=16`; keep `enable-rcon=false` / `enable-query=false`. |
+| Admission | `server/server.properties` | Mode B offline (`online-mode=false`, `enforce-secure-profile=false`) **and** `white-list=true` + `enforce-whitelist=true`; `max-players=100`, `difficulty=hard`, `allow-flight=true` (Hang Glider), `player-idle-timeout=0` (AFK farms preserved; `20` only as an optional emergency lever near 95–100 players), `max-world-size=29999984` (vanilla max radius cap so `worldborder set 20000` and any future expansion are never clipped) and `spawn-protection=16`; keep `enable-rcon=false` / `enable-query=false`. Coordinate whitelist admission with Discord IGN verification + an immediate `/register` window to prevent username squatting. |
 | World generation | `server/server.properties` | `level-type=wover\:normal` is required for BetterEnd/BetterNether biomes (plain `minecraft\:normal` disables them). |
 | Maps / claims | `server/config/openpartiesandclaims-server.toml` + `server/defaultconfigs/openpartiesandclaims-default-player-config.toml` | Keep parties and claims enabled with `claimsSynchronization = "ALL"`, `claimableDimensionsListType = "ALL_BUT"` excluding `relicbound:parkour`, and `maxPlayerClaims = 100`; the default player config seeds party/mutual-ally location sharing so Xaero markers work under Fair-Play. |
-| Auth | `server/config/EasyAuth/{main,extended}.conf` | Keep `relicbound:mod_check` in `allowed-custom-packets`, `min-password-length=6`, `session-timeout=0`, `kick-timeout=120`, `max-concurrent-sessions-per-ip=60`, username-spoof protection, and only enable `hide-player-coords` after the world spawn is verified safe. |
-| Permissions | `server/config/luckperms/setup-groups.txt` | Paste the `default` / `mod` / `admin` groups into the console; minecraft command levels still come from `ops.json` (OP 2 for event staff). Runtime LuckPerms storage lives in `mods/luckperms/`. |
-| Anticheat | `server/config/GrimAC/punishments.yml` | Keep the Day-1 campus Wi-Fi rules alert-heavy (`[alert]`/`[log]`) with **no auto-ban**; Reach/Simulation stay alert/log-only, review flags manually. |
-| Mod config | `server/config/relicbound.json` | Option A defaults (`strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, `requiredCoreModIds`), expanded `blockedModIds`, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), `parkourDurationMinutes=10`, `relicShardCraftCost=10`, `bossTotemShardCost=8`, `relicInactivityReclaimDays=10`, `relicGracePeriodHours=72`, `minPlayersForAutoEvent=5`, and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). Set `strictWhitelistMode=true` only for an exact-pack event. |
+| Auth | `server/config/EasyAuth/{main,extended}.conf` | Keep `relicbound:mod_check` in `allowed-custom-packets`, `min-password-length=8`, `session-timeout=0`, `kick-timeout=120`, `max-accounts-per-ip=250`, `max-concurrent-sessions-per-ip=110`, username-spoof protection, and only enable `hide-player-coords` after the world spawn is verified safe. |
+| Permissions | `server/config/luckperms/setup-groups.txt` | Paste the `default` / `mod` / `admin` groups into the console. MC 26.2 OP levels are ALL=0, MODERATORS=1, GAMEMASTERS=2 (`COMMANDS_GAMEMASTER`), ADMINS=3, OWNERS=4; `server.properties` ships `op-permission-level=2` for moderators/event staff, and admins/owner get explicit `"level": 3` / `"level": 4` entries in the curated `ops.json`. Runtime LuckPerms storage lives in `mods/luckperms/`. |
+| Anticheat | `server/config/GrimAC/punishments.yml` | Keep the Day-1 campus Wi-Fi rules alert-heavy (`[alert]`/`[log]`) with **no auto-ban**. Only `BadPackets` kicks (at `80:40`); `Simulation`, `Reach`, `Hitboxes`, and `Misc` are alert/log-only with deduplicated log intervals. `database.enabled: false` (Fabric jar lacks `sqlite-jdbc`) disables persistent violation history; `server-name` is `PESU-MC-S4`. Review live `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger rollback/audit manually. |
+| Mod config | `server/config/relicbound.json` | Option A defaults (`strictWhitelistMode=false`, `requireCoreJarIntegrity=true`, the 5 `requiredCoreModIds` + pinned core JAR hashes), expanded `blockedModIds`, 159 `allowedModIds` + 78 client JAR hashes for optional strict mode, remote sky coordinates (`arenaX/Y/Z = 1600/230/-1600`, `parkourX/Y/Z = -1600/230/-1600`), `parkourDurationMinutes=10`, `relicShardCraftCost=10`, `bossTotemShardCost=8`, `relicInactivityReclaimDays=10`, `relicGracePeriodHours=72`, `minPlayersForAutoEvent=5`, and the event cadence (`minEventIntervalMinutes` / `maxEventIntervalMinutes`). `strictWhitelistMode=false` is intentionally kept because students may add client mods; core JAR integrity, `blockedModIds`, EasyAuth, whitelist, GrimAC and Ledger remain enforced. Set `strictWhitelistMode=true` only for an exact-pack event. Reserve the shared sky arena zone around `(1600, 230, -1600)` with OPAC admin claims (the Architect's Scepter blocks stray building there). `AmbientSounds` stays in the base pack (client-optional; do not remove). |
 | Discord | `server/config/simple-discord-link/simple-discord-link.toml` + `server/config/relicbound.json` | **MUST stay disabled/blank in git**: Simple Discord Link ships `enabled=false` with empty token/webhooks/IDs; add credentials only on the live host. Relicbound's built-in event webhook defaults to `discordEventWebhookEnabled: false` + `discordEventWebhookUrl: ""` (strictly no network traffic) — flip it on per-host to post Boss Raid warnings/spawns/defeats, tournaments, Blood Moons and Mythic holder changes without extra plugins. |
-| Pre-generation | console | `chunky world minecraft:overworld`, then `chunky center <x> <z>`, `chunky radius <blocks>`, `chunky start`. Chunky is server-only and must not enter the client allowlist or pack. |
-| Public address | `pack/extracted/overrides/servers.dat` + `.mrpack` | Stamp the real host/domain with `python3 tools/set-pack-server.py "<Name>" "<host[:port]>"`, then ship the regenerated pack. Commit only the `play.example.invalid` placeholder. |
+| Pre-generation | console | **#1 launch-night stability gate for 100 players at `simulation-distance=12`:** the initial border is **20,000 blocks across** (`worldborder set 20000`, ±10,000 radius) — apply it before opening. Pre-generate only an inner **launch-hub radius of 2,500–3,500** around spawn (`chunky world minecraft:overworld`, `chunky center <x> <z>`, `chunky radius 2500`, `chunky start`) to 100% before opening so pre-gen finishes in reasonable time and stays safely under the **100 GB total disk** cap with `KEEP=3` backups; players can then explore the full ±10,000 border with outer chunks generating on demand. Chunky is server-only and must not enter the client allowlist or pack. |
+| Public address | `pack/extracted/overrides/servers.dat` + both `.mrpack` archives | `python3 tools/set-pack-server.py "PESU MC S4" "pesumc.top"` writes raw-NBT `servers.dat` and repacks `pack/PESU-MC-S4-26.2.mrpack`, then syncs the stamped archive to `dist/PESU-MC-S4-26.2.mrpack` automatically. Never commit Discord tokens, webhooks, or private IPs. |
 
 Also populate `server/whitelist.json` and `server/ops.json` (both ship empty)
-before opening the server, and take a world backup once the first boot
-succeeds. Runtime accounts live at `EasyAuth/easyauth.db` (server root, not
+before opening the server (use explicit `"level": 3` for admins and `"level": 4`
+for the owner only), and take a world backup once the first boot succeeds.
+Runtime accounts live at `EasyAuth/easyauth.db` (server root, not
 `config/EasyAuth/`) and `mods/luckperms/`; `server/backup.sh` archives both
 alongside the world, `config/`, and whitelist/ops files when present.
+
+**Optimization parity note:** the shipped config enables Relicbound's **11**
+parity-safe optimization flags (`enableRecipeLookupCache`,
+`enableVanillaMoveExemption`, `optimizeArmorStands`, `optimizeBrainSensors`,
+`optimizeGroundedArrows`, `optimizeGoalSelector`, `optimizeEntityTracking`,
+`optimizeEntityBlockEffects`, `coalesceNetworkFlushes`,
+`optimizeBrainBehaviors`, `optimizeIdleEntityTick`) while keeping
+`optimizePathfindingBackoff` and `optimizeThirdPartyTickHogs` off. ServerCore
+AI/breeding/activation-range/dynamic MSPT trimming are also disabled. This is
+**not** a no-trade-off configuration: bundled optimizations still make minor
+behavior/startup trade-offs — Clumps merges XP orbs, Let Me Despawn
+despawns item-carrying mobs, Ksyxis releases spawn chunks, ServerCore keeps
+XP/item merge radii, `reduce-sync-loads`, `cache-ticking-chunks` and
+`autosave-interval-seconds: 300`, RecipeCooldown rate-limits recipe-book
+requests to 50 ms, and Get It Together Drops merges nearby item drops — plus
+implementation-level performance mods such as Lithium, FerriteCore, C2ME
+(alpha), Krypton, VMP, ScalableLux, RailOptimization and Structure Layout
+Optimizer. See `docs/SERVER_OPS.md` for the full details.
+
+### Backups (100 GB disk policy)
+
+The production server has **100 GB total disk storage**, so local retention is
+deliberately small: `server/backup.sh` defaults to **`KEEP=3`**, enforces
+**`MIN_FREE_MB=5120`** (5 GB floor), verifies each new archive with `tar -tzf`
+(including `server.properties` and the `level-name` world directory), and
+writes a standard `<archive>.sha256` sidecar. `server/quiesce-backup.sh`
+wraps a live backup: by default it stops/starts the `pesu-mc-s4` systemd unit,
+or you can set paired `QUIESCE_CMD` / `RESUME_CMD` hooks, or `CONSOLE_FIFO` to
+send `save-off` / `save-all flush` / `save-on` (RCON is disabled in
+`server.properties`). `server/restore-drill.sh <archive> [scratch-dir]`
+verifies the sidecar/archive and test-extracts into an isolated scratch
+directory; `server/preflight-world.sh [world-dir]` checks the bundle and
+optional world state before opening. Use an 8-hourly or daily cron rotation
+and copy backups off-host daily:
+
+```cron
+# 8-hourly local rotation (KEEP=3 ≈ 24h history); daily alt: 15 4 * * * with KEEP=3
+15 */8 * * * cd /srv/minecraft/pesu-mc-s4 && KEEP=3 nice -n 19 ./quiesce-backup.sh >> backups/cron.log 2>&1
+# Manual restore drill after a backup (does not touch the live world)
+sh ./restore-drill.sh backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz
+# Daily off-host copy (rsync/S3/restic)
+30 3 * * *   rsync -a --delete /srv/minecraft/pesu-mc-s4/backups/ backup@backup.example.org:/srv/backups/pesu-mc-s4/
+```
 
 ### Go-live references
 
@@ -480,11 +546,11 @@ Mythic variant has a parent preset and a tuned reach bonus:
 | `mythic_arcanite_reaper` | `double_axe` | +0.20 |
 | `phantom_blade` | `katana` | +0.05 |
 | `mythic_phantom_blade` | `katana` | +0.10 |
-| `bloodfang_mace` | `hammer` | +0.10 |
+| `bloodfang_mace` | `hammer` | +0.12 |
 | `mythic_blackhand` | `hammer` | +0.15 |
-| `dawnbreaker` | `claymore` | +0.30 |
-| `whisperwind` | `spear` | +0.75 |
-| `blight_scythe` | `scythe` | +0.65 |
+| `dawnbreaker` | `claymore` | +0.25 |
+| `whisperwind` | `spear` | +0.55 |
+| `blight_scythe` | `scythe` | +0.55 |
 | `soulreaper_bow` | `bow_two_handed_heavy` | inherited |
 | `mythic_soulreaper_bow` | `bow_two_handed_heavy` | inherited |
 
@@ -581,7 +647,13 @@ While you are there, item drops, consumable/item use, relic abilities and
 advancement/recipe/stat progress stay locked until `/kit save`, `/kit cancel`,
 or `/kit reset`.
 
-### Admins (OP level 2)
+### Staff commands (OP level 2+)
+
+MC 26.2 OP levels: ALL=0, MODERATORS=1, GAMEMASTERS=2 (`COMMANDS_GAMEMASTER`),
+ADMINS=3, OWNERS=4. `server.properties` ships `op-permission-level=2` (the
+default for moderators/event staff); admins and the owner use explicit
+`"level": 3` / `"level": 4` entries in the curated `server/ops.json`.
+
 ```
 /relics start <event>         Start an event (blood_moon, blackout, supply_drop,
                              scavenger, structure_hunt, boss_raid, mythic_boss,
@@ -691,7 +763,7 @@ an admin):
   "parkourDurationMinutes": 10,
   "enforceXaeroFairPlay": true,
   "blockedModIds": ["freecam", "xray", "meteor-client", "baritone", "wurst", "aristois", "liquidbounce", "chestesp", "seedcracker", "killaura", "..."],
-  "allowedModIds": ["...158 Fabric mod IDs..."],
+  "allowedModIds": ["...159 Fabric mod IDs..."],
   "allowedJarHashes": ["...78 SHA-256 hashes..."],
   "allowedOptionalModIds": []
 }
@@ -836,7 +908,23 @@ Focused GameTest run (uses the same `build/gametest` server cache):
 ```
 
 The GameTest source set lives in `src/gametest/java`; JUnit tests live in
-`src/test/java`. A failing test fails `./gradlew build` and CI.
+`src/test/java`. The current suite includes **45 required GameTests**; a
+failing test fails `./gradlew build` and CI.
+
+### CI and verification
+
+- `.github/workflows/build.yml` pins every GitHub Action to a commit SHA, and
+  the Gradle wrapper pins `distributionSha256Sum`.
+- The `build` job runs `./gradlew build` (JUnit 5 + 45 Fabric GameTests),
+  `python3 tools/validate_assets.py`, `python3 pack/verify_pack.py --ci`, and
+  shell syntax checks for `server/*.sh`.
+- `pack/verify_pack.py --ci` checks `build/libs/relicbound-1.0.0.jar` against
+  `dist/relicbound-1.0.0.jar`, verifies all 78 `allowedJarHashes` match
+  `server/client-allowlist-sha256.tsv`, and validates the tracked `.mrpack` and
+  manifest rows offline.
+- The `release-gate` job extracts the tracked `.mrpack`, exports the client
+  mods zip, runs full `pack/verify_pack.py`, and reruns the tests with the real
+  exported ZIP present so ZIP-dependent checks do not skip.
 
 ## Reference notes
 

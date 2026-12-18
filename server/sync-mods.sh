@@ -5,9 +5,9 @@
 #
 # `local:` manifest entries are resolved relative to this script's directory
 # first, then fall back to:
-#   $BASE/<local path>  $BASE/<filename>  $BASE/mods/<filename>  $BASE/../dist/<filename>
+#   $BASE/<local path>  $BASE/<filename>  $MODS/<filename>  $BASE/dist/<filename>  $BASE/../dist/<filename>
 # so a standalone server deploy works whether the local JAR sits beside
-# server.properties, is already staged in mods/, or remains in a sibling dist/.
+# server.properties, is already staged in mods/, or remains in dist/.
 set -eu
 
 BASE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -47,14 +47,17 @@ while IFS=$TAB read -r file size sha512 source url; do
         local:*)
             local_rel=${url#local:}
             src=""
-            for candidate in "$BASE/$local_rel" "$BASE/$file" "$MODS/$file" "$BASE/../dist/$file"; do
+            for candidate in "$BASE/$local_rel" "$BASE/$file" "$MODS/$file" "$BASE/dist/$file" "$BASE/../dist/$file"; do
                 if [ -f "$candidate" ] && [ "$candidate" != "$dest" ]; then
                     src=$candidate
                     break
                 fi
             done
             if [ -z "$src" ]; then
-                echo "ERROR $file: local source not found: $BASE/$local_rel (also checked $BASE/$file, $MODS/$file, $BASE/../dist/$file)" >&2
+                echo "ERROR $file: local source not found: $BASE/$local_rel (also checked $BASE/$file, $MODS/$file, $BASE/dist/$file, $BASE/../dist/$file)" >&2
+                if [ "$file" = "relicbound-1.0.0.jar" ]; then
+                    echo "HINT: on a server-only clone, copy dist/relicbound-1.0.0.jar into server/ or server/mods/ before re-running sync-mods.sh" >&2
+                fi
                 fail=1
                 continue
             fi

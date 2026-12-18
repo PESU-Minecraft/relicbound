@@ -246,7 +246,7 @@ public class QuestManager {
                     "", 0, true),
             new QuestDef("g_controls", 0, "Controls & Server Commands",
                     "Loadout cap: 1 Combat + 1 Utility Relic  |  R = Relic ability / Architect build menu  |  "
-                            + "Shift+R = Updraft  |  J = Quest Book  |  M = Map  |  G / Home = Party  |  "
+                            + "Shift+R = Updraft  |  J = Quest Book  |  M = Map  |  Home = Party  |  "
                             + "V = Voice  |  /relics = Relic commands  |  /register & /login = Account",
                     "", 0, true),
             new QuestDef("g_relics", 0, "Personal vs 1-of-1 Mythic Relics",

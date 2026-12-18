@@ -1225,7 +1225,13 @@
     {
       "name": "mrpack_match",
       "ok": true,
-      "detail": "both present (2090778/2090778 bytes); SHA-512 match",
+      "detail": "both present (2094382/2094382 bytes); SHA-512 match",
+      "errors": []
+    },
+    {
+      "name": "mrpack_servers_dat",
+      "ok": true,
+      "detail": "overrides/servers.dat inside dist .mrpack",
       "errors": []
     },
     {
@@ -1247,7 +1253,7 @@
       "errors": []
     }
   ],
-  "checksPassed": 6,
+  "checksPassed": 7,
   "checksFailed": 0,
   "ok": true
 }

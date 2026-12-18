@@ -115,8 +115,10 @@ public class RelicboundConfig {
 
     // GrimAC soft compatibility. Relic movement abilities grant a short
     // server-side exemption so predictive movement does not flag the burst.
+    // GrimExemption additionally caps the actual GrimAC disableGrim window at
+    // 1200 ms; the vanilla move exemption keeps the full requested duration.
     public boolean enableGrimExemptions = true;
-    public int grimExemptionMillis = 2000;
+    public int grimExemptionMillis = 1000;
 
     /**
      * Optional outgoing Discord event webhook. Strictly inactive unless BOTH
@@ -248,10 +250,11 @@ public class RelicboundConfig {
     public boolean optimizeIdleEntityTick = true;
     public boolean optimizeThirdPartyTickHogs = false;
 
-    // Build Challenge plot structure (one cropped Build Battle plot).
-    // Defaults to the open, lighted procedural glass plots so competitors can
-    // see (and fly around) each other's builds while voting instead of being
-    // sealed inside single_plot.nbt.
+    // Build Challenge plot (one cropped Build Battle plot per competitor).
+    // Defaults to pasting the bundled single_plot structure at each slot; set
+    // useStructureBuildPlots=false to fall back to open, lighted procedural
+    // glass plots so competitors can see (and fly around) each other's builds
+    // while voting instead of being sealed inside single_plot.
     public boolean useStructureBuildPlots = true;
     public String buildPlotStructure = "relicbound:build_plot/single_plot";
     public int buildPlotSpacing = 28;

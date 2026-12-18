@@ -12,6 +12,7 @@ import com.relicbound.util.RelicPersonality;
 import com.relicbound.util.RelicPersonality.AbilityKillKind;
 import com.relicbound.util.SessionLock;
 import com.relicbound.util.UidDedupe;
+import com.relicbound.duel.DuelArenaPool;
 import com.relicbound.event.EventManager;
 import com.relicbound.net.ArchitectSyncPayload;
 
@@ -56,6 +57,9 @@ import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.FurnaceResultSlot;
+import net.minecraft.world.inventory.MerchantResultSlot;
+import net.minecraft.world.inventory.ResultSlot;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
@@ -160,6 +164,10 @@ public class RelicManager {
     private final Map<UUID, Long> lastLoadoutWarning = new ConcurrentHashMap<>();
     /** Last server tick each player had ender-chest + placed-backpack scans run. */
     private final Map<UUID, Long> lastWorldContainerScanTick = new HashMap<>();
+    /** Tracks Mythic inactivity reminders already sent this session ("ownerUuid:relicId"). */
+    private final Set<String> mythicIdleWarned = ConcurrentHashMap.newKeySet();
+    /** Rotates placed-backpack proximity scans across three 1-second buckets. */
+    private int placedBackpackScanBucket = 0;
     /** Per-player memoized loadout validity, invalidated by any observable inventory/menu change. */
     private final Map<UUID, LoadoutCacheEntry> loadoutValidCache = new ConcurrentHashMap<>();
     /** Lazily built identity lookup for the base relic items once RelicboundItems registered them. */
@@ -809,6 +817,7 @@ public class RelicManager {
         String uid = UUID.randomUUID().toString();
         long now = System.currentTimeMillis();
         state.mythicOwners.put(base.id, new RelicboundState.MythicRecord(winner.getUUID(), winner.getName().getString(), uid, now));
+        mythicIdleWarned.remove(winner.getUUID() + ":" + base.id);
         state.saveNow(server);
         ItemStack stack = createMythicStack(base, uid);
         stampForgedBy(stack, winner.getName().getString());
@@ -1466,7 +1475,8 @@ public class RelicManager {
     public boolean craftRelic(MinecraftServer server, ServerPlayer player, RelicType type) {
         RelicboundState state = RelicboundMod.STATE;
         boolean inTestRange = isInTestRange(player);
-        if (!inTestRange && !state.areRelicsUnlocked(RelicboundMod.CONFIG)) {
+        if (!inTestRange && type != RelicType.ARCHITECT_SCEPTER
+                && !state.areRelicsUnlocked(RelicboundMod.CONFIG)) {
             player.sendSystemMessage(Component.literal("[Relics] Relics are still in grace period ("
                             + state.remainingGraceMinutes(RelicboundMod.CONFIG) + "m left).")
                     .withStyle(ChatFormatting.RED), true);
@@ -1494,6 +1504,14 @@ public class RelicManager {
     public boolean chooseRelic(MinecraftServer server, ServerPlayer player, RelicType type) {
         RelicboundState state = RelicboundMod.STATE;
         if (type == null) return false;
+        if (type != RelicType.ARCHITECT_SCEPTER && !isInTestRange(player)
+                && !state.areRelicsUnlocked(RelicboundMod.CONFIG)) {
+            player.sendSystemMessage(Component.literal("[Relics] Relics are still in grace period ("
+                            + state.remainingGraceMinutes(RelicboundMod.CONFIG)
+                            + "m left). Hold your Relic Token until relics unlock!")
+                    .withStyle(ChatFormatting.RED), true);
+            return false;
+        }
         if (countPlayerTokens(player) < 1) {
             player.sendSystemMessage(Component.literal("[Relics] You need a Relic Token to choose a Server Relic.")
                     .withStyle(ChatFormatting.RED), true);
@@ -1669,6 +1687,7 @@ public class RelicManager {
         RelicboundState state = RelicboundMod.STATE;
         long now = System.currentTimeMillis();
         long serverTick = server.getTickCount();
+        placedBackpackScanBucket = (placedBackpackScanBucket + 1) % 3;
         updateFreshLedgerRecovery(state, now);
         boolean[] dirty = {false};
         // One shared UID ledger per scan: the same relic instance may only exist
@@ -1778,6 +1797,38 @@ public class RelicManager {
                     }
                 }
 
+                // Open non-player containers (chests, barrels, hoppers, shulkers,
+                // etc. via container menus): scan external slots with owned=false
+                // so anti-dupe validation still runs and the recorded owner's
+                // last-seen refreshes when they open a chest holding their relic.
+                // Skip the player's own inventory slots (already scanned above;
+                // rescanning them would look like duplicate-UID copies) and skip
+                // crafting/result output slots whose stacks are synthetic copies.
+                AbstractContainerMenu openMenu = player.containerMenu;
+                if (openMenu != null && openMenu != player.inventoryMenu
+                        && openMenu.slots != null) {
+                    for (Slot slot : openMenu.slots) {
+                        if (slot == null || slot.container == null
+                                || slot.container == inventory
+                                || slot.isFake()
+                                || slot instanceof ResultSlot
+                                || slot instanceof FurnaceResultSlot
+                                || slot instanceof MerchantResultSlot) {
+                            continue;
+                        }
+                        ItemStack containerStack = slot.getItem();
+                        if (containerStack == null || containerStack.isEmpty()) continue;
+                        int result = scanTopLevelRelicStack(player, containerStack, false,
+                                seenUidsThisTick, now, dirty, visitedStacks, scanWarned,
+                                "open container");
+                        if ((result & BackpackSupport.REMOVE) != 0) {
+                            slot.set(ItemStack.EMPTY);
+                        } else if ((result & BackpackSupport.CHANGED) != 0) {
+                            slot.set(slot.getItem());
+                        }
+                    }
+                }
+
                 // Any stamped test item that somehow escaped the range is stripped
                 // from regular players as defense-in-depth.
                 if (leakedTestItem) {
@@ -1798,7 +1849,7 @@ public class RelicManager {
                         scanTopLevelRelicStack(player, stack, true,
                                 seenUidsThisTick, now, dirty, visitedStacks, scanWarned, "worn backpack");
                 BackpackSupport.scanWorn(player, wornVisitor);
-                if (scanWorldContainers) {
+                if (Math.floorMod(player.getUUID().hashCode(), 3) == placedBackpackScanBucket) {
                     BackpackSupport.ItemVisitor placedVisitor = stack ->
                             scanTopLevelRelicStack(player, stack, false,
                                     seenUidsThisTick, now, dirty, visitedStacks, scanWarned, "placed backpack");
@@ -1825,16 +1876,23 @@ public class RelicManager {
 
         // 3b. Ownership last-seen timestamps are refreshed only when the
         // owner's actual relic/Mythic stack is observed by the scan above
-        // (inventory, worn backpack, placed storage, cursor or container).
+        // (inventory, worn backpack, placed storage, cursor or open container).
         // Merely logging in with a stashed/unseen relic must not keep it alive.
 
-        // 4a. Mythic Server-Unique inactivity reclaim (ALWAYS active, even when personalRelics = true)
-        long maxMythicIdleMs = RelicboundMod.CONFIG.relicInactivityReclaimDays * 24L * 3600_000L;
+        // 4a. Mythic Server-Unique inactivity reclaim (ALWAYS active, even when personalRelics = true),
+        // plus a proactive once-per-session warning shortly before the reclaim deadline.
+        long mythicDayMs = 24L * 3600_000L;
+        long maxMythicIdleMs = RelicboundMod.CONFIG.relicInactivityReclaimDays * mythicDayMs;
+        long mythicWarnMs = Math.max(1, RelicboundMod.CONFIG.relicInactivityReclaimDays - 3) * mythicDayMs;
         Iterator<Map.Entry<String, RelicboundState.MythicRecord>> mit = state.mythicOwners.entrySet().iterator();
         while (mit.hasNext()) {
             Map.Entry<String, RelicboundState.MythicRecord> entry = mit.next();
-            if (now - entry.getValue().lastSeenEpochMs > maxMythicIdleMs) {
-                RelicType rt = RelicType.byId(entry.getKey());
+            String relicId = entry.getKey();
+            RelicboundState.MythicRecord mrec = entry.getValue();
+            long idleMs = now - mrec.lastSeenEpochMs;
+            if (idleMs > maxMythicIdleMs) {
+                RelicType rt = RelicType.byId(relicId);
+                if (mrec.uuid != null) mythicIdleWarned.remove(mrec.uuid + ":" + relicId);
                 mit.remove();
                 dirty[0] = true;
                 if (rt != null) {
@@ -1845,6 +1903,32 @@ public class RelicManager {
                     );
                     DiscordEventWebhook.postMythicHolderChange(rt.displayName,
                             "Mythic pool", "Owner inactivity reclaim");
+                }
+            } else if (idleMs >= mythicWarnMs && mrec.uuid != null && !mrec.uuid.isBlank()) {
+                RelicType rt = RelicType.byId(relicId);
+                if (rt != null) {
+                    ServerPlayer owner = null;
+                    try {
+                        owner = server.getPlayerList().getPlayer(UUID.fromString(mrec.uuid));
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                    if (owner != null) {
+                        String warnKey = mrec.uuid + ":" + relicId;
+                        if (mythicIdleWarned.add(warnKey)) {
+                            long idleDays = Math.max(1L, idleMs / mythicDayMs);
+                            long daysLeft = Math.max(1L,
+                                    (maxMythicIdleMs - idleMs + mythicDayMs - 1) / mythicDayMs);
+                            owner.sendSystemMessage(Component.literal("[MYTHIC] Reminder: Your MYTHIC ")
+                                    .withStyle(ChatFormatting.GOLD)
+                                    .append(Component.literal(rt.displayName).withStyle(ChatFormatting.RED, ChatFormatting.BOLD))
+                                    .append(Component.literal(" has not been carried or viewed in a chest for ").withStyle(ChatFormatting.GOLD))
+                                    .append(Component.literal(idleDays + "d").withStyle(ChatFormatting.RED))
+                                    .append(Component.literal(" and will return to the pool in ").withStyle(ChatFormatting.GOLD))
+                                    .append(Component.literal(daysLeft + "d").withStyle(ChatFormatting.RED))
+                                    .append(Component.literal(". Hold it or open its chest to keep it active!").withStyle(ChatFormatting.GOLD)),
+                                    false);
+                        }
+                    }
                 }
             }
         }
@@ -1949,7 +2033,8 @@ public class RelicManager {
          * @param owned true when the stack is carried by the scanning player
          *              (inventory, nested containers, or worn backpack), so
          *              ownership/last-seen may be updated. False for placed
-         *              world storage such as a placed backpack.
+         *              world storage such as a placed backpack and for open
+         *              external container-menu slots.
          */
         int check(ItemStack stack, int depth, boolean owned);
     }
@@ -2053,8 +2138,8 @@ public class RelicManager {
      * <p>{@code owned} marks a stack the player is actually carrying
      * (inventory or worn backpack, including nested shulkers/bundles). Those
      * stacks may stamp a legacy UID and update ownership/last-seen. A relic in
-     * placed world storage is validated against the same ledger but never
-     * silently transferred to the scanner.</p>
+     * placed world storage or an open container menu slot is validated against
+     * the same ledger but never silently transferred to the scanner.</p>
      */
     private int checkRelicStack(ServerPlayer player, ItemStack invStack, int depth, boolean owned,
                                 Set<String> seenUidsThisTick, long now, boolean[] dirty) {
@@ -2104,6 +2189,7 @@ public class RelicManager {
                 }
                 RelicboundMod.STATE.mythicOwners.put(rt.id, new RelicboundState.MythicRecord(
                         player.getUUID(), player.getName().getString(), uid, now));
+                mythicIdleWarned.remove(player.getUUID() + ":" + rt.id);
                 dirty[0] = true;
                 saveLedgerNow(player);
                 syncRelicCosmeticsAndLore(invStack, rt, true, player, isInDuelOrTourney(player));
@@ -2131,12 +2217,17 @@ public class RelicManager {
                     if (shouldPersistLastSeen(mrec.lastSeenEpochMs, now)) dirty[0] = true;
                     mrec.lastSeenEpochMs = now;
                     mrec.name = player.getName().getString();
+                    mythicIdleWarned.remove(mrec.uuid + ":" + rt.id);
                 }
                 return 0;
             }
             if (mrec.uuid == null || !mrec.uuid.equals(player.getUUID().toString())) {
                 String previousOwner = mrec.uuid == null || mrec.uuid.isBlank()
                         ? "" : (mrec.name == null ? "" : mrec.name);
+                if (mrec.uuid != null && !mrec.uuid.isBlank()) {
+                    mythicIdleWarned.remove(mrec.uuid + ":" + rt.id);
+                }
+                mythicIdleWarned.remove(player.getUUID() + ":" + rt.id);
                 mrec.uuid = player.getUUID().toString();
                 mrec.name = player.getName().getString();
                 mrec.lastSeenEpochMs = now;
@@ -2162,6 +2253,7 @@ public class RelicManager {
                 if (shouldPersistLastSeen(mrec.lastSeenEpochMs, now)) dirty[0] = true;
                 mrec.lastSeenEpochMs = now;
                 mrec.name = player.getName().getString();
+                mythicIdleWarned.remove(mrec.uuid + ":" + rt.id);
             }
             return stolenMarked ? BackpackSupport.CHANGED : 0;
         }
@@ -2677,6 +2769,7 @@ public class RelicManager {
         recentCombatFeedback.remove(uuid);
         ceilingBonks.remove(uuid);
         recentAbilityHits.remove(uuid);
+        mythicIdleWarned.removeIf(key -> key.startsWith(uuid + ":"));
         mutedAbilities.entrySet().removeIf(e -> e.getKey().startsWith(uuid + ":"));
         weapons.clearPlayer(uuid);
         long now = System.currentTimeMillis();
@@ -2708,6 +2801,8 @@ public class RelicManager {
         lastContextMessage.clear();
         lastLoadoutWarning.clear();
         lastWorldContainerScanTick.clear();
+        mythicIdleWarned.clear();
+        placedBackpackScanBucket = 0;
         recentCombatFeedback.clear();
         ceilingBonks.clear();
         recentAbilityHits.clear();
@@ -3214,7 +3309,10 @@ public class RelicManager {
         BlockPos clicked = hit.getBlockPos();
         // The clicked block itself must pass every protection/reach/lifecycle
         // check before the Scepter performs any preview or placement.
-        if (!canBuildAt(sp, sl, clicked, true)) return InteractionResult.CONSUME;
+        if (!canBuildAt(sp, sl, clicked, true)) {
+            if (isSkyArenaBuildBlocked(sp, sl, clicked)) notifySkyArenaBlocked(sp);
+            return InteractionResult.CONSUME;
+        }
 
         String dbKey = sp.getUUID() + ":architect_db";
         long nowMs = System.currentTimeMillis();
@@ -3253,14 +3351,22 @@ public class RelicManager {
         // unified build guard (claims, duel/tournament plots, event terrain,
         // reach, lifecycle, forbidden fluid/fire states).
         if (!canBuildAt(sp, level, corner, true)) {
-            sp.sendSystemMessage(Component.literal("[Architect] You cannot build on that block.")
-                    .withStyle(ChatFormatting.RED), true);
+            if (isSkyArenaBuildBlocked(sp, level, corner)) {
+                notifySkyArenaBlocked(sp);
+            } else {
+                sp.sendSystemMessage(Component.literal("[Architect] You cannot build on that block.")
+                        .withStyle(ChatFormatting.RED), true);
+            }
             return;
         }
         if (c.fillA != null && c.fillB != null
                 && (!canBuildAt(sp, level, c.fillA, true) || !canBuildAt(sp, level, c.fillB, true))) {
-            sp.sendSystemMessage(Component.literal("[Architect] Fill corners are no longer valid.")
-                    .withStyle(ChatFormatting.RED), true);
+            if (isSkyArenaBuildBlocked(sp, level, c.fillA) || isSkyArenaBuildBlocked(sp, level, c.fillB)) {
+                notifySkyArenaBlocked(sp);
+            } else {
+                sp.sendSystemMessage(Component.literal("[Architect] Fill corners are no longer valid.")
+                        .withStyle(ChatFormatting.RED), true);
+            }
             return;
         }
         if (c.fillA == null) {
@@ -3384,6 +3490,7 @@ public class RelicManager {
         List<BlockState> placedStates = new ArrayList<>();
         List<CompoundTag> previousBlockEntities = new ArrayList<>();
         int consumed = 0;
+        boolean skyArenaBlocked = false;
 
         if (sp != null && level != null) {
             if (!playerCanBuild(sp)) {
@@ -3400,6 +3507,10 @@ public class RelicManager {
             for (BlockPos target : rawTargets) {
                 if (target == null) continue;
                 if (!level.isInWorldBounds(target) || !level.isLoaded(target)) continue;
+                if (isSkyArenaBuildBlocked(sp, level, target)) {
+                    skyArenaBlocked = true;
+                    continue;
+                }
                 BlockState old = level.getBlockState(target);
                 if (!canApplyBuildAt(sp, level, target, c.mode, old, opacChunkCache,
                         placementBlockers, eyePos, reachSq)) continue;
@@ -3440,10 +3551,15 @@ public class RelicManager {
         }
 
         if (positions.isEmpty()) {
-            sp.sendSystemMessage(Component.literal("[Architect] No room to build there (or you're out of blocks).")
-                    .withStyle(ChatFormatting.GRAY), true);
+            if (skyArenaBlocked) {
+                notifySkyArenaBlocked(sp);
+            } else {
+                sp.sendSystemMessage(Component.literal("[Architect] No room to build there (or you're out of blocks).")
+                        .withStyle(ChatFormatting.GRAY), true);
+            }
             return false;
         }
+        if (skyArenaBlocked) notifySkyArenaBlocked(sp);
 
         pushUndo(sp, new Placement(level.dimension(), positions, previous, placedStates,
                 previousBlockEntities, material, consumed));
@@ -3484,6 +3600,57 @@ public class RelicManager {
         return canUseRelic(sp);
     }
 
+    /**
+     * Reserved Overworld sky arena footprint around the configured arena centre,
+     * plus the DuelArenaPool sky-slot corridor. The Scepter must not place or
+     * modify blocks here outside an active Build Challenge plot or a
+     * Creative/gamemaster bypass.
+     */
+    private static boolean isReservedSkyArenaZone(ServerLevel level, BlockPos pos) {
+        if (level == null || pos == null || !Level.OVERWORLD.equals(level.dimension())) return false;
+        if (pos.getY() >= RelicboundMod.CONFIG.arenaY - 12
+                && Math.abs(pos.getX() - RelicboundMod.CONFIG.arenaX) <= 192
+                && Math.abs(pos.getZ() - RelicboundMod.CONFIG.arenaZ) <= 192) {
+            return true;
+        }
+        return isInDuelSkySlotCorridor(pos);
+    }
+
+    /**
+     * Duel sky slots live at (1024 + slot*256, 1024) through slot 7, pasted
+     * around Y=220..260 (largest built-in arena is 85x43x84). Keep a margin
+     * of 96 blocks around each origin and protect the whole corridor floor.
+     */
+    private static boolean isInDuelSkySlotCorridor(BlockPos pos) {
+        if (pos == null) return false;
+        if (pos.getY() < 200) return false;
+        int minX = DuelArenaPool.SLOT_OFFSET_X - 96;
+        int maxX = DuelArenaPool.SLOT_OFFSET_X
+                + (DuelArenaPool.MAX_SLOTS - 1) * DuelArenaPool.SLOT_STRIDE_X + 96;
+        int minZ = DuelArenaPool.SLOT_OFFSET_Z - 96;
+        int maxZ = DuelArenaPool.SLOT_OFFSET_Z + 96;
+        return pos.getX() >= minX && pos.getX() <= maxX
+                && pos.getZ() >= minZ && pos.getZ() <= maxZ;
+    }
+
+    private static boolean canBypassSkyArenaProtection(ServerPlayer sp) {
+        if (sp == null) return false;
+        if (sp.isCreative()) return true;
+        if (sp.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER)) return true;
+        return ProgressionGuard.isInBuildChallenge(sp.getUUID());
+    }
+
+    private static boolean isSkyArenaBuildBlocked(ServerPlayer sp, ServerLevel level, BlockPos pos) {
+        return isReservedSkyArenaZone(level, pos) && !canBypassSkyArenaProtection(sp);
+    }
+
+    private static void notifySkyArenaBlocked(ServerPlayer sp) {
+        if (sp == null) return;
+        sp.sendSystemMessage(Component.literal(
+                        "[Architect] The sky arena and duel sky slots are protected — building here is only allowed in an active Build Challenge or Creative/gamemaster mode.")
+                .withStyle(ChatFormatting.RED), true);
+    }
+
     private boolean canBuildAt(ServerPlayer sp, ServerLevel level, BlockPos pos, boolean checkReach) {
         if (sp == null || level == null || pos == null) return false;
         if (!playerCanBuild(sp)) return false;
@@ -3497,6 +3664,7 @@ public class RelicManager {
                                    Long2BooleanOpenHashMap opacChunkCache,
                                    Vec3 eyePos, double reachSq) {
         if (!level.isInWorldBounds(pos) || !level.isLoaded(pos)) return false;
+        if (isSkyArenaBuildBlocked(sp, level, pos)) return false;
         if (!opacCanModifyBlock(sp, level, pos, opacChunkCache)) return false;
         if (RelicboundMod.DUELS != null && !RelicboundMod.DUELS.canModifyBlock(sp, pos)) return false;
         if (RelicboundMod.TEST_RANGE != null
@@ -3715,6 +3883,7 @@ public class RelicManager {
         stack.pop();
         int restored = 0;
         boolean stale = false;
+        boolean skyArenaBlocked = false;
         for (int i = 0; i < p.positions().size(); i++) {
             BlockPos pos = p.positions().get(i);
             BlockState current = level.getBlockState(pos);
@@ -3725,6 +3894,10 @@ public class RelicManager {
             // Never silently wipe a container/functional block that now holds data.
             if (level.getBlockEntity(pos) != null) {
                 stale = true;
+                continue;
+            }
+            if (isSkyArenaBuildBlocked(sp, level, pos)) {
+                skyArenaBlocked = true;
                 continue;
             }
             if (!canBuildAt(sp, level, pos, true)) continue;
@@ -3747,8 +3920,12 @@ public class RelicManager {
             }
             // Transient protection/reach refusal: preserve the step for retry.
             stack.push(p);
-            sp.sendSystemMessage(Component.literal("[Architect] Nothing to undo here.")
-                    .withStyle(ChatFormatting.GRAY), true);
+            if (skyArenaBlocked) {
+                notifySkyArenaBlocked(sp);
+            } else {
+                sp.sendSystemMessage(Component.literal("[Architect] Nothing to undo here.")
+                        .withStyle(ChatFormatting.GRAY), true);
+            }
             return false;
         }
         // Refund only the blocks actually paid for (creative placements track
@@ -3790,6 +3967,7 @@ public class RelicManager {
         // player, then consume only that many blocks.
         List<Integer> indices = new ArrayList<>();
         boolean stale = false;
+        boolean skyArenaBlocked = false;
         for (int i = 0; i < p.positions().size(); i++) {
             BlockPos pos = p.positions().get(i);
             BlockState current = level.getBlockState(pos);
@@ -3801,13 +3979,21 @@ public class RelicManager {
                 stale = true;
                 continue;
             }
+            if (isSkyArenaBuildBlocked(sp, level, pos)) {
+                skyArenaBlocked = true;
+                continue;
+            }
             if (!canBuildAt(sp, level, pos, true)) continue;
             indices.add(i);
         }
         if (indices.isEmpty()) {
             if (stale) stack.pop();
-            sp.sendSystemMessage(Component.literal("[Architect] Nothing to redo here.")
-                    .withStyle(ChatFormatting.GRAY), true);
+            if (skyArenaBlocked) {
+                notifySkyArenaBlocked(sp);
+            } else {
+                sp.sendSystemMessage(Component.literal("[Architect] Nothing to redo here.")
+                        .withStyle(ChatFormatting.GRAY), true);
+            }
             return false;
         }
         int needed = p.material() != null ? indices.size() : 0;

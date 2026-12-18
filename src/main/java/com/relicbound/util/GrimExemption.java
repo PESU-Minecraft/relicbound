@@ -43,6 +43,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link System#nanoTime()} values so a shorter later grant can never shorten
  * a longer active exemption window.</p>
  *
+ * <p>The GrimAC {@code disableGrim} window is hard-capped at
+ * {@link #MAX_GRIM_DISABLE_MILLIS} (1200 ms) even when a caller requests a
+ * longer burst, while the vanilla movement-check exemption still honors the
+ * full requested duration (including the long grants used by tests and
+ * high-latency bursts). Every actual GrimAC grant emits a structured INFO log
+ * with player/requested/effective values, throttled per player so audit lines
+ * cannot flood the log.</p>
+ *
  * <p>If GrimAC is absent, renamed, or not started, every call is a silent
  * no-op and the server continues to run without it.</p>
  */
@@ -50,6 +58,16 @@ public final class GrimExemption {
     private static final String GRIM_API_CLASS = "ac.grim.grimac.GrimAPI";
     private static final String PLAYER_DATA_MANAGER = "ac.grim.grimac.utils.anticheat.PlayerDataManager";
     private static final String PACKET_USER = "com.github.retrooper.packetevents.protocol.player.User";
+
+    /** Minimum effective window (matches the existing 100 ms floor). */
+    public static final long MIN_GRIM_DISABLE_MILLIS = 100L;
+    /** Hard upper bound for how long {@code disableGrim} may stay true per grant. */
+    public static final long MAX_GRIM_DISABLE_MILLIS = 1200L;
+    /** Per-player throttle for structured grant audit lines. */
+    static final long GRIM_GRANT_LOG_INTERVAL_SECONDS = 5L;
+    private static final long GRIM_GRANT_LOG_INTERVAL_NANOS =
+            TimeUnit.SECONDS.toNanos(GRIM_GRANT_LOG_INTERVAL_SECONDS);
+    private static final Map<UUID, Long> LAST_GRANT_LOG_NANOS = new ConcurrentHashMap<>();
 
     private static final ScheduledExecutorService EXECUTOR =
             Executors.newSingleThreadScheduledExecutor(r -> {
@@ -122,9 +140,24 @@ public final class GrimExemption {
     }
 
     /**
+     * Effective {@code disableGrim} window for a requested duration: clamped
+     * to [{@link #MIN_GRIM_DISABLE_MILLIS}, {@link #MAX_GRIM_DISABLE_MILLIS}]
+     * so GrimAC checking can never be disabled for an unbounded burst. The
+     * vanilla movement exemption is not clamped and keeps the requested
+     * duration.
+     */
+    public static long effectiveGrimWindowMillis(long requestedMillis) {
+        return Math.max(MIN_GRIM_DISABLE_MILLIS,
+                Math.min(MAX_GRIM_DISABLE_MILLIS, requestedMillis));
+    }
+
+    /**
      * Grants an exemption with an explicit duration. Used by long-lived weapon
      * abilities (ziplines, sanctuaries) that need a window longer than the
-     * configured default. Never shortens an already-active window.
+     * configured default. Vanilla movement-exemption bookkeeping honors the
+     * full requested duration while the GrimAC {@code disableGrim} window is
+     * capped at {@link #MAX_GRIM_DISABLE_MILLIS} ms. Never shortens an
+     * already-active window.
      */
     public static void grantForMillis(ServerPlayer player, long durationMs) {
         if (player == null || RelicboundMod.CONFIG == null
@@ -135,7 +168,8 @@ public final class GrimExemption {
         long now = System.nanoTime();
         long requestedDeadline = now + durationNanos;
         // Record the vanilla movement-check bridge before checking whether
-        // GrimAC is installed/bound; keep the longest active deadline.
+        // GrimAC is installed/bound; keep the longest active deadline. This
+        // bookkeeping intentionally keeps the full requested duration.
         VANILLA_MOVE_EXEMPT_UNTIL.compute(uuid, (key, existing) ->
                 existing == null || requestedDeadline - existing > 0L
                         ? requestedDeadline : existing);
@@ -168,8 +202,10 @@ public final class GrimExemption {
             // exemption can never exit into a setback/violation storm.
             resetPredictionState(grimPlayer);
 
-            long remainingRequested = requestedDeadline - now;
-            if (sameGrimPlayer && existing.deadlineNanos() - now >= remainingRequested) {
+            long effectiveMillis = effectiveGrimWindowMillis(millis);
+            long grimDeadline = now + TimeUnit.MILLISECONDS.toNanos(effectiveMillis);
+            long remainingEffective = grimDeadline - now;
+            if (sameGrimPlayer && existing.deadlineNanos() - now >= remainingEffective) {
                 // A longer (or equal) active window already exists; keep it
                 // and its original clear timer. Just make sure the flag is set.
                 if (!disableGrimField.getBoolean(grimPlayer)) {
@@ -187,9 +223,10 @@ public final class GrimExemption {
 
             long generation = GENERATION.incrementAndGet();
             ExemptionState state = new ExemptionState(
-                    generation, requestedDeadline, grimPlayer, previousDisableGrim);
+                    generation, grimDeadline, grimPlayer, previousDisableGrim);
             ACTIVE.put(uuid, state);
-            scheduleExpiry(uuid, generation, millis, server);
+            scheduleExpiry(uuid, generation, effectiveMillis, server);
+            logGrantThrottled(player, millis, effectiveMillis, now);
         } catch (Throwable t) {
             // A GrimAC internal rename must never break a relic ability.
             bindError = t.getClass().getSimpleName()
@@ -243,6 +280,7 @@ public final class GrimExemption {
     public static void onPlayerDisconnect(MinecraftServer server, UUID playerId) {
         if (playerId == null) return;
         VANILLA_MOVE_EXEMPT_UNTIL.remove(playerId);
+        LAST_GRANT_LOG_NANOS.remove(playerId);
         ExemptionState state = ACTIVE.remove(playerId);
         if (state == null) return;
         if (server != null) {
@@ -251,6 +289,25 @@ public final class GrimExemption {
             } catch (RuntimeException ignored) {
                 // Server is shutting down; bookkeeping is already cleared.
             }
+        }
+    }
+
+    /** Logs an actual GrimAC grant at most once per player per throttle window. */
+    private static void logGrantThrottled(ServerPlayer player, long requestedMillis,
+                                          long effectiveMillis, long nowNanos) {
+        UUID uuid = player.getUUID();
+        boolean[] shouldLog = {false};
+        LAST_GRANT_LOG_NANOS.compute(uuid, (key, last) -> {
+            if (last == null || nowNanos - last >= GRIM_GRANT_LOG_INTERVAL_NANOS) {
+                shouldLog[0] = true;
+                return nowNanos;
+            }
+            return last;
+        });
+        if (shouldLog[0]) {
+            RelicboundMod.LOGGER.info(
+                    "[GrimExemption] Granted disableGrim to {} ({}) requested={}ms effective={}ms",
+                    player.getName().getString(), uuid, requestedMillis, effectiveMillis);
         }
     }
 

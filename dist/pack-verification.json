@@ -1,23 +1,23 @@
 {
   "pack": "PESU-MC-S4-26.2.mrpack",
   "versionId": "26.2-s4-1.8.0",
-  "generated": "2026-12-17",
+  "generated": "2026-12-18",
   "game": {
     "minecraft": "26.2",
     "fabric-loader": "0.20.1"
   },
   "archive": {
     "pack": "PESU-MC-S4-26.2.mrpack",
-    "sha256": "e327d33ab0362b416492ddabc8f3b5990537e384e6396b10acce16a45cee5202",
-    "sha512": "22c12d881fcdc20168d6e1da3c6339d076c922b531235bfc6c1ebb38d14faa319371932291306322d65e92e324bff040937c14e0ee0ca642af998c3f805480dd",
-    "size": 2090778
+    "sha256": "c1e344e9cb2369372abf87b9391c0c64f54913c613365d6cdb84e7b51ef22349",
+    "sha512": "f7ef3c2f336857c56a4fa0484a717e6384bc5064004a0b6a6f90d1820b7ecd3f737ff363ca966ec33b8c776e9a5e35e47d1ac0eb9d34f414b3ede4e365bfc535",
+    "size": 2094382
   },
   "bundledMod": {
     "path": "overrides/mods/relicbound-1.0.0.jar",
-    "sha1": "4de5d3adaa463971856b985398885d599a55c275",
-    "sha256": "a6ad15ebb900cf9614b0f8649852b4b933713a6dd7b470c385a7c16e6b1e8667",
-    "sha512": "e21f46686f64345097cdbea2653f7ddffee6b7df010f039cdbf8bdab1aa39b617ecc91bb198ad698a9e9faf7476413f8a6e014864df038baa3a534bb1dc97246",
-    "size": 2178423
+    "sha1": "48ac2e6847fb1e8b0c382ad64b2d3b8b6a171495",
+    "sha256": "6d53edd82013c1619589fa7d6d80a34eee655507f2fea7b1455b0c5259699532",
+    "sha512": "11e24992bbeb4a4ba17aa8e65780bb104d6fee5961abd26f5fc554749a2ce14e44c02901445a8a1bc476de57f4a5be410d53c5d355a687f532c887129ae46c1f",
+    "size": 2182053
   },
   "replaced": [
     {
@@ -746,7 +746,7 @@
     ]
   },
   "manualSteps": [
-    "Replace placeholder server address play.example.invalid in overrides/servers.dat before distribution.",
+    "Both pack/PESU-MC-S4-26.2.mrpack and dist/PESU-MC-S4-26.2.mrpack are stamped with pesumc.top (\"PESU MC S4\"); re-run python3 tools/set-pack-server.py \"PESU MC S4\" \"pesumc.top\" only if the address changes.",
     "Optional: verify resource-pack order in-game; Fresh Animations Extensions is above Fresh Animations."
   ]
 }

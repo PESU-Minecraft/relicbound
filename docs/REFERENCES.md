@@ -46,16 +46,19 @@ does not require the resource pack to be installed by clients.
 | Mutant Monsters (shcott21, Chumbanotz, Fuzs, tdstress) | https://modrinth.com/mod/mutant-monsters | Fabric 26.2.2 3D mutant boss mobs | **Bundled (AGPL-3.0-or-later).** Added as a runtime boss mod; `mutant_zombie`, `mutant_skeleton`, `mutant_creeper`, and `mutant_enderman` are in the Relicbound boss pools. See `THIRD_PARTY_NOTICES.md`. |
 | Jump_Orion (Jegd0mes) | https://modrinth.com/modpack/jump_orion_old | TF2-style rocket-jump parkour course | **Imported (MIT), optional.** Exported to `parkour/jump_orion.nbt` for a TF2-jump event; select it explicitly because it is designed around wind-charge/mace rocket jumping. |
 
-Parkour defaults to the three original courses authored by
-`tools/build_parkour_courses.py`: **spiral** (Sky Spiral Spire), **volcano**
-(Inferno Caldera), and **paradise** (Biome Sky Gauntlet). The event picks one
-at random from `courses.json`; set `useStructureParkour = false` for the
-procedural vanilla Sky Gauntlet (4 stages, 3 checkpoints, finish gate), or
-point `parkourStructure` at `relicbound:parkour/jump_orion` for the optional
-TF2-jump event. Preview a specific course with `/relic parkour spiral`,
-`/relic parkour volcano`, or `/relic parkour paradise`. The Build Challenge
-uses the cropped Build Battle plot by default and falls back to the framed
-19×19 procedural plot if the structure is missing.
+Parkour defaults to the two preloaded courses in
+`data/relicbound/parkour/courses.json` (bundled as regions in the mob-free
+`relicbound:parkour` void dimension with a **10:00** race timer): **`line`**
+(Parkour Line, 6 checkpoints) and **`spiral`** (Parkour Spiral / Tryzz's
+Parkour Spiral, 5 checkpoints). The event picks one at random from
+`courses.json`; list ids in `parkourCourses` to limit the rotation. Set
+`useStructureParkour = false` for the procedural vanilla Sky Gauntlet
+(4 stages, 3 checkpoints, finish gate), or point `parkourStructure` at
+`relicbound:parkour/jump_orion` for the optional TF2-jump event. Preview a
+specific course with `/relics parkour line` or `/relics parkour spiral`
+(`/relic` remains an alias). The Build Challenge uses the cropped Build Battle
+plot by default and falls back to the framed 19×19 procedural plot if the
+structure is missing.
 
 ## Flat item sprites
 
@@ -72,7 +75,7 @@ uses the cropped Build Battle plot by default and falls back to the framed
 | Tree Harvester | https://modrinth.com/mod/tree-harvester | Break one log with an axe to fell the connected tree, leaf decay, sapling replant | **Adapted.** Forgeheart fells up to 32 connected logs of the same type, requires nearby leaves, costs 1 durability per extra log, and skips felling while sneaking. |
 | Smart Tree Harvester | https://modrinth.com/mod/smart-tree-harvester | Crouch-to-disable convention | **Adopted.** Sneak disables tree felling and auto-smelting. |
 | Smelting Pickaxe | https://modrinth.com/mod/smelting_pickaxe | Auto-smelt ore drops as they are mined | **Adapted.** Forgeheart auto-smelts iron/copper/gold ore through the server smelting recipe, grants recipe XP, and respects tool durability. |
-| Auto Smelt | https://modrinth.com/mod/autosmelting | Fortune affects smelted output, XP preserved | Deliberately **not** adopted: Fortune is disabled on auto-smelted ore for short-season balance. |
+| Auto Smelt | https://modrinth.com/mod/autosmelting | Fortune affects smelted output, XP preserved | **Adopted (Fortune scaled).** Forgeheart scales auto-smelted ore drops with the vanilla Fortune bonus roll, matching this mod while preserving recipe XP; Silk Touch still drops the ore block intact. |
 | Only Paxels | https://modrinth.com/mod/only-paxels | Pickaxe + axe + shovel in one tool | Reference for the paxel compromise. Forgeheart is pickaxe + axe only and mines at speed 7 instead of netherite 9. |
 | Modern Multitools | https://modrinth.com/mod/modern-multitools | Multitool tool-component handling | Reference for `Tool` rules. Forgeheart uses a custom `Item` subclass so it is correct for both pickaxe and axe blocks. |
 

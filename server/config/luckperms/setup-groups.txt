@@ -11,19 +11,23 @@
 #     `creategroup default` is harmless and keeps this file idempotent.
 #
 #  HONEST NOTE ABOUT VANILLA COMMAND LEVELS (MC 26.2)
-#  Minecraft 26.2 gates `/relic` (including `/relic start tourney_*` and
-#  `/relic stop`), `/whitelist`, `/op`, `/gamemode`, etc. behind permission
-#  levels (`Permissions.COMMANDS_GAMEMASTER` / `COMMANDS_ADMIN`), not string
-#  permission nodes. LuckPerms can grant the string nodes below, but it cannot
-#  raise a player's vanilla command level. Staff who need those commands must
-#  ALSO be opped (permission level 3):
-#      op <moderator>
-#      op <admin>
+#  Minecraft 26.2 PermissionLevel IDs are: ALL=0, MODERATORS=1,
+#  GAMEMASTERS=2 (COMMANDS_GAMEMASTER), ADMINS=3, OWNERS=4.
+#  `/relic` (including `/relic start tourney_*` and `/relic stop`),
+#  `/whitelist`, `/op`, `/gamemode`, etc. are gated behind vanilla
+#  permission levels, not string permission nodes. `server.properties`
+#  ships `op-permission-level=2`, so a plain `op <name>` grants level 2
+#  (COMMANDS_GAMEMASTER), which is enough for mods and staff. LuckPerms can
+#  grant the string nodes below, but it cannot raise a player's vanilla
+#  command level. Keep `server/ops.json` small and curated; entries use
+#  `"level": N`:
+#      mods/staff: "level": 2 (same as plain `/op` with op-permission-level=2)
+#      admins:     "level": 3 only if an admin truly needs level-3 commands
+#      owner:      "level": 4 (one owner only)
 #  The codebase has no `/tourney start|stop` root: players use
 #  `/tourney join|leave|vote`, and staff start/stop a tournament with
 #  `/relic start tourney_pvp|tourney_bracket|tourney_ffa|tourney_parkour|tourney_build`
-#  followed by `/relic stop`. `deop` when a moderator leaves the team. Keep
-#  `ops.json` small and curated; do not give every moderator level 4.
+#  followed by `/relic stop`. `deop` when a moderator leaves the team.
 #
 #  The mod commands themselves (`/duel`, `/queue`, `/kit`, `/party`, `/spec`,
 #  `/tourney join|leave|vote`, `/quests`, `/relics`, `/sit`) are open to all
@@ -62,12 +66,12 @@
 
 # --- mod: Day-1 staff (alerts, rollback, inventory restore, pre-gen) ------
 
-# GrimAC: receive in-game alerts and inspect flags. Do NOT grant
-# grim.exempt / grim.nosetback / grim.nomodifypacket to staff.
+# GrimAC: receive in-game alerts and inspect live flags. Do NOT grant
+# grim.exempt / grim.nosetback / grim.nomodifypacket to staff. Persistent
+# history is disabled (database.enabled: false), so no history nodes are
+# granted here.
 /lp group mod permission set grim.alerts true
 /lp group mod permission set grim.verbose true
-/lp group mod permission set grim.history true
-/lp group mod permission set grim.history.copy true
 /lp group mod permission set grim.log true
 /lp group mod permission set grim.profile true
 /lp group mod permission set grim.performance true
@@ -81,7 +85,6 @@
 /lp group mod permission set ledger.commands.player true
 /lp group mod permission set ledger.commands.preview true
 /lp group mod permission set ledger.commands.rollback true
-/lp group mod permission set ledger.commands.purge true
 /lp group mod permission set ledger.commands.status true
 /lp group mod permission set ledger.commands.tp true
 /lp group mod permission set ledger.networking true
@@ -110,10 +113,9 @@
 # Relicbound admin kits and restricted duel-kit editing.
 /lp group admin permission set relicbound.admin true
 
-# GrimAC operational commands (reload, history migration, webhook test).
+# GrimAC operational commands (reload, alert test). Persistent history is
+# disabled, so history migrate/repair are not granted.
 /lp group admin permission set grim.reload true
-/lp group admin permission set grim.history.migrate true
-/lp group admin permission set grim.history.repair true
 /lp group admin permission set grim.sendalert true
 /lp group admin permission set grim.testwebhook true
 
@@ -134,9 +136,9 @@
 #  * `lp user <name> parent add admin` for an event lead
 #  * `lp sync` (or `lp networksync`) if you run a proxy/network later
 #
-#  For `/relic` (event/tournament start-stop) and `/whitelist`, also run in
-#  console:
-#      op <moderator>
-#      op <admin>
-#  and keep `server/ops.json` curated. See docs/LAUNCH_CHECKLIST.md.
+#  For `/relic` (event/tournament start-stop) and `/whitelist`, staff need
+#  vanilla permission level 2. With `server.properties` `op-permission-level=2`
+#  plain `op <name>` writes a curated level-2 entry; for level-3 admins or the
+#  level-4 owner, edit `server/ops.json` while the server is stopped (`"level": 3`
+#  / `"level": 4`) and keep it curated. See docs/LAUNCH_CHECKLIST.md.
 # ===========================================================================

@@ -3,12 +3,14 @@
 and verify the packaged client/server artifacts."""
 from __future__ import annotations
 
+import argparse
 import concurrent.futures
 import glob
 import hashlib
 import io
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -23,8 +25,12 @@ VERIFICATION = os.path.join(ROOT, "verification.json")
 CLIENT_ZIP = os.path.join(REPO, "dist", "PESU-MC-S4-26.2-client-mods.zip")
 MRPACK_PACK = os.path.join(ROOT, "PESU-MC-S4-26.2.mrpack")
 MRPACK_DIST = os.path.join(REPO, "dist", "PESU-MC-S4-26.2.mrpack")
+RELICBOUND_DIST = os.path.join(REPO, "dist", "relicbound-1.0.0.jar")
+RELICBOUND_BUILD = os.path.join(REPO, "build", "libs", "relicbound-1.0.0.jar")
 SERVER_DIR = os.path.join(REPO, "server")
 SERVER_MODS = os.path.join(SERVER_DIR, "mods")
+MODS_MANIFEST = os.path.join(SERVER_DIR, "mods-manifest.tsv")
+CLIENT_ALLOWLIST_TSV = os.path.join(SERVER_DIR, "client-allowlist-sha256.tsv")
 RELICBOUND_CONFIG = os.path.join(SERVER_DIR, "config", "relicbound.json")
 SERVER_PROPERTIES = os.path.join(SERVER_DIR, "server.properties")
 UA = "pesu-mc-pack-verifier/1.0 (packaging; contact: pack maintainer)"
@@ -49,6 +55,14 @@ def unlink_quiet(path: str) -> None:
 
 def sha512_file(path: str) -> str:
     h = hashlib.sha512()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
@@ -362,6 +376,40 @@ def check_client_zip(artifacts: dict, build_errors: list[str]) -> dict:
     }
 
 
+def servers_dat_problems(data: bytes) -> list[str]:
+    problems: list[str] = []
+    if not data.startswith(b"\x0a\x00"):
+        magic = data[:2].hex(" ") if data else "<empty>"
+        problems.append(f"invalid raw NBT magic {magic} (expected 0a 00)")
+    if b"pesumc.top" not in data:
+        problems.append("missing server host 'pesumc.top'")
+    if b"play.example.invalid" in data:
+        problems.append("contains placeholder 'play.example.invalid'")
+    return problems
+
+
+def check_mrpack_servers_dat() -> dict:
+    errors: list[str] = []
+    if not os.path.isfile(MRPACK_DIST):
+        errors.append(f"missing {MRPACK_DIST}")
+    else:
+        try:
+            with zipfile.ZipFile(MRPACK_DIST) as zf:
+                names = zf.namelist()
+                if "overrides/servers.dat" not in names:
+                    errors.append("missing overrides/servers.dat in .mrpack")
+                else:
+                    errors.extend(servers_dat_problems(zf.read("overrides/servers.dat")))
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"cannot read .mrpack: {type(e).__name__}: {e}")
+    return {
+        "name": "mrpack_servers_dat",
+        "ok": not errors,
+        "detail": "overrides/servers.dat inside dist .mrpack",
+        "errors": errors,
+    }
+
+
 def check_mrpack_match() -> dict:
     pack_present = os.path.isfile(MRPACK_PACK)
     dist_present = os.path.isfile(MRPACK_DIST)
@@ -599,13 +647,421 @@ def run_artifact_checks(index: dict) -> list[dict]:
         check_override_mods(),
         check_client_zip(artifacts, build_errors),
         check_mrpack_match(),
+        check_mrpack_servers_dat(),
         check_server_mods(index),
         check_client_mod_ids(artifacts, build_errors),
         check_server_level_type(),
     ]
 
 
-def main() -> int:
+def ci_check_mrpack_hash() -> dict:
+    errors: list[str] = []
+    if not os.path.isfile(MRPACK_PACK):
+        errors.append(f"missing {MRPACK_PACK}")
+    if not os.path.isfile(MRPACK_DIST):
+        errors.append(f"missing {MRPACK_DIST}")
+    detail = "pack/ and dist/ .mrpack match"
+    if not errors:
+        try:
+            pack_hash = sha256_file(MRPACK_PACK)
+            dist_hash = sha256_file(MRPACK_DIST)
+            if pack_hash != dist_hash:
+                errors.append(
+                    f"SHA-256 differs: pack={pack_hash}, dist={dist_hash}"
+                )
+                detail = "SHA-256 differs"
+            else:
+                detail = f"SHA-256 match ({pack_hash})"
+        except OSError as e:
+            errors.append(f"cannot read .mrpack: {type(e).__name__}: {e}")
+            detail = "read failed"
+    return {
+        "name": "mrpack_sha256_match",
+        "ok": not errors,
+        "detail": detail,
+        "errors": errors,
+    }
+
+
+def ci_check_mrpack_index() -> dict:
+    errors: list[str] = []
+    total = 0
+    mod_jars = 0
+    detail = "modrinth.index.json inside dist .mrpack"
+    try:
+        with zipfile.ZipFile(MRPACK_DIST) as zf:
+            raw = zf.read("modrinth.index.json")
+        index = json.loads(raw.decode("utf-8"))
+        if not isinstance(index, dict):
+            raise ValueError("index root is not a JSON object")
+        entries = index.get("files")
+        if not isinstance(entries, list):
+            errors.append("files is missing or not a list")
+            entries = []
+        total = len(entries)
+        for idx, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                errors.append(f"entry {idx}: not an object")
+                continue
+            path = entry.get("path")
+            label = path if isinstance(path, str) and path else f"entry {idx}"
+            hashes = entry.get("hashes")
+            sha512 = hashes.get("sha512") if isinstance(hashes, dict) else None
+            if not isinstance(sha512, str) or not sha512:
+                errors.append(f"{label}: missing hashes.sha512")
+            size = entry.get("fileSize")
+            if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+                errors.append(f"{label}: missing/invalid fileSize")
+            if (isinstance(path, str) and path.startswith("mods/")
+                    and path.lower().endswith(".jar")):
+                mod_jars += 1
+        if mod_jars != 77:
+            errors.append(
+                f"expected 77 client mods/*.jar entries, found {mod_jars}"
+            )
+        detail = f"{total} index entries, {mod_jars} mods/*.jar"
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"cannot read modrinth.index.json: {type(e).__name__}: {e}")
+        detail = "invalid index"
+    return {
+        "name": "mrpack_index",
+        "ok": not errors,
+        "detail": detail,
+        "errors": errors,
+    }
+
+
+def ci_check_mrpack_relicbound() -> dict:
+    errors: list[str] = []
+    detail = "overrides/mods/relicbound-1.0.0.jar inside dist .mrpack"
+    if not os.path.isfile(RELICBOUND_DIST):
+        errors.append(f"missing {RELICBOUND_DIST}")
+    try:
+        with zipfile.ZipFile(MRPACK_DIST) as zf:
+            names = zf.namelist()
+            if "overrides/mods/relicbound-1.0.0.jar" not in names:
+                errors.append("missing overrides/mods/relicbound-1.0.0.jar in .mrpack")
+            else:
+                data = zf.read("overrides/mods/relicbound-1.0.0.jar")
+                try:
+                    with zipfile.ZipFile(io.BytesIO(data)) as inner:
+                        bad = inner.testzip()
+                        if bad is not None:
+                            errors.append(f"relicbound JAR corrupt entry: {bad}")
+                except Exception as e:  # noqa: BLE001
+                    errors.append(
+                        f"invalid relicbound JAR: {type(e).__name__}: {e}"
+                    )
+                if os.path.isfile(RELICBOUND_DIST):
+                    try:
+                        want = sha256_file(RELICBOUND_DIST)
+                        got = hashlib.sha256(data).hexdigest()
+                        if got != want:
+                            errors.append(
+                                f"relicbound SHA-256 mismatch: mrpack={got}, dist={want}"
+                            )
+                        else:
+                            detail = f"zip OK; SHA-256 match ({got})"
+                    except OSError as e:
+                        errors.append(
+                            f"cannot read {RELICBOUND_DIST}: {type(e).__name__}: {e}"
+                        )
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"cannot read dist .mrpack: {type(e).__name__}: {e}")
+        detail = "read failed"
+    return {
+        "name": "mrpack_relicbound_jar",
+        "ok": not errors,
+        "detail": detail,
+        "errors": errors,
+    }
+
+
+def ci_check_server_manifest() -> dict:
+    errors: list[str] = []
+    detail = "relicbound-1.0.0.jar manifest row"
+    try:
+        dist_size = os.path.getsize(RELICBOUND_DIST)
+        dist_sha512 = sha512_file(RELICBOUND_DIST)
+    except OSError as e:
+        errors.append(f"cannot read {RELICBOUND_DIST}: {type(e).__name__}: {e}")
+        return {
+            "name": "server_mods_manifest",
+            "ok": False,
+            "detail": "dist relicbound JAR unreadable",
+            "errors": errors,
+        }
+    found = 0
+    try:
+        with open(MODS_MANIFEST, encoding="utf-8") as f:
+            for lineno, line in enumerate(f, 1):
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                cols = line.rstrip("\r\n").split("\t")
+                if not cols or cols[0] != "relicbound-1.0.0.jar":
+                    continue
+                found += 1
+                if len(cols) < 3:
+                    errors.append(f"line {lineno}: malformed manifest row")
+                    continue
+                try:
+                    size = int(cols[1])
+                except ValueError:
+                    errors.append(f"line {lineno}: invalid size {cols[1]!r}")
+                    continue
+                if size != dist_size:
+                    errors.append(
+                        f"line {lineno}: size {size} != dist size {dist_size}"
+                    )
+                if cols[2].strip().lower() != dist_sha512:
+                    errors.append(f"line {lineno}: SHA-512 mismatch with dist JAR")
+    except OSError as e:
+        errors.append(
+            f"cannot read {MODS_MANIFEST}: {type(e).__name__}: {e}"
+        )
+    if found == 0:
+        errors.append("relicbound-1.0.0.jar not listed in server/mods-manifest.tsv")
+    else:
+        detail = (
+            f"relicbound-1.0.0.jar size={dist_size}, "
+            f"{found} manifest row(s) checked"
+        )
+    return {
+        "name": "server_mods_manifest",
+        "ok": not errors,
+        "detail": detail,
+        "errors": errors,
+    }
+
+
+def parse_client_allowlist_tsv() -> tuple[set[str], int, list[str]]:
+    """Parse server/client-allowlist-sha256.tsv into (hash set, count, errors)."""
+    errors: list[str] = []
+    hashes: set[str] = set()
+    seen_names: set[str] = set()
+    seen_hashes: set[str] = set()
+    count = 0
+    try:
+        with open(CLIENT_ALLOWLIST_TSV, encoding="utf-8") as f:
+            for lineno, raw in enumerate(f, 1):
+                line = raw.rstrip("\r\n")
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                cols = line.split("\t")
+                if len(cols) != 2:
+                    errors.append(
+                        f"server/client-allowlist-sha256.tsv:{lineno}: "
+                        f"malformed row (expected 2 tab-separated columns, "
+                        f"got {len(cols)})"
+                    )
+                    continue
+                name = cols[0].strip()
+                digest = cols[1].strip().lower()
+                if not name:
+                    errors.append(
+                        f"server/client-allowlist-sha256.tsv:{lineno}: "
+                        "malformed row (empty filename)"
+                    )
+                    continue
+                if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    errors.append(
+                        f"server/client-allowlist-sha256.tsv:{lineno}: "
+                        f"malformed SHA-256 {cols[1]!r}"
+                    )
+                    continue
+                if name in seen_names:
+                    errors.append(
+                        f"server/client-allowlist-sha256.tsv:{lineno}: "
+                        f"duplicate filename {name}"
+                    )
+                    continue
+                if digest in seen_hashes:
+                    errors.append(
+                        f"server/client-allowlist-sha256.tsv:{lineno}: "
+                        f"duplicate hash {digest}"
+                    )
+                    continue
+                seen_names.add(name)
+                seen_hashes.add(digest)
+                hashes.add(digest)
+                count += 1
+    except OSError as e:
+        errors.append(
+            f"cannot read server/client-allowlist-sha256.tsv: "
+            f"{type(e).__name__}: {e}"
+        )
+    return hashes, count, errors
+
+
+def ci_check_allowed_jar_hashes() -> dict:
+    errors: list[str] = []
+    detail = "allowedJarHashes vs client-allowlist-sha256.tsv"
+    try:
+        relicbound_sha256 = sha256_file(RELICBOUND_DIST)
+    except OSError as e:
+        relicbound_sha256 = None
+        errors.append(f"cannot read {RELICBOUND_DIST}: {type(e).__name__}: {e}")
+    tsv_hashes, tsv_count, tsv_errors = parse_client_allowlist_tsv()
+    errors.extend(tsv_errors)
+    if tsv_count != 78:
+        errors.append(
+            f"expected 78 rows in client-allowlist-sha256.tsv, "
+            f"parsed {tsv_count}"
+        )
+    try:
+        with open(RELICBOUND_CONFIG, encoding="utf-8") as f:
+            config = json.load(f)
+        allowed = config.get("allowedJarHashes") if isinstance(config, dict) else None
+        if (not isinstance(allowed, list)
+                or not all(isinstance(v, str) for v in allowed)):
+            errors.append("allowedJarHashes missing or not a list of strings")
+            detail = "allowedJarHashes invalid; TSV rows=" + str(tsv_count)
+        else:
+            if len(allowed) != 78:
+                errors.append(
+                    f"expected 78 allowedJarHashes, found {len(allowed)}"
+                )
+            seen_allowed: set[str] = set()
+            duplicates: set[str] = set()
+            for value in allowed:
+                if value in seen_allowed:
+                    duplicates.add(value)
+                seen_allowed.add(value)
+            if duplicates:
+                errors.append(
+                    "duplicate allowedJarHashes entries: "
+                    + ", ".join(sorted(duplicates))
+                )
+            allowed_set = set(allowed)
+            if relicbound_sha256 is not None and relicbound_sha256 not in allowed_set:
+                errors.append(
+                    "allowedJarHashes does not include relicbound SHA-256 "
+                    f"{relicbound_sha256}"
+                )
+            only_in_tsv = tsv_hashes - allowed_set
+            only_in_config = allowed_set - tsv_hashes
+            if only_in_tsv:
+                errors.append(
+                    "hashes in client-allowlist-sha256.tsv missing from "
+                    "allowedJarHashes: " + ", ".join(sorted(only_in_tsv))
+                )
+            if only_in_config:
+                errors.append(
+                    "hashes in allowedJarHashes missing from "
+                    "client-allowlist-sha256.tsv: " + ", ".join(sorted(only_in_config))
+                )
+            sets_match = allowed_set == tsv_hashes
+            detail = (
+                f"{len(allowed)} allowedJarHashes, {tsv_count} TSV rows; "
+                f"hash sets {'match' if sets_match else 'differ'}; "
+                + ("relicbound included"
+                   if relicbound_sha256 in allowed_set
+                   else "relicbound missing")
+            )
+    except Exception as e:  # noqa: BLE001
+        errors.append(
+            f"server/config/relicbound.json: {type(e).__name__}: {e}"
+        )
+    return {
+        "name": "relicbound_allowed_jar_hashes",
+        "ok": not errors,
+        "detail": detail,
+        "errors": errors,
+    }
+
+
+def ci_check_build_jar() -> dict:
+    errors: list[str] = []
+    detail = "build/libs/relicbound-1.0.0.jar matches dist/relicbound-1.0.0.jar"
+    build_exists = os.path.isfile(RELICBOUND_BUILD)
+    dist_exists = os.path.isfile(RELICBOUND_DIST)
+    if not build_exists:
+        errors.append(
+            "missing build/libs/relicbound-1.0.0.jar "
+            "(run ./gradlew build before --ci)"
+        )
+    if not dist_exists:
+        errors.append("missing dist/relicbound-1.0.0.jar")
+    if build_exists and dist_exists:
+        try:
+            build_size = os.path.getsize(RELICBOUND_BUILD)
+            dist_size = os.path.getsize(RELICBOUND_DIST)
+            build_sha256 = sha256_file(RELICBOUND_BUILD)
+            dist_sha256 = sha256_file(RELICBOUND_DIST)
+            build_sha512 = sha512_file(RELICBOUND_BUILD)
+            dist_sha512 = sha512_file(RELICBOUND_DIST)
+            if build_size != dist_size:
+                errors.append(
+                    f"size mismatch: build/libs/relicbound-1.0.0.jar={build_size}, "
+                    f"dist/relicbound-1.0.0.jar={dist_size}"
+                )
+            if build_sha256 != dist_sha256:
+                errors.append(
+                    f"SHA-256 mismatch: build={build_sha256}, dist={dist_sha256}"
+                )
+            if build_sha512 != dist_sha512:
+                errors.append(
+                    f"SHA-512 mismatch: build={build_sha512}, dist={dist_sha512}"
+                )
+            if not errors:
+                detail = (
+                    f"size={build_size}, SHA-256={build_sha256}, "
+                    "SHA-512 match"
+                )
+        except OSError as e:
+            errors.append(f"cannot read relicbound JAR: {type(e).__name__}: {e}")
+            detail = "read failed"
+    else:
+        detail = "missing JAR(s)"
+    return {
+        "name": "build_jar_matches_dist",
+        "ok": not errors,
+        "detail": detail,
+        "errors": errors,
+    }
+
+
+def run_ci_checks() -> list[dict]:
+    return [
+        ci_check_mrpack_hash(),
+        ci_check_mrpack_index(),
+        ci_check_mrpack_relicbound(),
+        check_mrpack_servers_dat(),
+        ci_check_server_manifest(),
+        ci_check_allowed_jar_hashes(),
+        ci_check_build_jar(),
+        check_server_level_type(),
+    ]
+
+
+def run_ci() -> int:
+    checks = run_ci_checks()
+    for check in checks:
+        print(("PASS " if check["ok"] else "FAIL ") + "CHECK "
+              + check["name"] + f"  ({check['detail']})", flush=True)
+        for err in check.get("errors", [])[:20]:
+            print(f"    - {err}", flush=True)
+        if len(check.get("errors", [])) > 20:
+            print(f"    - ... and {len(check['errors']) - 20} more", flush=True)
+    passed = sum(1 for c in checks if c["ok"])
+    failed = len(checks) - passed
+    print(f"\n{passed}/{len(checks)} offline CI checks passed, "
+          f"{failed} failed", flush=True)
+    return 0 if failed == 0 else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--ci",
+        action="store_true",
+        help="verify tracked pack/server artifacts offline (no downloads)",
+    )
+    args = parser.parse_args(argv)
+    if args.ci:
+        return run_ci()
     os.makedirs(CACHE, exist_ok=True)
     with open(INDEX, encoding="utf-8") as f:
         index = json.load(f)

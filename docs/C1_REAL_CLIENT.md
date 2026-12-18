@@ -47,7 +47,7 @@ Both hosts run **Java 25** (Minecraft 26.2 / Fabric Loader 0.20.1).
   `$HOME/Downloads/Minecraft/PESU-MC-S4-26.2.mrpack`).
 - Optional GUI client: **Prism Launcher** (see §5).
 
-> The pack ships a placeholder server address (`play.example.invalid`). For C1
+> The pack ships the public server address (`pesumc.top`, "PESU MC S4"). For C1
 > always join `127.0.0.1:25565` explicitly; never rely on the `servers.dat`
 > entry.
 
@@ -75,7 +75,9 @@ s = re.sub(r'(?m)^enforce-whitelist=.*$',  'enforce-whitelist=false',  s)
 p.write_text(s)
 
 c = json.loads(pathlib.Path('config/relicbound.json').read_text())
-c['strictWhitelistMode'] = False            # offline clients have no fixed hash set
+# Option A is the shipped default: strictWhitelistMode=false,
+# requireCoreJarIntegrity=true (5 core mods + pinned core JAR hashes) + blockedModIds.
+c['strictWhitelistMode'] = False
 pathlib.Path('config/relicbound.json').write_text(json.dumps(c, indent=2))
 PY
 
@@ -83,8 +85,18 @@ PY
 java -Xms4G -Xmx8G -XX:+UseG1GC -jar fabric-server-launch.jar nogui
 ```
 
-Keep **GrimAC enabled**. After the first boot run `/grim verbose` and
-`/grim alerts` from the console so setbacks/flags are logged.
+Keep **GrimAC enabled** (its datastore stays disabled: `database.enabled: false`,
+`server-name: PESU-MC-S4`). After the first boot run `/grim verbose` and
+`/grim alerts` from the console so live flags are visible; review
+`logs/latest.log` and Ledger for history because persistent `/grim history` is
+unavailable.
+
+**Option A is intentional:** `strictWhitelistMode=false` is kept in production
+because students may add client mods. Core JAR integrity
+(`requireCoreJarIntegrity=true`, 5 core mods + pinned hashes),
+`blockedModIds`, EasyAuth, the whitelist, GrimAC and Ledger all remain active;
+extra non-core mods are audit-logged rather than kicked. `AmbientSounds` stays
+in the base pack (client-optional, server-unsupported).
 
 ---
 
@@ -115,6 +127,7 @@ s = re.sub(r'(?m)^enforce-whitelist=.*$',  'enforce-whitelist=false',  s)
 p.write_text(s)
 
 c = json.loads(pathlib.Path('config/relicbound.json').read_text())
+# Option A default: strictWhitelistMode=false with 5 core JAR hashes + blockedModIds.
 c['strictWhitelistMode'] = False
 pathlib.Path('config/relicbound.json').write_text(json.dumps(c, indent=2))
 PY
@@ -210,7 +223,7 @@ same client set as the headless profiles, so findings transfer 1:1.
 3. **Settings → Memory:** 4 GB minimum, 6 GB comfortable.
 4. Start the instance **once offline** against the local server
    (`Multiplayer → Direct Connect → 127.0.0.1`). Do not edit `servers.dat`; the
-   shipped entry is a placeholder.
+   shipped entry points at `pesumc.top` ("PESU MC S4").
 5. Launch a second Prism instance from a **copy** of the instance (unique game
    dir) for the two-client checks if you prefer GUI over HeadlessMC.
 
@@ -223,7 +236,7 @@ Op both clients, then drive the run from the server console. Canonical
 it differs.
 
 ```text
-# 7 reworked relics
+# 7 reworked combat relics
 /relics give c1 arcanite_reaper          # item: stormcaller_axe
 /relics give c1 phantom_blade
 /relics give c1 blackhand                # item: bloodfang_mace
@@ -232,53 +245,62 @@ it differs.
 /relics give c1 whisperwind
 /relics give c1 blight_scythe
 
-# 4 Mythic server-unique variants
+# 4 Mythic server-unique variants (only these four have Mythics)
 /relics give c1 mythic_arcanite_reaper
 /relics give c1 mythic_phantom_blade
 /relics give c1 mythic_blackhand
 /relics give c1 mythic_soulreaper_bow
 
-# Utility / support items (optional but recommended)
-/relics give c1 architects_scepter
-/relics give c1 zephyr_boots
+# Utility / support items (recommended; count toward the 1C+1U loadout except Scepter)
 /relics give c1 forgeheart
+/relics give c1 zephyr_boots
+/relics give c1 architects_scepter
 /relics give c1 shard                    # 16 Relic Shards
-/relic selftest
+/relics selftest
 ```
 
 | # | Check | How | Pass |
 |---|-------|-----|------|
-| 1 | **Arcanite Reaper** (stormcaller_axe) | full-charge swings; 3rd hit; `R` Chain Tempest | arcane wave on 3rd hit; 4-target chain; **no Grim setback** |
-| 2 | **Phantom Blade** | `R` Shadow Blink; kill a mob | blink behind target, primed backstab; kill grants invis + blink reset; **no setback / no wall tunnel** |
-| 3 | **Blackhand** (bloodfang_mace) | 3-hit Cinder; `R` launch → crater slam | cinder explosion; fall capped at 4.5b; **no setback** |
-| 4 | **Soulreaper Bow** | draw + loose; `R` Soul Piercer | arrows Soul Mark + ricochet; beam detonates marks; bow uses the `bow_two_handed_heavy` draw pose |
-| 5 | **Dawnbreaker** | hit undead/boss; `R` Sanctuary | +5 vs undead/boss; 4th-hit wave; sanctuary sword plants (18 s CD, Regen I + Strength) |
-| 6 | **Whisperwind** | `R` throw javelin, `R` again to zip | 3D javelin at 18b; zip clipped, **no wall tunnel / no setback** |
-| 7 | **Blight Scythe** | hit < 25 % HP target; `R` boomerang | execute threshold; spinning boomerang slices both ways + heals |
-| 8 | **Mythic variants** | give each of the 4 | gilded 3D model + enhanced base stats; same passives as the base relic |
-| 9 | **Better Combat swings** | full-charge swing every weapon | correct two-handed animation per preset (scythe / hammer / claymore / double-axe / katana / spear / bow); **0** `Failed to resolve weapon attributes` in `c1.log`, `c2.log`, server log |
-| 10 | **GrimAC** | `/grim verbose`, `/grim alerts`; spam all abilities | **0 setbacks / 0 flags** for movement + teleport bursts |
-| 11 | **Waystones lock — event** | start any event (`/relic start blood_moon`), use a waystone/sharestone/portstone/warp plate | action bar `[Relicbound] Waystones are locked during <event>.`; travel blocked |
+| 1 | **Arcanite Reaper** (`stormcaller_axe`) | full-charge swings bank Storm Charge; swing at full charge; `R` Chain Tempest | 0–3 charges (Mythic 0–4), reset after 10s out of combat; full-charge 120° Arcing Cleave 4.0b +3.0 (Mythic 4.5b/+3.5); `R` 9s/8s 2t 10b Chain Tempest 3.0 + 1.5/charge on 3 targets (Mythic 4), 60% chain falloff, no Slowness/lock; whiff refunds cooldown; Mythic 3s Afterstorm free recast at 50%; **no Grim setback** |
+| 2 | **Phantom Blade** | rear or timed post-`R` hit; `R` Shadow Blink; kill a mob; recast `R` for Snapback | Shadow Strike +3.5 (Mythic +4.0) from behind or within 1.5s after Blink; `R` 8s/7s 4t Blink lands behind target (9b/6.5b; Mythic 10.0b/7.5b); 4s Snapback, 0.1s recast; kill grants **2.5s Speed I + 40% cooldown refund** (Mythic 3.5s/60%, 2.5s floor) — **not invisibility**; Mythic adds 0.3s Judgement Slash 4.0 AP + 3s Cut Scar 1.0 AP; **no setback / no wall tunnel** |
+| 3 | **Blackhand** (`bloodfang_mace`) | 3 full-charge hits; `R` Molten Vault → Seismic Slam | 3 hits (3 Mythic) light Cinder 0.3s fuse blasting 4.0/4.5 within 2.8b/3.2b (shield-blockable); `R` 13s/11s 5t telegraph Vault leaps 8b (3b headroom) → 4.5b/5.0b slam for 4.0/5.0 (1.8b vertical envelope), facing shield halves, low ceiling refunds Vault, Zephyr Updraft cancels for 50%; 7b fireless Fissure; Mythic adds Slag Pool + ring Fissure; **no setback** |
+| 4 | **Soulreaper Bow** | full-draw shots; mark a second target; `R` Soul Piercer | Full-draw (≥85%) applies 1 Soul Mark 6s/8s (Mythic adds 1.5s Glow/2s Wither); 2nd mark detonates 2.5/3.5 AP and bounces 1.25/1.75 within 5b, cross-archer 50%; close attackers ≤4.5b trigger 12s Soul Repulse (1.0); `R` 14s/12s 6t windup Soul Piercer 28b/34b for 5.0/6.0 + 2.0/2.5 per mark, 0.55× per wall (max 2), obsidian stops, facing shield blocks 60%, wallbang splash 2.5/3.0; Mythic adds 4s Licht Regen (3 piercing arrows); bow uses `bow_two_handed_heavy` |
+| 5 | **Dawnbreaker** | hit undead/boss; every 3rd hit; `R` Sunspire then right-click recall; 3 enemy hits | Smite +4.0 vs undead/boss; every 3rd hit Radiant Strike adds +2.5 in the swing + 2.5 burst in 2.5b and heals lowest injured ally 4.0 (self 1.5 if solo); `R` 18s 6t windup plants 8s 4.5b Sunspire (cleanses allies; allies +2 dmg/+1 armor, bearer +1 armor; enemies Slowness II + Glowing + Sunburn 1/2/3 per second); right-click recall 35% refund + 3s Speed I; 3 enemy hits in 60t shatter it and add 4s Broken Oath |
+| 6 | **Whisperwind** | build Tailwind; `R` throw Javelin, `R` again to zip | Tailwind 0–3 (+0.6 dmg/+3% speed each, cap +9%); `R` 10s 3t windup 18b Javelin pins entity 2s / terrain 2.5s; zip uses 1-block step-assist, 3.5 armor-piercing impale + 35% refund (20% combat terrain), whiff floors cooldown at 3s; ≥4.0 damage/cobweb/Slowness II interrupts; Better Combat reach +0.55b; **no wall tunnel / no setback** |
+| 7 | **Blight Scythe** | tip hits; hit <25% HP target; `R` Reaping Boomerang and catch it | ≥2.0b tip hits add +1.5 and apply Blight (max 3); Execute below 25% HP (+4%/stack) 2.5/3.5/4.5/5.5 (7.0 boss cap, 1.5s ICD); `R` 10s 4t windup boomerang 2.5 out (9t) / 1.0 apex / accelerating 3.5 AP return applying Wither/Blight; return heals 1.5 + 0.75 per extra target (cap 4.0); catch within 1.6b refunds 25%; R at apex recalls early; cannot swing while in flight |
+| 8 | **Mythic variants** | give each of the 4 | Only Arcanite, Phantom Blade, Blackhand and Soulreaper Bow have 1-of-1 Mythic variants; gilded 3D model + enhanced stats/Mythic perk listed above; **not** available for Dawnbreaker/Whisperwind/Blight Scythe |
+| 9 | **Better Combat swings** | full-charge swing every weapon | `two_handed: true` enforced for all 7 combat weapons; correct animation per preset (`double_axe`, `katana`, `hammer`, `claymore`, `spear`, `scythe`, `bow_two_handed_heavy`); **0** `Failed to resolve weapon attributes` lines in `c1.log`, `c2.log`, server log |
+| 10 | **GrimAC** | `/grim verbose`, `/grim alerts`; check log; spam all abilities | **0 false setbacks / kicks** for relic movement + teleport bursts; live checks/alerts keep running (persistent `/grim history` is unavailable with `database.enabled: false`; server-name tag `PESU-MC-S4`); review logs/Ledger |
+| 11 | **Waystones lock — event** | start any event (`/relics start blood_moon`), use a waystone/sharestone/portstone/warp plate | action bar `[Relicbound] Waystones are locked during <event>.`; travel blocked |
 | 12 | **Waystones lock — combat** | start Bounty Hunt, take PvP damage, try to warp | lock message shows `PvP combat (Ns)`; travel blocked until tag expires |
 | 13 | **Traveler's Backpack anti-dupe** | relic in worn backpack → place backpack → put a shulker inside → relog → re-give the same relic | loadout limit (1 combat + 1 utility) enforced; UID/ULID dedupe removes the duplicate; no extra relic appears |
-| 14 | **Structure Hunt** | `/relic start structure_hunt` | boss bar names a real installed structure/biome from the config lists; reaching it completes the event |
+| 14 | **Structure Hunt** | `/relics start structure_hunt` | boss bar names a real installed structure/biome from the config lists (16 structures / 11 biomes); reaching it completes the event |
 | 15 | **Loot chest injection** | see §8 (fast path) and open real modded chests | `relicbound:relic_shard` drops at the configured chance/stack range |
 | 16 | **TPS** | `/spark tps` during ability spam | **> 19.5** TPS |
 | 17 | **Spark profile** | `/spark profiler start`, spam 60 s, `/spark profiler stop` | profile URL/file saved |
 | 18 | **Client errors** | grep `c1.log`, `c2.log` | **0** `ERROR` / exception |
+| 19 | **Utility relics** (recommended) | Forgeheart tree/ore; Zephyr Boots dash/`Shift+R` Updraft; Scepter build GUI | Forgeheart fells ≤32 logs / auto-smelts ores (sneak mines normally, 10% slower); Zephyr Speed I/no fall damage/double-jump dash/Updraft, Mace smash ×0.75, cancels armed Vault 50%; Scepter opens radial build GUI, exempt from 1C+1U, soulbound |
 
-### Relic ability controls reference
+### Relic ability controls reference (current shipped rules)
 
-| Relic | Ability 1 (passive/on-hit) | Ability 2 (`R`) |
-|-------|---------------------------|-----------------|
-| Arcanite Reaper | 3rd-hit Arcane Crescent Wave | Chain Tempest (4 targets) |
-| Phantom Blade | kill → invis + 50 % blink reset | Shadow Blink behind target |
-| Blackhand | 3-hit Cinder explosion | launch → Seismic Crater Slam + Fissure |
-| Soulreaper Bow | arrows Soul Mark + ricochet | Piercing Soul Beam (detonates Marks) |
-| Dawnbreaker | +5 vs undead/bosses, 4th-hit wave | Plant Sanctuary Sword |
-| Whisperwind | momentum wind damage | throw Javelin → `R` again to zip |
-| Blight Scythe | execute < 25 % HP | spinning Reaping Boomerang |
-| Zephyr Boots | Speed I, no fall damage, double-jump dash | Updraft (`Shift+R` or `R`) |
+All seven combat weapons are **Two-Handed (no offhand)** and enforce
+`two_handed: true` in their Better Combat weapon attributes. Melee passives need
+a full-charge swing (**≥85%**) and share an **8-tick per-attacker gate**; `R`
+is Ability 2. Ability values below are the shipped `relics.json` defaults
+(reloadable with `/relics reload`).
+
+| Relic | Role / Better Combat preset | Passive / Ability 1 | `R` — Ability 2 | Mythic difference |
+| ----- | --------------------------- | ------------------- | --------------- | ----------------- |
+| **Arcanite Reaper** (`stormcaller_axe`) | Combat, Two-Handed, `double_axe` +0.15b | Storm Charge 0–3 (melee hits add 1; resets after 10s out of combat). At full charge, 120° Arcing Cleave 4.0b adds +3.0 in the swing. | **9s:** 2t Chain Tempest, 10b cone, 3.0 + 1.5/charge, up to 3 targets, 60% chain falloff, no Slowness/lock; whiff refunds full cooldown. | Charges 0–4; Cleave 4.5b +3.5; 8s Tempest up to 4 targets; 3s Afterstorm free recast at 50% damage. |
+| **Phantom Blade** (`phantom_blade`) | Combat, Two-Handed, `katana` +0.05b | Rear hits or hits within 1.5s after Blink deal +3.5 Shadow Strike. | **8s:** 4t Shadow Blink behind target (9b target / 6.5b forward), 4s Snapback (0.1s recast). Kill grants 2.5s Speed I + 40% cooldown refund (2.5s floor). Hostile Sunspire refuses Blink (+2s penalty). | Strike +4.0; 7s Blink 10.0b/7.5b; kill 3.5s Speed I + 60% refund; adds 0.3s Judgement Slash 4.0 AP and 3s Cut Scar 1.0 AP. |
+| **Blackhand** (`bloodfang_mace`) | Combat, Two-Handed, `hammer` +0.12b | Every 3 full-charge hits light Cinder: 0.3s fuse blasts 4.0 in 2.8b (shield-blockable). | **13s:** 5t Molten Vault, 8b leap (3b headroom) → 4.5b Seismic Slam for 4.0 (1.8b vertical envelope), plus 7b fireless slowing Fissure. Facing shield halves slam; low ceilings refund Vault; Zephyr Updraft cancels for a 50% refund; no fire. | Cinder 4.5 in 3.2b + Slag Pool; 11s Vault; slam 5.0 in 5.0b + ring Fissure. |
+| **Soulreaper Bow** (`soulreaper_bow`) | Combat, Two-Handed bow, `bow_two_handed_heavy` (inherited reach) | Full-draw (≥85%) applies 1 Soul Mark for 6s. 2nd mark detonates for 2.5 AP and bounces 1.25 within 5b (cross-archer 50%). Close attackers ≤4.5b trigger 12s Soul Repulse (1.0). | **14s:** 6t windup Soul Piercer beam 28b, 5.0 + 2.0 per mark, 0.55× per wall (max 2), obsidian stops it, shields block 60%, wallbang splash 2.5 in 2.5b. May cast `R` from offhand when main hand is not another reworked combat relic. | Marks 8s (1.5s Glow/2s Wither); detonate 3.5 AP, bounce 1.75; 12s Piercer 34b for 6.0 + 2.5/mark, wallbang 3.0; adds 4s Licht Regen (3 piercing arrows). |
+| **Dawnbreaker** (`dawnbreaker`) | Combat, Two-Handed, `claymore` +0.25b | Smite +4.0 vs undead/bosses. Every 3rd hit Radiant Strike: +2.5 in the swing and 2.5 burst in 2.5b, healing lowest injured ally 4.0 (self 1.5 if solo). | **18s:** 6t windup plants 8s 4.5b Sunspire; entry cleanses allies and grants +2 dmg/+1 armor (+1 bearer armor); enemies get Slowness II + Glowing and ramping Sunburn 1/2/3 each second. Right-click recall 35% refund + 3s Speed I; 3 enemy hits in 60t shatter it and add 4s Broken Oath. | None (no Mythic variant). |
+| **Whisperwind** (`whisperwind`) | Combat, Two-Handed, `spear` +0.55b | Tailwind 0–3 stacks: +0.6 damage and +3% speed each (cap +9%). Taking ≥4.0 damage or cobweb/Slowness II interrupts an active zip. | **10s:** 3t windup Skyward Javelin 18b pins entities 2s / terrain 2.5s; `R` again zips with 1-block step-assist for 3.5 armor-piercing impale + 35% refund (20% combat terrain); whiffs floor cooldown at 3s. | None (no Mythic variant). |
+| **Blight Scythe** (`blight_scythe`) | Combat, Two-Handed, `scythe` +0.55b | Tip hits (≥2.0b eye-to-hitbox) add +1.5 and apply Blight (max 3). Execute below 25% HP (+4%/stack): 2.5/3.5/4.5/5.5 (7.0 boss cap, 1.5s ICD). | **10s:** 4t windup Reaping Boomerang — 2.5 outbound (9t), 1.0 apex, accelerating 3.5 AP return applying Wither/Blight. Return heals 1.5 + 0.75 per extra target (cap 4.0); catch within 1.6b refunds 25%; `R` at apex recalls early. Cannot swing while in flight. | None (no Mythic variant). |
+| **Forgeheart** (`forgeheart`) | Utility, not Two-Handed | Axe fells connected trees up to 32 logs (nearby leaves, 1 durability per extra log); pickaxe auto-smelts iron/copper/gold (Silk Touch respected, Fortune scales output); sneak mines normally; mines 10% slower than dedicated tools. | None (no `R` active). | None. |
+| **Zephyr Boots** (`zephyr_boots`) | Utility (worn boots) | Speed I, full fall-damage immunity, double-jump Wind Dash (15s); while worn, vanilla Mace smash bonus is ×0.75. | **12s:** `Shift+R` or `R` Updraft (works while holding a combat relic main-hand); cancels an armed Blackhand Vault for a 50% refund. Shares 1.5s displacement lockout. | None. |
+| **Architect's Scepter** (`architects_scepter`) | Builder Tool — exempt from 1C+1U limit | Free **Chapter 1 — Nether Pioneer** reward (ignores the relic grace period), soulbound on death, rebuyable if lost. Right-click builds; middle-click picks block; ghost preview; undo/redo with block-entity NBT refund and material pull from inventory/offhand. | **`R`:** opens the radial build GUI — Plane/Wall/Line/Pillar/Cube/Fill, sizes 1/3/5/7, Place/Replace/Erase; 64-block action cap (512 fill), 8b reach. | None. |
 
 ---
 
@@ -288,7 +310,7 @@ it differs.
 table when the server loads loot tables; `/loot` therefore rolls the **already
 modified** table. This avoids having to find a specific modded structure in a
 fresh world. `loot.json` is read at boot (`RelicLootConfig.init()`), so restart
-the server after editing it — `/relic reload` only reloads relic tuning.
+the server after editing it — `/relics reload` only reloads relic tuning.
 
 ```text
 # 1. Make the default table deterministic for the test (chance = 1.0)
@@ -322,12 +344,12 @@ mismatch to report.
 
 ## 9. Structure Hunt specifics
 
-`/relic start structure_hunt` picks one id from
+`/relics start structure_hunt` picks one id from
 `structureHuntStructureIds`, then falls back to `structureHuntBiomeIds`, only
 using ids present in the live registry. Verify:
 
 - The boss bar / broadcast names a structure or biome that exists in your pack.
-- `/relic tp` takes you to the event anchor when the event has a location.
+- `/relics tp` takes you to the event anchor when the event has a location.
 - Completing the objective (reaching the structure / biome) ends the event and
   awards the high-stakes loot.
 
@@ -355,12 +377,15 @@ origin — that is the signal that a mod is absent or an id is wrong.
 | `mod add modpack` rejects the local `.mrpack` | HeadlessMC local-pack support is not guaranteed | Unpack with Prism (§6), or install the curated minimum + copy the Relicbound jar, and record the reduced-set deviation |
 | `Failed to resolve weapon attributes for: …` | A `parent` id is missing/typo'd, or the item id has no file | Compare against Better Combat's presets; our 11 files currently resolve (see W2D report) |
 | Waystones hook warning on boot | Waystones optional teleport-event hook unavailable | Keep the jar in `server/mods/`; the right-click/block guard still works |
-| `SQLite JDBC driver missing` / `no v2 routes` | Expected with the shipped GrimAC `database.yml` | Live checks still run; `/grim history` is unavailable |
+| `SQLite JDBC driver missing` / `no v2 routes` | Expected with the shipped GrimAC `database.yml` (`database.enabled: false`, `server-name: PESU-MC-S4`) | Live checks/alerts still run; persistent `/grim history` is unavailable — use live `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger |
 | Clients kicked for mod mismatch | Client set ≠ `dist` pack | Reimport the exact `.mrpack`; do not hand-add mods |
 | macOS: natives / `UnsatisfiedLinkError` | x86 JVM under Rosetta, or `-lwjgl` native mismatch | Use an arm64 JDK 25 and retry without `-lwjgl` |
 | macOS: "cannot be opened because the developer cannot be verified" | Gatekeeper quarantine | `xattr -dr com.apple.quarantine <path>` |
 
 > The public S4 launch runs **Mode B** (`online-mode=false` + EasyAuth + whitelist), so
-> offline/cracked clients are supported in production. The strict client-mod allowlist
-> still applies; see `docs/LAUNCH_CHECKLIST.md` and `server/config/EasyAuth/README.md`.
+> offline/cracked clients are supported in production. The **Option A** client-mod check
+> still applies (`strictWhitelistMode=false` intentionally kept because students may add
+> client mods; `requireCoreJarIntegrity=true` with the 5 core mods + pinned JAR hashes,
+> always-on `blockedModIds`, plus EasyAuth/whitelist/GrimAC/Ledger); see
+> `docs/LAUNCH_CHECKLIST.md` and `server/config/EasyAuth/README.md`.
 > For a premium-only test server you can still use `online-mode=true`.

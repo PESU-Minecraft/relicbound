@@ -391,7 +391,10 @@ public final class RelicWeaponContext {
         return type == RelicType.STORMCALLER_AXE
                 || type == RelicType.PHANTOM_BLADE
                 || type == RelicType.BLOODFANG_MACE
-                || type == RelicType.SOULREAPER_BOW;
+                || type == RelicType.SOULREAPER_BOW
+                || type == RelicType.DAWNBREAKER
+                || type == RelicType.WHISPERWIND
+                || type == RelicType.BLIGHT_SCYTHE;
     }
 
     public boolean hasOffhandBlockingTwoHanded(ServerPlayer sp, RelicType mainType) {

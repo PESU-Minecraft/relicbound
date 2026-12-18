@@ -14,8 +14,11 @@ island. `/relics` is the canonical command; the older **`/relic`** command remai
 
 ## 1. Join in 3 minutes
 
-- Install **Java 25** and the exact **`PESU-MC-S4-26.2.mrpack`** from the organizers. Do **not**
-  add, remove or update mods.
+- Install **Java 25** and the exact **`PESU-MC-S4-26.2.mrpack`** from the organizers. Keep the
+  core mods (`relicbound`, `bettercombat`, `xaerominimap`, `xaeroworldmap`,
+  `openpartiesandclaims`) exact — do **not** add, remove or update them. The server runs
+  **Option A**: extra non-core client mods are audit-logged rather than auto-kicked, while
+  cheats/blocked mods and core-JAR tampering are rejected.
 - **SKLauncher:** sign in with your exact whitelisted username → Modpacks → Import the `.mrpack`
   → select Java 25 → launch. **Prism / Modrinth App:** add an offline account with your
   whitelisted name, import the `.mrpack`, set Java 25 and 6–8 GB RAM.
@@ -29,7 +32,7 @@ island. `/relics` is the canonical command; the older **`/relic`** command remai
 - Join the server, then authenticate (Mode B allows cracked/SKLauncher accounts):
 
   ```text
-  First join:  /register <password> <password>     (6+ characters)
+  First join:  /register <password> <password>     (8+ characters)
   Later join:  /login <password>
   Shared PC:   /logout
   ```
@@ -68,18 +71,23 @@ spam-clicking does not stack them. Press **`R`** for Ability 2.
 | --- | --- |
 | **Forgeheart** (Utility) | Axe fells connected trees (up to 32 logs); pickaxe auto-smelts iron/copper/gold (Silk Touch respected, Fortune scales output). Hold sneak to mine normally; counts as your Utility slot and mines 10% slower. |
 | **Zephyr Boots** (Utility) | Speed I, no fall damage, double-jump Wind Dash, and **`Shift + R`** (or `R`) Updraft. Updraft cancels an armed Blackhand Vault for a 50% refund. While worn, vanilla Mace smash bonus is reduced to **75%** (0.75×). |
-| **Architect's Scepter** (Tool) | Free **Chapter 1 completion** reward, rebuyable if lost, **exempt from the 1C+1U limit**, soulbound on death. **`R`** opens the build GUI (Plane/Wall/Line/Pillar/Cube/Fill, sizes 1–7, Place/Replace/Erase), with ghost preview, undo/redo and material pull from inventory/offhand. |
+| **Architect's Scepter** (Tool) | Free **Chapter 1 — Nether Pioneer** reward (always available; ignores the relic grace period), rebuyable if lost, **exempt from the 1C+1U limit**, soulbound on death. **`R`** opens the build GUI (Plane/Wall/Line/Pillar/Cube/Fill, sizes 1–7, Place/Replace/Erase), with ghost preview, undo/redo and material pull from inventory/offhand. |
 
 - **Personal vs Mythic:** base relics are personal (everyone can earn one); **MYTHIC** variants
   are **1-of-1 server-unique** and drop from Mythic Bosses or the Grand Tournament. Relics have a
-  **72-hour** season-start grace period, and Mythic relics return to the pool after **10 days** of
-  owner inactivity.
+  **72-hour** season-start grace period that gates both `/relics craft` and `/relics choose`;
+  Relic Tokens earned early can be saved and redeemed once relics unlock. The **Architect's
+  Scepter** is always available via **Chapter 1 — Nether Pioneer** (quest reward; does not wait
+  for the grace period). **Mythic 10-day reclaim rule:** carry your Mythic or open its chest at
+  least once every **10 days**; the server sends a login reminder starting **Day 7** before an
+  inactive Mythic returns to the Mythic pool.
 - **Anvil Easter eggs:** Anvil-renaming a relic hides secret cosmetic Easter eggs — experiment
   if you find an anvil. The real names and mechanics stay in **`/relics info <relic_id>`**.
 - **Shards & Tokens:** earn Relic Shards from Lootr/modded structure chests and events, and Relic
   Tokens from boss/event/tournament rewards. `/relics` shows the codex; `/relics craft <relic>`
   spends **10 Shards**; `/relics choose <relic>` spends a Token; `/relics craft totem` makes a
-  Boss Summon Totem for **8 Shards**.
+  Boss Summon Totem for **8 Shards**. Both `/relics craft` and `/relics choose` wait for the
+  **72-hour** grace period to end; save early Tokens and redeem them once relics unlock.
 - **Quest Book:** press **`J`** or `/quests` for the Guide, Chapter, Eyes, Boss, End and rotating
   Daily quests (3-day and 7-day streak rewards). Locked End-eye hints can be revealed for **1
   Relic Shard** with the **Hint** button or `/quests unlockhint <eye_id>`.
@@ -120,6 +128,9 @@ spam-clicking does not stack them. Press **`R`** for Ability 2.
 /duel                        Safe practice duels menu
 ```
 
+> **Structure Hunt tip:** use an **Explorer's Compass** to track structures or a
+> **Nature's Compass** to track biomes, then follow it to the announced target.
+
 ### Your Mods & Tools
 
 | Mod | What it does / how to use it |
@@ -153,9 +164,11 @@ markers still show through OPAC location sharing.
 
 ## 4. Duels, parties, parkour and tournaments
 
-- **Practice duels:** **`/duel`** opens the menu; `/duel <player> [kit]` challenges someone
-  (first to 2 round wins); `/duel spectate [player]` or `/spec [player]` watches; `/queue` joins
-  open queues. Use `/party` or **`Home`** (OPAC party screen) for parties; party AoE is ally-safe.
+- **Practice duels:** **`/duel`** opens the menu; `/duel <player> [kit]` challenges someone and
+  defaults to **1 round** (Bo1). Sumo is always **Best-of-3**, and you can toggle **Bo3** in the
+  `/duel` GUI for other kits. `/duel spectate [player]` or `/spec [player]` watches; `/queue`
+  joins open queues. Use `/party` or **`Home`** (OPAC party screen) for parties; party AoE is
+  ally-safe.
 - **Kit editor:** `/kit list`, `/kit edit <kit>`, `/kit save`, `/kit cancel` (or `/kit reset`),
   `/kit reset [kit]`. Editing happens in an isolated void chamber; `/kit save` only rearranges
   the kit's original items.
@@ -191,19 +204,34 @@ when no event is running to start a raid on demand.
    **4.5-block ground hazard blast** with a **20-tick warning ring** first — step out before it
    detonates.
 
-Bosses are tracked for **MVP**: the top damage dealer is announced and credited, the killer and
-assisters (≥10% max HP) earn Shards/Diamonds/quest credit, and boss kills/MVPs feed
-**`/relics leaderboard`**. Mythic bosses have a 5-minute warning boss bar; skip it as staff only.
+**Boss Raid rewards:** the **#1 damage contributor (MVP)** claims the primary loot and the
+**1-of-1 Mythic roll**; the **killing blow** earns a separate bonus + kill credit, so there is
+no kill-stealing — keep dealing damage and helping. Assisters (≥10% max HP) also earn
+rewards/quest credit, and boss kills/MVPs feed **`/relics leaderboard`**. Mythic bosses have a
+5-minute warning boss bar; skip it as staff only.
+
+**King of the Hill (KOTH):** stand in the hill ring with allies to capture it. Ring sharing
+works with **OPAC parties**, **OPAC mutual allies**, **`/party`** groups, and **vanilla
+scoreboard teams** — a ring held by any of these groups counts as uncontested and shares
+capture progress.
+
+**World border:** the initial border is **20,000 blocks across** (`worldborder set 20000`,
+±10,000 blocks from spawn). Staff pre-generate the central launch hub (roughly a
+2,500–3,500-block radius around spawn) before opening, so terrain farther out inside the
+full ±10,000 border generates on demand. All duel sky-arena slots fit comfortably inside
+this border.
 
 ---
 
 ## 6. Fair play and troubleshooting
 
-- Use the exact pack; no added/removed/updated mods, cheats, macros, X-Ray, Freecam or exploits.
+- Use the official pack and keep the core mods exact; no cheats, macros, X-Ray, Freecam or exploits. Extra non-core client mods are audit-logged under Option A.
 - PvP only in duels, tournaments or staff-announced zones; no griefing, spawn trapping or
   harassment. Mode B uses whitelist + EasyAuth `/register`/`/login` (run `/logout` on shared PCs).
-- `Mod not in server whitelist` / `Modified or unapproved mod JAR` → delete the instance and
-  reimport the official `.mrpack` (or rebuild the Lunar mods folder from the client zip).
+- `Missing required mod`, `Modified core JAR`, or a blocked-mod kick → delete the instance and
+  reimport the official `.mrpack` (or rebuild the Lunar mods folder from the client zip). Extra
+  non-core mods may show a `[ModCheck] AUDIT` notice in staff chat; the exact pack is recommended
+  for support.
 - Stuck on login → disable VPN, reconnect and `/login` promptly. Kicked for movement? Reconnect
   and tell staff if you were not cheating; campus Wi-Fi jitter can flag.
 
@@ -213,7 +241,7 @@ assisters (≥10% max HP) earn Shards/Diamonds/quest credit, and boss kills/MVPs
 | --- | --- |
 | Quest Book does not open with `J` | Press `J` or run `/quests`; check **Controls → Open Quest Book** if another mod grabbed the key, and reimport the official pack if the client mods are modified. |
 | Relic ability does nothing | Hold the relic in your main hand (two-handed weapons need an empty offhand), use a **full-charge swing (≥85%)**, check cooldown/HUD, keep within **1 Combat + 1 Utility** and run `/relics info <relic_id>`. |
-| Lost the Architect's Scepter | It is **soulbound on death** and returns automatically after respawn; if you dropped or traded it, rebuy it with 10 Shards or a Token. |
+| Lost the Architect's Scepter | It is **soulbound on death** and returns automatically after respawn; if you dropped or traded it, rebuy it with 10 Shards or a Token, or complete Chapter 1 — Nether Pioneer. |
 | Crash, stutter or low FPS | Select **Java 25**, give the instance **6–8 GB RAM**, keep the laptop defaults (8 render / 6 simulation / 60 FPS), disable Fresh Animations/shaders, and do not add core mods. |
 | Xaero map shows no radar or cave map | Expected: **Fair-Play mode** hides global radar/cave maps. Party and mutual-ally markers appear only through OPAC location sharing; press `M` for the World Map. |
 

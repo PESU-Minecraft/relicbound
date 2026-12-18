@@ -9,7 +9,8 @@
 			"com.relicbound.gametest.RelicGameTest",
 			"com.relicbound.gametest.DuelAndPvpPlaytestGameTest",
 			"com.relicbound.gametest.RelicboundSystemsPlaytestGameTest",
-			"com.relicbound.gametest.WeaponEcosystemPlaytestGameTest"
+			"com.relicbound.gametest.WeaponEcosystemPlaytestGameTest",
+			"com.relicbound.gametest.MythicChestRefreshGameTest"
 		]
 	},
 	"depends": {

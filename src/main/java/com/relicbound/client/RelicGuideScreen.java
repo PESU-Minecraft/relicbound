@@ -533,7 +533,12 @@ public class RelicGuideScreen extends Screen {
         cards.add(new CardData("\u25B8 LOADOUT", null, 0xFFE8C565, List.of(
                 "1 Combat Relic + 1 Utility Relic max.",
                 "Architect's Scepter is a free tool slot and does not count toward the loadout limit.",
-                "No Ender Chests. Mythic relics are 1-of-1, stealable in PvP, and reclaimable after 4 days of inactivity."
+                "No Ender Chests. Mythic relics are 1-of-1, stealable in PvP, and reclaimable after 10 days unseen (carry it or open its chest to keep it active)."
+        )));
+        cards.add(new CardData("\u25B8 WORLD & EVENTS", null, 0xFFC9973C, List.of(
+                "Boss Raids: the top-DPS MVP claims the primary loot and Mythic rewards.",
+                "KOTH: OPAC / party allies can share capture progress on the pad.",
+                "Relic grace: 72h grace applies to crafting and Relic Token redemption."
         )));
         cards.add(new CardData("\u25B8 CODEX", null, 0xFFC9973C, List.of(
                 "Select any relic on the left to inspect its passive, active, cooldown and exact mechanics.",

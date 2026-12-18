@@ -30,10 +30,11 @@ EasyAuth writes its config on first start:
 
 The S4 bundle ships `main.conf` and `extended.conf` as partial pre-boot overlays
 (`session-timeout=0`, `max-login-tries=5`, `kick-timeout=120`,
-`reset-login-attempts-timeout=120`, `min-password-length=6`,
-`hide-player-coords=false`, `allowed-custom-packets=["relicbound:mod_check"]`, and a
-NAT-safe `ip-limit` block). EasyAuth fills any missing keys from its own defaults. Do not
-commit player databases; let the first boot create them, then edit the generated files.
+`reset-login-attempts-timeout=120`, `min-password-length=8` (minimum 8
+characters), `hide-player-coords=false`,
+`allowed-custom-packets=["relicbound:mod_check"]`, and a NAT-safe `ip-limit`
+block). EasyAuth fills any missing keys from its own defaults. Do not commit
+player databases; let the first boot create them, then edit the generated files.
 
 Every key in the shipped template was checked against EasyAuth `3.5.2` before writing:
 
@@ -72,9 +73,11 @@ re-verify the column (or run `/easyauth setspawn` in-game before enabling the fl
 
 Also keep `teleportation-timeout-ms = 500` (not the old 20 ms) so the first
 movement/teleport-confirm round-trip is not re-teleported on almost every packet, and
-`session-timeout = 0` (disables persistent auto-login sessions, so players run `/login` each
-join and `/logout` on shared or lab PCs). `kick-timeout = 120` covers the 90-second Relicbound ModCheck window and
-`max-concurrent-sessions-per-ip = 60` leaves headroom above `max-players=50` on campus NAT.
+`session-timeout = 0` — this expires sessions immediately (it does **not** mean "never
+expire") and disables persistent auto-login across reconnects, so players must run `/login`
+on every join and `/logout` on shared or lab PCs. `kick-timeout = 120` covers the 150-second
+Relicbound ModCheck window and `max-concurrent-sessions-per-ip = 110` leaves headroom above
+`max-players=100` on campus NAT.
 
 ## Deployment modes (choose one deliberately)
 
@@ -106,6 +109,11 @@ enforce-whitelist=true
 * Keep **both** `white-list=true` and `enforce-whitelist=true`; curate the whitelist by
   username because there is no Mojang UUID check. The whitelist is the only admission
   gate, so add every student before launch.
+* **Account-squatting mitigation:** because there is no Mojang UUID check, anyone could
+  join with a whitelisted username that has not yet run `/register` and claim it with their
+  own password. Coordinate whitelist onboarding and verify each student's IGN via Discord
+  before adding them (or run a supervised pre-registration window), so another student
+  cannot squat an unregistered whitelisted username with `/register`.
 * Harden `config/EasyAuth/main.conf` (password rules, session persistence, login timeout)
   and back up the EasyAuth SQLite database (`EasyAuth/easyauth.db`) plus LuckPerms storage
   (`mods/luckperms/`) together with the world.
@@ -134,7 +142,8 @@ Apply in this order; every item is verifiable from the shipped config or a conso
 - [ ] `main.conf`: `premium-auto-login=false`, `offline-by-default=false`,
       `session-timeout=0`, `max-login-tries=5`, `kick-timeout=120`,
       `reset-login-attempts-timeout=120`.
-- [ ] `extended.conf`: `min-password-length=6`, `max-password-length=-1`,
+- [ ] `extended.conf`: `min-password-length=8` (minimum 8 characters),
+      `max-password-length=-1`,
       `allow-case-insensitive-username=false`,
       `prevent-offline-players-with-online-usernames=true`,
       `check-offline-players-with-online-usernames=true`.
@@ -143,10 +152,12 @@ Apply in this order; every item is verifiable from the shipped config or a conso
 - [ ] `extended.conf`: `teleportation-timeout-ms=500`, `player-invulnerable=true`,
       `player-ignored=true`, `hide-inventory=true`.
 - [ ] `ip-limit` reviewed for the venue's NAT. Shipped values (`enabled=true`,
-      `max-accounts-per-ip=100`, `block-excess-registration=true`,
-      `max-concurrent-sessions-per-ip=60`) are a flood guard for campus/hostel Wi-Fi
-      where many students share one egress IP. If launch-day registrations exceed the
-      cap, raise it or set `enabled=false`; do not lower it to 2-3 on a NAT network.
+      `max-accounts-per-ip=250`, `block-excess-registration=true`,
+      `max-concurrent-sessions-per-ip=110`) are a flood guard for a 100-player
+      campus/hostel server where many students share one egress IP
+      (`max-players=100`, so 110 leaves headroom above a fully packed NAT). If launch-day
+      registrations exceed the cap, raise it or set `enabled=false`; do not lower it to
+      2-3 on a NAT network.
       Note `exempt-online-players` only applies when `premium-auto-login = true` (it has
       no effect in Mode B).
 - [ ] `hide-player-coords=false` until `world-spawn` is re-verified in this world (or
@@ -154,9 +165,9 @@ Apply in this order; every item is verifiable from the shipped config or a conso
 - [ ] The EasyAuth SQLite DB (`EasyAuth/easyauth.db` at the server root) and LuckPerms
       storage (`mods/luckperms/luckperms-h2-v2.mv.db`) are included in `server/backup.sh`
       and any off-host backup/restore. Never commit either to git.
-- [ ] First-run test with a fresh cracked client: join → `/register pass pass` →
-      disconnect → rejoin → `/login pass`; then try a wrong password 6× and confirm the
-      120-second kick (and test `/logout` on a shared PC).
+- [ ] First-run test with a fresh cracked client: join → `/register passphrase passphrase` →
+      disconnect → rejoin → `/login passphrase`; then enter 5 wrong passwords and confirm the
+      120-second kick triggers on the next attempt (and test `/logout` on a shared PC).
 - [ ] Do not run `/easyauth` admin commands (`markAsOnline`, `markAsOffline`, `clearUuid`)
       to bypass the password gate in production; they are rescue tools only.
 

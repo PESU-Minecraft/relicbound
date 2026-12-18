@@ -52,487 +52,13 @@ import java.util.UUID;
 
 public class RelicboundCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        // /relic
-        dispatcher.register(Commands.literal("relic")
-                .executes(RelicboundCommands::relicGuide)
-                .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
-                .then(testRangeSubcommand())
-                .then(Commands.literal("welcome").executes(RelicboundCommands::relicWelcome))
-                .then(relicInfoSubcommand())
-                .then(Commands.literal("leaderboard")
-                        .executes(ctx -> showLeaderboard(ctx, "all"))
-                        .then(Commands.argument("board", StringArgumentType.word())
-                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                        new String[]{"all", "parkour", "duels", "bosses", "tournaments", "quests"},
-                                        builder))
-                                .executes(ctx -> showLeaderboard(ctx,
-                                        StringArgumentType.getString(ctx, "board")))))
-                .then(Commands.literal("title")
-                        .executes(ctx -> showTitles(ctx, ctx.getSource().getPlayerOrException()))
-                        .then(Commands.argument("player", EntityArgument.player())
-                                .executes(ctx -> showTitles(ctx, EntityArgument.getPlayer(ctx, "player")))))
-                .then(Commands.literal("status").executes(ctx -> {
-                    var server = ctx.getSource().getServer();
-                    var active = RelicboundMod.EVENTS.getActiveEvent();
-                    long remTicks = RelicboundMod.EVENTS.getTicksUntilNextEvent(server);
-                    long graceMins = RelicboundMod.STATE.remainingGraceMinutes(RelicboundMod.CONFIG);
-                    ctx.getSource().sendSuccess(() -> Component.literal(
-                            "[Relicbound] Active: " + active.name()
-                                    + " | Next auto-event: " + (remTicks >= 0 ? (remTicks / 1200) + "m" : "pending")
-                                    + " | Relics: " + (graceMins == 0 ? "UNLOCKED" : "unlock in " + graceMins + "m")
-                    ).withStyle(ChatFormatting.GOLD), false);
-                    return 1;
-                }))
-                .then(Commands.literal("reload")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> {
-                            RelicTuning.ReloadResult result = RelicTuning.reload();
-                            if (result.ok()) {
-                                ctx.getSource().sendSuccess(() -> Component.literal(
-                                                "[Relicbound] Relic tuning reloaded — " + result.valueCount()
-                                                        + " values from " + result.source())
-                                        .withStyle(ChatFormatting.GREEN), false);
-                                return 1;
-                            }
-                            ctx.getSource().sendFailure(Component.literal(
-                                    "[Relicbound] Relic tuning reload FAILED: " + result.error()
-                                            + " — keeping the previous values."));
-                            return 0;
-                        }))
-                .then(Commands.literal("submit").executes(ctx -> {
-                    ServerPlayer p = ctx.getSource().getPlayerOrException();
-                    if (denyIfSessionItemBlocked(p)) return 0;
-                    return RelicboundMod.EVENTS.trySubmitScavenger(ctx.getSource().getServer(), p) ? 1 : 0;
-                }))
-                .then(Commands.literal("unlockrelics")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> {
-                            RelicboundMod.STATE.relicsForceUnlocked = true;
-                            RelicboundMod.STATE.save(ctx.getSource().getServer());
-                            ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Server Relics are now UNLOCKED!").withStyle(ChatFormatting.LIGHT_PURPLE), true);
-                            return 1;
-                        }))
-                .then(Commands.literal("stop")
-                        .executes(ctx -> {
-                            if (!hasGamemasterPermission(ctx.getSource())) {
-                                ServerPlayer sp = ctx.getSource().getPlayer();
-                                if (sp != null && RelicboundMod.TOURNAMENTS.isPreviewing(sp.getUUID())) {
-                                    RelicboundMod.TOURNAMENTS.cancelImmediate(ctx.getSource().getServer());
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                                    "[Relicbound] Left parkour preview — inventory restored.")
-                                            .withStyle(ChatFormatting.YELLOW), true);
-                                    return 1;
-                                }
-                                ctx.getSource().sendFailure(Component.literal(
-                                        "Only server operators can stop events or tournaments."));
-                                return 0;
-                            }
-                            RelicboundMod.EVENTS.finishCurrentEvent(ctx.getSource().getServer(), false);
-                            RelicboundMod.TOURNAMENTS.cancel(ctx.getSource().getServer());
-                            ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Stopped active event/tournament.").withStyle(ChatFormatting.YELLOW), true);
-                            return 1;
-                        }))
-                .then(Commands.literal("skip")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> {
-                            MinecraftServer server = ctx.getSource().getServer();
-                            if (RelicboundMod.EVENTS.skipWait(server)) {
-                                ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Skipped event countdown!").withStyle(ChatFormatting.GREEN), false);
-                                return 1;
-                            }
-                            if (RelicboundMod.TOURNAMENTS.skipSignup(server)) {
-                                ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Skipped tournament signup & teleported players!").withStyle(ChatFormatting.GREEN), false);
-                                return 1;
-                            }
-                            ctx.getSource().sendFailure(Component.literal("No countdown/signup active to skip."));
-                            return 0;
-                        }))
-                .then(Commands.literal("tp")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> {
-                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                            net.minecraft.core.BlockPos pos = RelicboundMod.EVENTS.getEventPos();
-                            if (pos == null && (RelicboundMod.TOURNAMENTS.isActive()
-                                    || RelicboundMod.TOURNAMENTS.hasPlacedArena())) {
-                                pos = RelicboundMod.TOURNAMENTS.getArenaOrigin();
-                            }
-                            if (pos == null) {
-                                ctx.getSource().sendFailure(Component.literal("No active event/tournament location to teleport to."));
-                                return 0;
-                            }
-                            net.minecraft.server.level.ServerLevel dest =
-                                    RelicboundMod.TOURNAMENTS.getArenaLevel(ctx.getSource().getServer());
-                            RelicboundMod.TOURNAMENTS.recordPreviewReturn(sp);
-                            dest.getChunkAt(pos);
-                            GrimExemption.grant(sp);
-                            sp.teleportTo(dest, pos.getX() + 0.5, pos.getY() + 2.0, pos.getZ() + 0.5, java.util.Set.of(),
-                                    RelicboundMod.TOURNAMENTS.getArenaSpawnYaw(), sp.getXRot(), false);
-                            sp.resetFallDistance();
-                            sp.sendSystemMessage(Component.literal("[Relicbound] Teleported to event at (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + ")!").withStyle(ChatFormatting.AQUA));
-                            return 1;
-                        }))
-                .then(Commands.literal("arena")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .then(Commands.argument("id", StringArgumentType.word())
-                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                        new String[]{"fire", "ice", "plains", "water"}, builder))
-                                .executes(ctx -> {
-                                    String id = StringArgumentType.getString(ctx, "id").toLowerCase();
-                                    boolean ok = RelicboundMod.TOURNAMENTS.placeArenaForPreview(
-                                            ctx.getSource().getServer(), "relicbound:pvp_arena/" + id);
-                                    if (!ok) {
-                                        ctx.getSource().sendFailure(Component.literal(
-                                                "Could not place arena (unknown id, or a tournament is already running). Try: fire, ice, plains, water"));
-                                        return 0;
-                                    }
-                                    ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "[Relicbound] Placed arena preview. Use /relic tp to inspect it, then /relic stop to clear it.")
-                                            .withStyle(ChatFormatting.AQUA), false);
-                                    return 1;
-                                })))
-                .then(parkourSubcommand())
-                .then(Commands.literal("selftest")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> {
-                            MinecraftServer server = ctx.getSource().getServer();
-                            List<String> results = new ArrayList<>();
-                            results.add(RelicboundMod.TOURNAMENTS.vaultSelfTest(server));
-                            results.addAll(RelicboundMod.TOURNAMENTS.structureSelfTest(server));
-                            results.add(JsonSaveQueue.selfTest(server.getWorldPath(
-                                            net.minecraft.world.level.storage.LevelResource.ROOT)
-                                    .resolve("data").resolve("relicbound_selftest.json")));
-                            results.add(RelicboundMod.modCheckSelfTest());
-                            results.add(BackpackSupport.selfTest());
-                            results.add(WaystoneGuard.selfTest());
-                            results.add(GrimExemption.selfTest());
-                            results.add(RelicboundMod.DUELS.selfTest());
-                            results.add(tournamentBracketSelfTest());
-                            List<ParkourCourse> parkourCourses = ParkourCourse.loadAll();
-                            boolean legacyParkourOk = false;
-                            if (RelicboundMod.CONFIG.parkourStructure != null
-                                    && !RelicboundMod.CONFIG.parkourStructure.isBlank()) {
-                                net.minecraft.resources.Identifier structureId =
-                                        net.minecraft.resources.Identifier.tryParse(
-                                                RelicboundMod.CONFIG.parkourStructure);
-                                legacyParkourOk = structureId != null
-                                        && server.getStructureManager().get(structureId).isPresent();
-                            }
-                            long preloadedCourses = parkourCourses.stream()
-                                    .filter(ParkourCourse::preloaded).count();
-                            boolean parkourDimLoaded = server.getLevel(
-                                    com.relicbound.tournament.TournamentManager.PARKOUR_DIMENSION) != null;
-                            boolean parkourCoursesOk = !parkourCourses.isEmpty() || legacyParkourOk;
-                            boolean parkourOk = parkourDimLoaded && parkourCoursesOk;
-                            results.add((parkourOk ? "PASS" : "FAIL")
-                                    + " parkour default (" + parkourCourses.size()
-                                    + " course(s) loaded, " + preloadedCourses + " preloaded, "
-                                    + "relicbound:parkour=" + (parkourDimLoaded ? "loaded" : "missing")
-                                    + ", useStructureParkour="
-                                    + RelicboundMod.CONFIG.useStructureParkour + ")");
-                            var relic = RelicboundMod.RELICS.createRelicStack(RelicType.DAWNBREAKER);
-                            String uid = RelicboundMod.RELICS.getRelicUid(relic);
-                            results.add((uid != null && !uid.isEmpty() ? "PASS" : "FAIL") + " relic instance UID");
-                            int questCount = RelicboundMod.QUESTS.questCount();
-                            results.add((questCount > 0 ? "PASS" : "FAIL")
-                                    + " quest book loaded (" + questCount + " quests)");
-                            // Tournament structureSelfTest emits SKIP for missing
-                            // mandatory infrastructure (parkour dimension / courses)
-                            // as well as optional-mod skips. Only "not installed"
-                            // lines are genuinely optional; everything else is a
-                            // hard failure for selftest purposes.
-                            for (int i = 0; i < results.size(); i++) {
-                                String r = results.get(i);
-                                if (r != null && r.startsWith("SKIP") && !r.contains("not installed")) {
-                                    results.set(i, "FAIL " + r.substring("SKIP".length()).trim());
-                                }
-                            }
-                            ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Self-test results:")
-                                    .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), false);
-                            for (String result : results) {
-                                ChatFormatting color = result.startsWith("PASS") ? ChatFormatting.GREEN
-                                        : result.startsWith("FAIL") ? ChatFormatting.RED
-                                        : ChatFormatting.YELLOW;
-                                ctx.getSource().sendSuccess(() -> Component.literal(" - " + result).withStyle(color), false);
-                            }
-                            long failures = results.stream().filter(r -> r.startsWith("FAIL")).count();
-                            long skipped = results.stream()
-                                    .filter(r -> r.startsWith("SKIP") && r.contains("not installed"))
-                                    .count();
-                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                            (failures == 0 ? "[Relicbound] Self-test PASSED" : "[Relicbound] Self-test FAILED (" + failures + ")")
-                                                    + (skipped > 0 ? " — " + skipped + " skipped (optional mod not installed)" : ""))
-                                    .withStyle(failures == 0 ? ChatFormatting.GREEN : ChatFormatting.RED), false);
-                            return failures == 0 ? 1 : 0;
-                        }))
-                .then(Commands.literal("testkit")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> {
-                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                            MinecraftServer server = ctx.getSource().getServer();
-                            net.minecraft.server.level.ServerLevel sl = (net.minecraft.server.level.ServerLevel) sp.level();
-                            // 1. Unlock relics immediately
-                            RelicboundMod.STATE.relicsForceUnlocked = true;
-                            RelicboundMod.STATE.save(server);
-                            // 2. Place a test chest with all 6 Relics + Shards + Stone Bricks + Arrows
-                            net.minecraft.core.BlockPos chestPos = sp.blockPosition().relative(sp.getDirection(), 2);
-                            sl.setBlock(chestPos, net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState(), 3);
-                            if (sl.getBlockEntity(chestPos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
-                                int slot = 0;
-                                for (RelicType rt : RelicType.values()) {
-                                    chest.setItem(slot++, RelicboundMod.RELICS.createRelicStack(rt));
-                                }
-                                chest.setItem(slot++, RelicboundMod.RELICS.createShardStack(16));
-                                chest.setItem(slot++, RelicboundMod.RELICS.createRelicTokenStack(1));
-                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE_BRICKS, 64));
-                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64));
-                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GLASS, 64));
-                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.ARROW, 64));
-                            }
-                            // 3. Spawn 5 Husk dummy targets nearby
-                            for (int i = 0; i < 5; i++) {
-                                var dummy = net.minecraft.world.entity.EntityTypes.HUSK.create(sl, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
-                                if (dummy != null) {
-                                    dummy.setPos(sp.getX() + 5 + (i % 3) * 2, sp.getY(), sp.getZ() + (i / 3) * 2);
-                                    dummy.setCustomName(Component.literal("Test Dummy #" + (i + 1)).withStyle(ChatFormatting.YELLOW));
-                                    dummy.setCustomNameVisible(true);
-                                    sl.addFreshEntity(dummy);
-                                }
-                            }
-                            sp.sendSystemMessage(Component.literal("[Relicbound Testkit] Relics UNLOCKED, Test Chest placed in front of you, and 5 Test Dummies spawned! Use /relic skip and /relic tp to test events fast.").withStyle(ChatFormatting.GREEN));
-                            return 1;
-                        }))
-                .then(Commands.literal("start")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .then(Commands.argument("event", StringArgumentType.word())
-                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                        new String[]{"blood_moon", "blackout", "supply_drop", "scavenger", "structure_hunt", "boss_raid", "mythic_boss", "mythic_blood_moon", "mythic_supply_drop", "koth", "bounty", "meteor", "tourney_pvp", "tourney_bracket", "tourney_ffa", "tourney_parkour", "tourney_build", "grand_pvp"},
-                                        builder))
-                                .executes(ctx -> startRelicboundEvent(ctx,
-                                        StringArgumentType.getString(ctx, "event"), null, null))
-                                .then(Commands.argument("arg2", StringArgumentType.word())
-                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                                startArgSuggestions(StringArgumentType.getString(ctx, "event")),
-                                                builder))
-                                        .executes(ctx -> startRelicboundEvent(ctx,
-                                                StringArgumentType.getString(ctx, "event"),
-                                                StringArgumentType.getString(ctx, "arg2"), null))
-                                        .then(Commands.argument("arg3", StringArgumentType.word())
-                                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                                        new String[]{"bracket", "ffa"}, builder))
-                                                .executes(ctx -> startRelicboundEvent(ctx,
-                                                        StringArgumentType.getString(ctx, "event"),
-                                                        StringArgumentType.getString(ctx, "arg2"),
-                                                        StringArgumentType.getString(ctx, "arg3")))))))
-        );
+        // /relic and /relics share one subcommand tree; only the root no-arg behavior differs.
+        dispatcher.register(relicCommandTree("relic")
+                .executes(RelicboundCommands::relicGuide));
+        dispatcher.register(relicCommandTree("relics")
+                .executes(RelicboundCommands::relicsOverview));
 
-        // /relics
-        dispatcher.register(Commands.literal("relics")
-                .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
-                .then(relicInfoSubcommand())
-                .then(testRangeSubcommand())
-                .then(parkourSubcommand())
-                .executes(ctx -> {
-                    boolean personal = RelicboundMod.CONFIG.personalRelics;
-                    ctx.getSource().sendSuccess(() -> Component.literal(personal
-                            ? "=== RELIC CODEX (personal relics) ==="
-                            : "=== SERVER RELICS (max 1 of each) ===").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
-                    for (RelicType rt : RelicType.values()) {
-                        RelicboundState.OwnerRecord rec = RelicboundMod.STATE.relicOwners.get(rt.id);
-                        String status;
-                        if (rt == RelicType.ARCHITECT_SCEPTER) {
-                            status = "Free in Competitor quest (rebuyable)";
-                        } else {
-                            status = personal
-                                    ? (rec == null ? "unclaimed" : "last held by " + rec.name)
-                                    : (rec == null ? "UNCLAIMED" : "Held by " + rec.name);
-                        }
-                        ctx.getSource().sendSuccess(() -> Component.literal(" - " + rt.displayName + ": ")
-                                .withStyle(rt.color)
-                                .append(Component.literal(status).withStyle(rec == null ? ChatFormatting.GREEN : ChatFormatting.WHITE)), false);
-                    }
-                    ctx.getSource().sendSuccess(() -> Component.literal("=== MYTHIC SERVER-UNIQUE RELICS (1 of each!) ===").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD), false);
-                    for (RelicType mt : RelicManager.MYTHIC_POOL) {
-                        RelicboundState.MythicRecord mrec = RelicboundMod.STATE.mythicOwners.get(mt.id);
-                        String mStatus = mrec == null ? "UNCLAIMED (Mythic Boss / Grand Tourney)" : "Held by " + mrec.name;
-                        ctx.getSource().sendSuccess(() -> Component.literal(" - MYTHIC " + mt.displayName + ": ")
-                                .withStyle(ChatFormatting.LIGHT_PURPLE)
-                                .append(Component.literal(mStatus).withStyle(mrec == null ? ChatFormatting.GREEN : ChatFormatting.GOLD)), false);
-                    }
-                    if (ctx.getSource().getEntity() instanceof ServerPlayer sp) {
-                        int shards = RelicboundMod.RELICS.countPlayerShards(sp);
-                        int tokens = RelicboundMod.RELICS.countPlayerTokens(sp);
-                        ctx.getSource().sendSuccess(() -> Component.literal("Your Relic Shards: " + shards + "/"
-                                + RelicboundMod.CONFIG.relicShardCraftCost
-                                + " | Relic Tokens: " + tokens
-                                + " (use /relics craft)").withStyle(ChatFormatting.LIGHT_PURPLE), false);
-                        ctx.getSource().sendSuccess(() -> Component.literal("Boss Summon Totem: /relics craft totem ("
-                                        + RelicboundMod.CONFIG.bossTotemShardCost + " shards, right-click in the Overworld)")
-                                .withStyle(ChatFormatting.GOLD), false);
-                    }
-                    return 1;
-                })
-                .then(Commands.literal("craft")
-                        .executes(ctx -> {
-                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                            if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
-                            int have = RelicboundMod.RELICS.countPlayerShards(sp);
-                            int cost = RelicboundMod.CONFIG.relicShardCraftCost;
-                            sp.sendSystemMessage(Component.literal("=== Forge a Relic ===")
-                                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
-                            sp.sendSystemMessage(Component.literal("Shards: " + have + "/" + cost
-                                            + ". Choose a relic:")
-                                    .withStyle(ChatFormatting.GRAY));
-                            for (RelicType t : RelicboundMod.RELICS.getCraftableRelics()) {
-                                var line = Component.literal(" - ")
-                                        .append(Component.literal(t.displayName).withStyle(style -> style.withColor(t.color)
-                                                .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/relics craft " + t.commandId()))))
-                                        .append(Component.literal("  /relics craft " + t.commandId()).withStyle(ChatFormatting.DARK_GRAY));
-                                if (t == RelicType.ARCHITECT_SCEPTER) {
-                                    line.append(Component.literal("  — free in Competitor quest").withStyle(ChatFormatting.AQUA));
-                                }
-                                sp.sendSystemMessage(line);
-                            }
-                            sp.sendSystemMessage(Component.literal(" - ")
-                                    .append(Component.literal("Boss Summon Totem").withStyle(style -> style
-                                            .withColor(ChatFormatting.LIGHT_PURPLE)
-                                            .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/relics craft totem"))))
-                                    .append(Component.literal("  /relics craft totem (" + RelicboundMod.CONFIG.bossTotemShardCost
-                                            + " shards)").withStyle(ChatFormatting.DARK_GRAY)));
-                            return 1;
-                        })
-                        .then(Commands.argument("relic_id", StringArgumentType.word())
-                                .suggests((ctx, b) -> {
-                                    List<String> ids = new ArrayList<>();
-                                    for (RelicType t : RelicboundMod.RELICS.getCraftableRelics()) {
-                                        ids.add(t.commandId());
-                                    }
-                                    ids.add("totem");
-                                    return SharedSuggestionProvider.suggest(ids.toArray(String[]::new), b);
-                                })
-                                .executes(ctx -> {
-                                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                                    if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
-                                    String craftId = StringArgumentType.getString(ctx, "relic_id");
-                                    if (craftId.equalsIgnoreCase("totem") || craftId.equalsIgnoreCase("boss_summon_totem")) {
-                                        int cost = RelicboundMod.CONFIG.bossTotemShardCost;
-                                        int have = RelicboundMod.RELICS.countPlayerShards(sp);
-                                        if (have < cost) {
-                                            sp.sendSystemMessage(Component.literal("[Relics] A Boss Summon Totem costs "
-                                                            + cost + " Relic Shards (you have " + have + ").")
-                                                    .withStyle(ChatFormatting.RED));
-                                            return 0;
-                                        }
-                                        if (sp.getInventory().getFreeSlot() == -1) {
-                                            sp.sendSystemMessage(Component.literal(
-                                                            "[Relics] Your inventory is full — free a slot before forging a totem.")
-                                                    .withStyle(ChatFormatting.RED));
-                                            return 0;
-                                        }
-                                        if (!RelicboundMod.RELICS.consumePlayerShards(sp, cost)) {
-                                            return 0;
-                                        }
-                                        var totem = RelicboundMod.RELICS.createBossTotemStack();
-                                        if (!sp.getInventory().add(totem)) sp.drop(totem, false);
-                                        sp.sendSystemMessage(Component.literal("[Relics] Forged a Boss Summon Totem! "
-                                                        + "Right-click in the Overworld when no event is active.")
-                                                .withStyle(ChatFormatting.LIGHT_PURPLE));
-                                        return 1;
-                                    }
-                                    RelicType rt = RelicType.byId(craftId);
-                                    if (rt == null) {
-                                        ctx.getSource().sendFailure(Component.literal("Unknown relic id. Use /relics craft to list them."));
-                                        return 0;
-                                    }
-                                    return RelicboundMod.RELICS.craftRelic(ctx.getSource().getServer(), sp, rt) ? 1 : 0;
-                                })))
-                .then(Commands.literal("choose")
-                        .then(Commands.argument("relic_id", StringArgumentType.word())
-                                .suggests((ctx, b) -> SharedSuggestionProvider.suggest(
-                                        RelicboundMod.RELICS.getCraftableRelics().stream()
-                                                .map(t -> t.commandId()).toArray(String[]::new), b))
-                                .executes(ctx -> {
-                                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                                    if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
-                                    RelicType rt = RelicType.byId(StringArgumentType.getString(ctx, "relic_id"));
-                                    if (rt == null) {
-                                        ctx.getSource().sendFailure(Component.literal("Unknown relic id. Use /relics to list them."));
-                                        return 0;
-                                    }
-                                    return RelicboundMod.RELICS.chooseRelic(ctx.getSource().getServer(), sp, rt) ? 1 : 0;
-                                })))
-                .then(Commands.literal("token")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .executes(ctx -> {
-                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
-                            var token = RelicboundMod.RELICS.createRelicTokenStack(1);
-                            if (!sp.getInventory().add(token)) sp.drop(token, false);
-                            ctx.getSource().sendSuccess(() -> Component.literal("Gave 1 Relic Token to " + sp.getName().getString()).withStyle(ChatFormatting.GOLD), false);
-                            return 1;
-                        }))
-                .then(Commands.literal("give")
-                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
-                        .then(Commands.argument("target", EntityArgument.player())
-                                .then(Commands.argument("relic_id", StringArgumentType.word())
-                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                                new String[]{"arcanite_reaper", "phantom_blade", "blackhand", "soulreaper_bow",
-                                                        "dawnbreaker", "whisperwind", "blight_scythe", "forgeheart",
-                                                        "architects_scepter", "zephyr_boots",
-                                                        "mythic_arcanite_reaper", "mythic_phantom_blade", "mythic_blackhand", "mythic_soulreaper_bow",
-                                                        "shard", "token", "boss_summon_totem"},
-                                                builder))
-                                        .executes(ctx -> {
-                                            ServerPlayer sp = EntityArgument.getPlayer(ctx, "target");
-                                            String id = StringArgumentType.getString(ctx, "relic_id");
-                                            if (id.equalsIgnoreCase("shard")) {
-                                                var shards = RelicboundMod.RELICS.createShardStack(16);
-                                                if (!sp.getInventory().add(shards)) sp.drop(shards, false);
-                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave 16 Relic Shards to " + sp.getName().getString()).withStyle(ChatFormatting.LIGHT_PURPLE), false);
-                                                return 1;
-                                            }
-                                            if (id.equalsIgnoreCase("token")) {
-                                                var token = RelicboundMod.RELICS.createRelicTokenStack(1);
-                                                if (!sp.getInventory().add(token)) sp.drop(token, false);
-                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave 1 Relic Token to " + sp.getName().getString()).withStyle(ChatFormatting.GOLD), false);
-                                                return 1;
-                                            }
-                                            if (id.equalsIgnoreCase("boss_summon_totem") || id.equalsIgnoreCase("boss_totem")) {
-                                                var totem = RelicboundMod.RELICS.createBossTotemStack();
-                                                if (!sp.getInventory().add(totem)) sp.drop(totem, false);
-                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave a Boss Summon Totem to " + sp.getName().getString()).withStyle(ChatFormatting.LIGHT_PURPLE), false);
-                                                return 1;
-                                            }
-                                            if (id.toLowerCase().startsWith("mythic_")) {
-                                                RelicType base = RelicType.byId(id.substring("mythic_".length()));
-                                                if (base == null || RelicboundMod.RELICS.getMythicItem(base) == null) {
-                                                    ctx.getSource().sendFailure(Component.literal("Unknown mythic relic. Options: mythic_arcanite_reaper, mythic_phantom_blade, mythic_blackhand, mythic_soulreaper_bow"));
-                                                    return 0;
-                                                }
-                                                RelicboundMod.RELICS.giveSpecificMythic(ctx.getSource().getServer(), sp, base);
-                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave MYTHIC " + base.displayName + " to " + sp.getName().getString()).withStyle(ChatFormatting.LIGHT_PURPLE), false);
-                                                return 1;
-                                            }
-                                            RelicType rt = RelicType.byId(id);
-                                            if (rt == null) {
-                                                ctx.getSource().sendFailure(Component.literal("Unknown relic id. Options: arcanite_reaper, phantom_blade, blackhand, soulreaper_bow, dawnbreaker, whisperwind, blight_scythe, forgeheart, architects_scepter, zephyr_boots, shard, token, boss_summon_totem"));
-                                                return 0;
-                                            }
-                                            // Transfer ownership together with the item in
-                                            // server-unique mode, otherwise the fresh UID is
-                                            // confiscated by the anti-dupe sweep one second later.
-                                            RelicboundMod.RELICS.giveSpecificRelic(
-                                                    ctx.getSource().getServer(), sp, rt);
-                                            boolean unique = !RelicboundMod.CONFIG.personalRelics
-                                                    && rt != RelicType.ARCHITECT_SCEPTER;
-                                            ctx.getSource().sendSuccess(() -> Component.literal(
-                                                            "Gave " + rt.displayName + " to " + sp.getName().getString()
-                                                                    + (unique
-                                                                    ? " (unique-mode ownership transferred; any previous copy will be confiscated)"
-                                                                    : ""))
-                                                    .withStyle(rt.color), false);
-                                            return 1;
-                                        }))))
-        );
-
+        // ==================================================================
         // /quests
         dispatcher.register(Commands.literal("quests").executes(ctx -> {
             ServerPlayer sp = ctx.getSource().getPlayerOrException();
@@ -1035,6 +561,439 @@ public class RelicboundCommands {
         );
     }
 
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+    relicCommandTree(String root) {
+        return Commands.literal(root)
+                .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
+                .then(testRangeSubcommand())
+                .then(Commands.literal("welcome").executes(RelicboundCommands::relicWelcome))
+                .then(relicInfoSubcommand())
+                .then(Commands.literal("leaderboard")
+                        .executes(ctx -> showLeaderboard(ctx, "all"))
+                        .then(Commands.argument("board", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        new String[]{"all", "parkour", "duels", "bosses", "tournaments", "quests"},
+                                        builder))
+                                .executes(ctx -> showLeaderboard(ctx,
+                                        StringArgumentType.getString(ctx, "board")))))
+                .then(Commands.literal("title")
+                        .executes(ctx -> showTitles(ctx, ctx.getSource().getPlayerOrException()))
+                        .then(Commands.argument("player", EntityArgument.player())
+                                .executes(ctx -> showTitles(ctx, EntityArgument.getPlayer(ctx, "player")))))
+                .then(Commands.literal("status").executes(ctx -> {
+                    var server = ctx.getSource().getServer();
+                    var active = RelicboundMod.EVENTS.getActiveEvent();
+                    long remTicks = RelicboundMod.EVENTS.getTicksUntilNextEvent(server);
+                    long graceMins = RelicboundMod.STATE.remainingGraceMinutes(RelicboundMod.CONFIG);
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            "[Relicbound] Active: " + active.name()
+                                    + " | Next auto-event: " + (remTicks >= 0 ? (remTicks / 1200) + "m" : "pending")
+                                    + " | Relics: " + (graceMins == 0 ? "UNLOCKED" : "unlock in " + graceMins + "m")
+                    ).withStyle(ChatFormatting.GOLD), false);
+                    return 1;
+                }))
+                .then(Commands.literal("reload")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .executes(ctx -> {
+                            RelicTuning.ReloadResult result = RelicTuning.reload();
+                            if (result.ok()) {
+                                ctx.getSource().sendSuccess(() -> Component.literal(
+                                                "[Relicbound] Relic tuning reloaded — " + result.valueCount()
+                                                        + " values from " + result.source())
+                                        .withStyle(ChatFormatting.GREEN), false);
+                                return 1;
+                            }
+                            ctx.getSource().sendFailure(Component.literal(
+                                    "[Relicbound] Relic tuning reload FAILED: " + result.error()
+                                            + " — keeping the previous values."));
+                            return 0;
+                        }))
+                .then(Commands.literal("submit").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayerOrException();
+                    if (denyIfSessionItemBlocked(p)) return 0;
+                    return RelicboundMod.EVENTS.trySubmitScavenger(ctx.getSource().getServer(), p) ? 1 : 0;
+                }))
+                .then(Commands.literal("unlockrelics")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .executes(ctx -> {
+                            RelicboundMod.STATE.relicsForceUnlocked = true;
+                            RelicboundMod.STATE.save(ctx.getSource().getServer());
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Server Relics are now UNLOCKED!").withStyle(ChatFormatting.LIGHT_PURPLE), true);
+                            return 1;
+                        }))
+                .then(Commands.literal("stop")
+                        .executes(ctx -> {
+                            if (!hasGamemasterPermission(ctx.getSource())) {
+                                ServerPlayer sp = ctx.getSource().getPlayer();
+                                if (sp != null && RelicboundMod.TOURNAMENTS.isPreviewing(sp.getUUID())) {
+                                    RelicboundMod.TOURNAMENTS.cancelImmediate(ctx.getSource().getServer());
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                                    "[Relicbound] Left parkour preview — inventory restored.")
+                                            .withStyle(ChatFormatting.YELLOW), true);
+                                    return 1;
+                                }
+                                ctx.getSource().sendFailure(Component.literal(
+                                        "Only server operators can stop events or tournaments."));
+                                return 0;
+                            }
+                            RelicboundMod.EVENTS.finishCurrentEvent(ctx.getSource().getServer(), false);
+                            RelicboundMod.TOURNAMENTS.cancel(ctx.getSource().getServer());
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Stopped active event/tournament.").withStyle(ChatFormatting.YELLOW), true);
+                            return 1;
+                        }))
+                .then(Commands.literal("skip")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .executes(ctx -> {
+                            MinecraftServer server = ctx.getSource().getServer();
+                            if (RelicboundMod.EVENTS.skipWait(server)) {
+                                ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Skipped event countdown!").withStyle(ChatFormatting.GREEN), false);
+                                return 1;
+                            }
+                            if (RelicboundMod.TOURNAMENTS.skipSignup(server)) {
+                                ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Skipped tournament signup & teleported players!").withStyle(ChatFormatting.GREEN), false);
+                                return 1;
+                            }
+                            ctx.getSource().sendFailure(Component.literal("No countdown/signup active to skip."));
+                            return 0;
+                        }))
+                .then(Commands.literal("tp")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .executes(ctx -> {
+                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            net.minecraft.core.BlockPos pos = RelicboundMod.EVENTS.getEventPos();
+                            if (pos == null && (RelicboundMod.TOURNAMENTS.isActive()
+                                    || RelicboundMod.TOURNAMENTS.hasPlacedArena())) {
+                                pos = RelicboundMod.TOURNAMENTS.getArenaOrigin();
+                            }
+                            if (pos == null) {
+                                ctx.getSource().sendFailure(Component.literal("No active event/tournament location to teleport to."));
+                                return 0;
+                            }
+                            net.minecraft.server.level.ServerLevel dest =
+                                    RelicboundMod.TOURNAMENTS.getArenaLevel(ctx.getSource().getServer());
+                            RelicboundMod.TOURNAMENTS.recordPreviewReturn(sp);
+                            dest.getChunkAt(pos);
+                            GrimExemption.grant(sp);
+                            sp.teleportTo(dest, pos.getX() + 0.5, pos.getY() + 2.0, pos.getZ() + 0.5, java.util.Set.of(),
+                                    RelicboundMod.TOURNAMENTS.getArenaSpawnYaw(), sp.getXRot(), false);
+                            sp.resetFallDistance();
+                            sp.sendSystemMessage(Component.literal("[Relicbound] Teleported to event at (" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + ")!").withStyle(ChatFormatting.AQUA));
+                            return 1;
+                        }))
+                .then(Commands.literal("arena")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .then(Commands.argument("id", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        new String[]{"fire", "ice", "plains", "water"}, builder))
+                                .executes(ctx -> {
+                                    String id = StringArgumentType.getString(ctx, "id").toLowerCase();
+                                    boolean ok = RelicboundMod.TOURNAMENTS.placeArenaForPreview(
+                                            ctx.getSource().getServer(), "relicbound:pvp_arena/" + id);
+                                    if (!ok) {
+                                        ctx.getSource().sendFailure(Component.literal(
+                                                "Could not place arena (unknown id, or a tournament is already running). Try: fire, ice, plains, water"));
+                                        return 0;
+                                    }
+                                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                            "[Relicbound] Placed arena preview. Use /relic tp to inspect it, then /relic stop to clear it.")
+                                            .withStyle(ChatFormatting.AQUA), false);
+                                    return 1;
+                                })))
+                .then(parkourSubcommand())
+                .then(Commands.literal("selftest")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .executes(ctx -> {
+                            MinecraftServer server = ctx.getSource().getServer();
+                            List<String> results = new ArrayList<>();
+                            results.add(RelicboundMod.TOURNAMENTS.vaultSelfTest(server));
+                            results.addAll(RelicboundMod.TOURNAMENTS.structureSelfTest(server));
+                            results.add(JsonSaveQueue.selfTest(server.getWorldPath(
+                                            net.minecraft.world.level.storage.LevelResource.ROOT)
+                                    .resolve("data").resolve("relicbound_selftest.json")));
+                            results.add(RelicboundMod.modCheckSelfTest());
+                            results.add(BackpackSupport.selfTest());
+                            results.add(WaystoneGuard.selfTest());
+                            results.add(GrimExemption.selfTest());
+                            results.add(RelicboundMod.DUELS.selfTest());
+                            results.add(tournamentBracketSelfTest());
+                            List<ParkourCourse> parkourCourses = ParkourCourse.loadAll();
+                            boolean legacyParkourOk = false;
+                            if (RelicboundMod.CONFIG.parkourStructure != null
+                                    && !RelicboundMod.CONFIG.parkourStructure.isBlank()) {
+                                net.minecraft.resources.Identifier structureId =
+                                        net.minecraft.resources.Identifier.tryParse(
+                                                RelicboundMod.CONFIG.parkourStructure);
+                                legacyParkourOk = structureId != null
+                                        && server.getStructureManager().get(structureId).isPresent();
+                            }
+                            long preloadedCourses = parkourCourses.stream()
+                                    .filter(ParkourCourse::preloaded).count();
+                            boolean parkourDimLoaded = server.getLevel(
+                                    com.relicbound.tournament.TournamentManager.PARKOUR_DIMENSION) != null;
+                            boolean parkourCoursesOk = !parkourCourses.isEmpty() || legacyParkourOk;
+                            boolean parkourOk = parkourDimLoaded && parkourCoursesOk;
+                            results.add((parkourOk ? "PASS" : "FAIL")
+                                    + " parkour default (" + parkourCourses.size()
+                                    + " course(s) loaded, " + preloadedCourses + " preloaded, "
+                                    + "relicbound:parkour=" + (parkourDimLoaded ? "loaded" : "missing")
+                                    + ", useStructureParkour="
+                                    + RelicboundMod.CONFIG.useStructureParkour + ")");
+                            var relic = RelicboundMod.RELICS.createRelicStack(RelicType.DAWNBREAKER);
+                            String uid = RelicboundMod.RELICS.getRelicUid(relic);
+                            results.add((uid != null && !uid.isEmpty() ? "PASS" : "FAIL") + " relic instance UID");
+                            int questCount = RelicboundMod.QUESTS.questCount();
+                            results.add((questCount > 0 ? "PASS" : "FAIL")
+                                    + " quest book loaded (" + questCount + " quests)");
+                            // Tournament structureSelfTest emits SKIP for missing
+                            // mandatory infrastructure (parkour dimension / courses)
+                            // as well as optional-mod skips. Only "not installed"
+                            // lines are genuinely optional; everything else is a
+                            // hard failure for selftest purposes.
+                            for (int i = 0; i < results.size(); i++) {
+                                String r = results.get(i);
+                                if (r != null && r.startsWith("SKIP") && !r.contains("not installed")) {
+                                    results.set(i, "FAIL " + r.substring("SKIP".length()).trim());
+                                }
+                            }
+                            ctx.getSource().sendSuccess(() -> Component.literal("[Relicbound] Self-test results:")
+                                    .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD), false);
+                            for (String result : results) {
+                                ChatFormatting color = result.startsWith("PASS") ? ChatFormatting.GREEN
+                                        : result.startsWith("FAIL") ? ChatFormatting.RED
+                                        : ChatFormatting.YELLOW;
+                                ctx.getSource().sendSuccess(() -> Component.literal(" - " + result).withStyle(color), false);
+                            }
+                            long failures = results.stream().filter(r -> r.startsWith("FAIL")).count();
+                            long skipped = results.stream()
+                                    .filter(r -> r.startsWith("SKIP") && r.contains("not installed"))
+                                    .count();
+                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                            (failures == 0 ? "[Relicbound] Self-test PASSED" : "[Relicbound] Self-test FAILED (" + failures + ")")
+                                                    + (skipped > 0 ? " — " + skipped + " skipped (optional mod not installed)" : ""))
+                                    .withStyle(failures == 0 ? ChatFormatting.GREEN : ChatFormatting.RED), false);
+                            return failures == 0 ? 1 : 0;
+                        }))
+                .then(Commands.literal("testkit")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .executes(ctx -> {
+                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            MinecraftServer server = ctx.getSource().getServer();
+                            net.minecraft.server.level.ServerLevel sl = (net.minecraft.server.level.ServerLevel) sp.level();
+                            // 1. Unlock relics immediately
+                            RelicboundMod.STATE.relicsForceUnlocked = true;
+                            RelicboundMod.STATE.save(server);
+                            // 2. Place a test chest with all 6 Relics + Shards + Stone Bricks + Arrows
+                            net.minecraft.core.BlockPos chestPos = sp.blockPosition().relative(sp.getDirection(), 2);
+                            sl.setBlock(chestPos, net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState(), 3);
+                            if (sl.getBlockEntity(chestPos) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity chest) {
+                                int slot = 0;
+                                for (RelicType rt : RelicType.values()) {
+                                    chest.setItem(slot++, RelicboundMod.RELICS.createRelicStack(rt));
+                                }
+                                chest.setItem(slot++, RelicboundMod.RELICS.createShardStack(16));
+                                chest.setItem(slot++, RelicboundMod.RELICS.createRelicTokenStack(1));
+                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE_BRICKS, 64));
+                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64));
+                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.GLASS, 64));
+                                chest.setItem(slot++, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.ARROW, 64));
+                            }
+                            // 3. Spawn 5 Husk dummy targets nearby
+                            for (int i = 0; i < 5; i++) {
+                                var dummy = net.minecraft.world.entity.EntityTypes.HUSK.create(sl, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                                if (dummy != null) {
+                                    dummy.setPos(sp.getX() + 5 + (i % 3) * 2, sp.getY(), sp.getZ() + (i / 3) * 2);
+                                    dummy.setCustomName(Component.literal("Test Dummy #" + (i + 1)).withStyle(ChatFormatting.YELLOW));
+                                    dummy.setCustomNameVisible(true);
+                                    sl.addFreshEntity(dummy);
+                                }
+                            }
+                            sp.sendSystemMessage(Component.literal("[Relicbound Testkit] Relics UNLOCKED, Test Chest placed in front of you, and 5 Test Dummies spawned! Use /relic skip and /relic tp to test events fast.").withStyle(ChatFormatting.GREEN));
+                            return 1;
+                        }))
+                .then(Commands.literal("start")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .then(Commands.argument("event", StringArgumentType.word())
+                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                        new String[]{"blood_moon", "blackout", "supply_drop", "scavenger", "structure_hunt", "boss_raid", "mythic_boss", "mythic_blood_moon", "mythic_supply_drop", "koth", "bounty", "meteor", "tourney_pvp", "tourney_bracket", "tourney_ffa", "tourney_parkour", "tourney_build", "grand_pvp"},
+                                        builder))
+                                .executes(ctx -> startRelicboundEvent(ctx,
+                                        StringArgumentType.getString(ctx, "event"), null, null))
+                                .then(Commands.argument("arg2", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                startArgSuggestions(StringArgumentType.getString(ctx, "event")),
+                                                builder))
+                                        .executes(ctx -> startRelicboundEvent(ctx,
+                                                StringArgumentType.getString(ctx, "event"),
+                                                StringArgumentType.getString(ctx, "arg2"), null))
+                                        .then(Commands.argument("arg3", StringArgumentType.word())
+                                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                        new String[]{"bracket", "ffa"}, builder))
+                                                .executes(ctx -> startRelicboundEvent(ctx,
+                                                        StringArgumentType.getString(ctx, "event"),
+                                                        StringArgumentType.getString(ctx, "arg2"),
+                                                        StringArgumentType.getString(ctx, "arg3")))))))
+                .then(Commands.literal("craft")
+                        .executes(ctx -> {
+                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
+                            int have = RelicboundMod.RELICS.countPlayerShards(sp);
+                            int cost = RelicboundMod.CONFIG.relicShardCraftCost;
+                            sp.sendSystemMessage(Component.literal("=== Forge a Relic ===")
+                                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+                            sp.sendSystemMessage(Component.literal("Shards: " + have + "/" + cost
+                                            + ". Choose a relic:")
+                                    .withStyle(ChatFormatting.GRAY));
+                            for (RelicType t : RelicboundMod.RELICS.getCraftableRelics()) {
+                                var line = Component.literal(" - ")
+                                        .append(Component.literal(t.displayName).withStyle(style -> style.withColor(t.color)
+                                                .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/relics craft " + t.commandId()))))
+                                        .append(Component.literal("  /relics craft " + t.commandId()).withStyle(ChatFormatting.DARK_GRAY));
+                                if (t == RelicType.ARCHITECT_SCEPTER) {
+                                    line.append(Component.literal("  — free in Chapter 1 (Nether Pioneer) quest").withStyle(ChatFormatting.AQUA));
+                                }
+                                sp.sendSystemMessage(line);
+                            }
+                            sp.sendSystemMessage(Component.literal(" - ")
+                                    .append(Component.literal("Boss Summon Totem").withStyle(style -> style
+                                            .withColor(ChatFormatting.LIGHT_PURPLE)
+                                            .withClickEvent(new net.minecraft.network.chat.ClickEvent.RunCommand("/relics craft totem"))))
+                                    .append(Component.literal("  /relics craft totem (" + RelicboundMod.CONFIG.bossTotemShardCost
+                                            + " shards)").withStyle(ChatFormatting.DARK_GRAY)));
+                            return 1;
+                        })
+                        .then(Commands.argument("relic_id", StringArgumentType.word())
+                                .suggests((ctx, b) -> {
+                                    List<String> ids = new ArrayList<>();
+                                    for (RelicType t : RelicboundMod.RELICS.getCraftableRelics()) {
+                                        ids.add(t.commandId());
+                                    }
+                                    ids.add("totem");
+                                    return SharedSuggestionProvider.suggest(ids.toArray(String[]::new), b);
+                                })
+                                .executes(ctx -> {
+                                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                                    if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
+                                    String craftId = StringArgumentType.getString(ctx, "relic_id");
+                                    if (craftId.equalsIgnoreCase("totem") || craftId.equalsIgnoreCase("boss_summon_totem")) {
+                                        int cost = RelicboundMod.CONFIG.bossTotemShardCost;
+                                        int have = RelicboundMod.RELICS.countPlayerShards(sp);
+                                        if (have < cost) {
+                                            sp.sendSystemMessage(Component.literal("[Relics] A Boss Summon Totem costs "
+                                                            + cost + " Relic Shards (you have " + have + ").")
+                                                    .withStyle(ChatFormatting.RED));
+                                            return 0;
+                                        }
+                                        if (sp.getInventory().getFreeSlot() == -1) {
+                                            sp.sendSystemMessage(Component.literal(
+                                                            "[Relics] Your inventory is full — free a slot before forging a totem.")
+                                                    .withStyle(ChatFormatting.RED));
+                                            return 0;
+                                        }
+                                        if (!RelicboundMod.RELICS.consumePlayerShards(sp, cost)) {
+                                            return 0;
+                                        }
+                                        var totem = RelicboundMod.RELICS.createBossTotemStack();
+                                        if (!sp.getInventory().add(totem)) sp.drop(totem, false);
+                                        sp.sendSystemMessage(Component.literal("[Relics] Forged a Boss Summon Totem! "
+                                                        + "Right-click in the Overworld when no event is active.")
+                                                .withStyle(ChatFormatting.LIGHT_PURPLE));
+                                        return 1;
+                                    }
+                                    RelicType rt = RelicType.byId(craftId);
+                                    if (rt == null) {
+                                        ctx.getSource().sendFailure(Component.literal("Unknown relic id. Use /relics craft to list them."));
+                                        return 0;
+                                    }
+                                    return RelicboundMod.RELICS.craftRelic(ctx.getSource().getServer(), sp, rt) ? 1 : 0;
+                                })))
+                .then(Commands.literal("choose")
+                        .then(Commands.argument("relic_id", StringArgumentType.word())
+                                .suggests((ctx, b) -> SharedSuggestionProvider.suggest(
+                                        RelicboundMod.RELICS.getCraftableRelics().stream()
+                                                .map(t -> t.commandId()).toArray(String[]::new), b))
+                                .executes(ctx -> {
+                                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                                    if (denyIfKitEdit(sp) || denyIfSessionItemBlocked(sp)) return 0;
+                                    RelicType rt = RelicType.byId(StringArgumentType.getString(ctx, "relic_id"));
+                                    if (rt == null) {
+                                        ctx.getSource().sendFailure(Component.literal("Unknown relic id. Use /relics to list them."));
+                                        return 0;
+                                    }
+                                    return RelicboundMod.RELICS.chooseRelic(ctx.getSource().getServer(), sp, rt) ? 1 : 0;
+                                })))
+                .then(Commands.literal("token")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .executes(ctx -> {
+                            ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                            var token = RelicboundMod.RELICS.createRelicTokenStack(1);
+                            if (!sp.getInventory().add(token)) sp.drop(token, false);
+                            ctx.getSource().sendSuccess(() -> Component.literal("Gave 1 Relic Token to " + sp.getName().getString()).withStyle(ChatFormatting.GOLD), false);
+                            return 1;
+                        }))
+                .then(Commands.literal("give")
+                        .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
+                        .then(Commands.argument("target", EntityArgument.player())
+                                .then(Commands.argument("relic_id", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                new String[]{"arcanite_reaper", "phantom_blade", "blackhand", "soulreaper_bow",
+                                                        "dawnbreaker", "whisperwind", "blight_scythe", "forgeheart",
+                                                        "architects_scepter", "zephyr_boots",
+                                                        "mythic_arcanite_reaper", "mythic_phantom_blade", "mythic_blackhand", "mythic_soulreaper_bow",
+                                                        "shard", "token", "boss_summon_totem"},
+                                                builder))
+                                        .executes(ctx -> {
+                                            ServerPlayer sp = EntityArgument.getPlayer(ctx, "target");
+                                            String id = StringArgumentType.getString(ctx, "relic_id");
+                                            if (id.equalsIgnoreCase("shard")) {
+                                                var shards = RelicboundMod.RELICS.createShardStack(16);
+                                                if (!sp.getInventory().add(shards)) sp.drop(shards, false);
+                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave 16 Relic Shards to " + sp.getName().getString()).withStyle(ChatFormatting.LIGHT_PURPLE), false);
+                                                return 1;
+                                            }
+                                            if (id.equalsIgnoreCase("token")) {
+                                                var token = RelicboundMod.RELICS.createRelicTokenStack(1);
+                                                if (!sp.getInventory().add(token)) sp.drop(token, false);
+                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave 1 Relic Token to " + sp.getName().getString()).withStyle(ChatFormatting.GOLD), false);
+                                                return 1;
+                                            }
+                                            if (id.equalsIgnoreCase("boss_summon_totem") || id.equalsIgnoreCase("boss_totem")) {
+                                                var totem = RelicboundMod.RELICS.createBossTotemStack();
+                                                if (!sp.getInventory().add(totem)) sp.drop(totem, false);
+                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave a Boss Summon Totem to " + sp.getName().getString()).withStyle(ChatFormatting.LIGHT_PURPLE), false);
+                                                return 1;
+                                            }
+                                            if (id.toLowerCase().startsWith("mythic_")) {
+                                                RelicType base = RelicType.byId(id.substring("mythic_".length()));
+                                                if (base == null || RelicboundMod.RELICS.getMythicItem(base) == null) {
+                                                    ctx.getSource().sendFailure(Component.literal("Unknown mythic relic. Options: mythic_arcanite_reaper, mythic_phantom_blade, mythic_blackhand, mythic_soulreaper_bow"));
+                                                    return 0;
+                                                }
+                                                RelicboundMod.RELICS.giveSpecificMythic(ctx.getSource().getServer(), sp, base);
+                                                ctx.getSource().sendSuccess(() -> Component.literal("Gave MYTHIC " + base.displayName + " to " + sp.getName().getString()).withStyle(ChatFormatting.LIGHT_PURPLE), false);
+                                                return 1;
+                                            }
+                                            RelicType rt = RelicType.byId(id);
+                                            if (rt == null) {
+                                                ctx.getSource().sendFailure(Component.literal("Unknown relic id. Options: arcanite_reaper, phantom_blade, blackhand, soulreaper_bow, dawnbreaker, whisperwind, blight_scythe, forgeheart, architects_scepter, zephyr_boots, shard, token, boss_summon_totem"));
+                                                return 0;
+                                            }
+                                            // Transfer ownership together with the item in
+                                            // server-unique mode, otherwise the fresh UID is
+                                            // confiscated by the anti-dupe sweep one second later.
+                                            RelicboundMod.RELICS.giveSpecificRelic(
+                                                    ctx.getSource().getServer(), sp, rt);
+                                            boolean unique = !RelicboundMod.CONFIG.personalRelics
+                                                    && rt != RelicType.ARCHITECT_SCEPTER;
+                                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                                            "Gave " + rt.displayName + " to " + sp.getName().getString()
+                                                                    + (unique
+                                                                    ? " (unique-mode ownership transferred; any previous copy will be confiscated)"
+                                                                    : ""))
+                                                    .withStyle(rt.color), false);
+                                            return 1;
+                                        }))));
+    }
+
     // ==================================================================
     // /relic guide, info, welcome, leaderboard, title
     // ==================================================================
@@ -1235,6 +1194,47 @@ public class RelicboundCommands {
             return 1;
         }
         sendGuideChatCard(source);
+        return 1;
+    }
+
+    private static int relicsOverview(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx) {
+        boolean personal = RelicboundMod.CONFIG.personalRelics;
+        ctx.getSource().sendSuccess(() -> Component.literal(personal
+                ? "=== RELIC CODEX (personal relics) ==="
+                : "=== SERVER RELICS (max 1 of each) ===").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD), false);
+        for (RelicType rt : RelicType.values()) {
+            RelicboundState.OwnerRecord rec = RelicboundMod.STATE.relicOwners.get(rt.id);
+            String status;
+            if (rt == RelicType.ARCHITECT_SCEPTER) {
+                status = "Free in Chapter 1 (Nether Pioneer) quest (rebuyable)";
+            } else {
+                status = personal
+                        ? (rec == null ? "unclaimed" : "last held by " + rec.name)
+                        : (rec == null ? "UNCLAIMED" : "Held by " + rec.name);
+            }
+            ctx.getSource().sendSuccess(() -> Component.literal(" - " + rt.displayName + ": ")
+                    .withStyle(rt.color)
+                    .append(Component.literal(status).withStyle(rec == null ? ChatFormatting.GREEN : ChatFormatting.WHITE)), false);
+        }
+        ctx.getSource().sendSuccess(() -> Component.literal("=== MYTHIC SERVER-UNIQUE RELICS (1 of each!) ===").withStyle(ChatFormatting.LIGHT_PURPLE, ChatFormatting.BOLD), false);
+        for (RelicType mt : RelicManager.MYTHIC_POOL) {
+            RelicboundState.MythicRecord mrec = RelicboundMod.STATE.mythicOwners.get(mt.id);
+            String mStatus = mrec == null ? "UNCLAIMED (Mythic Boss / Grand Tourney)" : "Held by " + mrec.name;
+            ctx.getSource().sendSuccess(() -> Component.literal(" - MYTHIC " + mt.displayName + ": ")
+                    .withStyle(ChatFormatting.LIGHT_PURPLE)
+                    .append(Component.literal(mStatus).withStyle(mrec == null ? ChatFormatting.GREEN : ChatFormatting.GOLD)), false);
+        }
+        if (ctx.getSource().getEntity() instanceof ServerPlayer sp) {
+            int shards = RelicboundMod.RELICS.countPlayerShards(sp);
+            int tokens = RelicboundMod.RELICS.countPlayerTokens(sp);
+            ctx.getSource().sendSuccess(() -> Component.literal("Your Relic Shards: " + shards + "/"
+                    + RelicboundMod.CONFIG.relicShardCraftCost
+                    + " | Relic Tokens: " + tokens
+                    + " (use /relics craft)").withStyle(ChatFormatting.LIGHT_PURPLE), false);
+            ctx.getSource().sendSuccess(() -> Component.literal("Boss Summon Totem: /relics craft totem ("
+                            + RelicboundMod.CONFIG.bossTotemShardCost + " shards, right-click in the Overworld)")
+                    .withStyle(ChatFormatting.GOLD), false);
+        }
         return 1;
     }
 

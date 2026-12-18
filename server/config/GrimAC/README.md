@@ -61,10 +61,12 @@ Class-level confirmation (`unzip -Z1` / `unzip -p` + `strings`, no server boot):
   `[grim-datastore] disabled in database.yml - skipping storage init` and never opens
   SQLite.
 
-**Shipped fix:** `server/config/GrimAC/database.yml` sets `database.enabled: false`. This
-disables persistent violation history and `/grim history` only. Live checks, `/grim
-alerts`, `/grim verbose`, and exemptions are unaffected and remain active. No jar edit is
-needed.
+**Shipped fix:** `server/config/GrimAC/database.yml` sets `database.enabled: false`
+(and `server-name: "PESU-MC-S4"`). This disables persistent violation history and
+`/grim history`; **persistent `/grim history` is unavailable in the shipped
+configuration.** Live checks, `/grim alerts`, `/grim verbose`, and exemptions are
+unaffected and remain active. Staff review flags via live `/grim alerts`,
+`grep -i grim logs/latest.log`, and Ledger rollback/audit. No jar edit is needed.
 
 To re-enable history later: install a `sqlite-jdbc` driver compatible with the server, or
 route `violation`/`session`/`player-identity`/`setting` to a working MySQL/Postgres/Mongo/
@@ -86,8 +88,10 @@ grim
 grim reload
 grim verbose
 grim alerts
-grim history <player>
 ```
+
+With `database.enabled: false`, `/grim history` and `/grim history migrate` are unavailable.
+Review flags using live `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger.
 
 ## Day-1 punishments template
 
@@ -112,13 +116,20 @@ anything else is dispatched as a normal server command. `%player%`, `%vl%`,
 Day-1 policy in that file:
 
 * **Alert early, never auto-ban.** No `ban`, `tempban` or `mute` commands exist in the
-  template. Staff review `/grim history` + Ledger before acting.
-* **Kick only on sustained high-VL.** Simulation kicks at 150 active flags
-  (repeating every 50), Reach at 40, Hitboxes at 60, BadPackets at 80, Misc at 120.
-  These are deliberately far above the first alert thresholds so campus Wi-Fi jitter
-  does not kick a legitimate student on one bad packet.
-* **Combat/Knockback/Post are alert-only** because they are the most ping-sensitive
-  groups.
+  template. Persistent `/grim history` is disabled (`database.enabled: false`); staff
+  review live `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger before acting.
+* **Only `BadPackets` kicks, at sustained high-VL.** `BadPackets` alerts at `10:10` and
+  kicks with `80:40 kick %player% [Grim] sustained bad-packet violations (%vl%)`.
+  `Simulation`, `Reach`, `Hitboxes`, `Misc`, `Knockback`, `Post`, `Combat`, and
+  `Autoclicker` are strictly alert/log-only — no kick or ban commands — because campus
+  Wi-Fi jitter, Better Combat reach animations, Hang Glider movement, and Waystones
+  teleports can trip them. Their alert thresholds stay unchanged, while `[log]` lines are
+  deduplicated to cut campus-jitter log spam: `5:5 [log]` on `Simulation`, `Knockback`,
+  `Post`, `Misc`, `Combat`, and `Autoclicker`; `3:3 [log]` on `Reach` and `Hitboxes`
+  (`BadPackets` keeps `1:1 [log]`).
+* **Alert thresholds by group:** `Simulation` `15:15`, `Knockback` `10:10`, `Post`
+  `20:20`, `BadPackets` `10:10`, `Reach` `5:5`, `Hitboxes` `10:5`, `Misc` `15:10`,
+  `Combat` `20:20`, `Autoclicker` `20:20`.
 * **Setbacks stay in `config.yml`.** Grim's automatic movement setback is controlled by
   `Simulation.setback-violation-threshold`, `max-advantage` and `max-ceiling`; this file
   does not and cannot change those values. Leave them at the conservative defaults for
@@ -143,8 +154,8 @@ GrimAC's defaults are designed to be playable. For this modded, high-latency eve
    a useful check.
 
 Because the pack contains movement-affecting mods (Hang Glider, Better Combat, Waystones,
-Traveler's Backpack), test reach/movement checks with real clients before turning on
-automatic punishments.
+Traveler's Backpack), test reach/movement checks with real clients before relying on the
+`BadPackets` kick.
 
 ## Fallback (no hard dependency)
 

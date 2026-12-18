@@ -18,6 +18,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import urllib.request
 import zipfile
@@ -25,6 +26,9 @@ import zipfile
 PACK = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(PACK)
 INDEX = os.path.join(PACK, "extracted", "modrinth.index.json")
+MRPACK = os.path.join(PACK, "PESU-MC-S4-26.2.mrpack")
+MRPACK_DIST = os.path.join(ROOT, "dist", "PESU-MC-S4-26.2.mrpack")
+EXTRACTED = os.path.join(PACK, "extracted")
 CACHE = os.path.join(PACK, "cache", "verify")
 OVERRIDE_MODS = os.path.join(PACK, "extracted", "overrides", "mods")
 OUT = os.path.join(ROOT, "dist", "PESU-MC-S4-26.2-client-mods.zip")
@@ -177,7 +181,47 @@ def fetch(entry: dict) -> str:
         raise
 
 
+def ensure_pack_extracted() -> None:
+    """Fallback for clean checkouts: materialize pack/extracted from tracked .mrpack."""
+    if os.path.isfile(INDEX) and os.path.isdir(OVERRIDE_MODS):
+        return
+    source = MRPACK if os.path.isfile(MRPACK) else MRPACK_DIST
+    if not os.path.isfile(source):
+        raise SystemExit(
+            f"ERROR: missing {INDEX} and no tracked .mrpack to extract "
+            f"({MRPACK} or {MRPACK_DIST})"
+        )
+    print(f"  extracting {os.path.relpath(source, ROOT)} -> "
+          f"{os.path.relpath(EXTRACTED, ROOT)}", flush=True)
+    root = os.path.abspath(EXTRACTED)
+    try:
+        with zipfile.ZipFile(source) as zf:
+            bad = zf.testzip()
+            if bad is not None:
+                raise SystemExit(f"ERROR: corrupt .mrpack entry: {bad}")
+            os.makedirs(root, exist_ok=True)
+            for info in zf.infolist():
+                dest = os.path.abspath(os.path.join(root, info.filename))
+                if dest != root and not dest.startswith(root + os.sep):
+                    raise SystemExit(
+                        f"ERROR: unsafe path in .mrpack: {info.filename}"
+                    )
+                if info.is_dir():
+                    os.makedirs(dest, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with zf.open(info) as src, open(dest, "wb") as out:
+                    shutil.copyfileobj(src, out)
+    except SystemExit:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise SystemExit(
+            f"ERROR: cannot extract {source}: {type(e).__name__}: {e}"
+        )
+
+
 def main() -> int:
+    ensure_pack_extracted()
     with open(INDEX, encoding="utf-8") as f:
         index = json.load(f)
     all_entries = index.get("files")

@@ -121,7 +121,7 @@ database:
 
   # Display-only tag stamped on new session records. Shown in the session
   # header line of `/grim history`. Safe to change mid-operation.
-  server-name: "ChangeMe"
+  server-name: "PESU-MC-S4"
 
 # Schema markers — see header comment in config.yml.
 config-flavor: V2

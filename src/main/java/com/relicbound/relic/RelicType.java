@@ -129,7 +129,7 @@ public enum RelicType {
             true,
             "Builder", "",
             "", "",
-            "Tool: does not count toward your weapon or utility limit. Free in the Competitor quest; rebuyable if lost."
+            "Tool: does not count toward your weapon or utility limit. Free in the Chapter 1 (Nether Pioneer) quest; rebuyable if lost."
     ),
     ZEPHYR_BOOTS(
             "zephyr_boots",
@@ -216,7 +216,7 @@ public enum RelicType {
     /** Clean unlock path text for the Codex UI. */
     public String unlockSummary() {
         return switch (this) {
-            case ARCHITECT_SCEPTER -> "Quest reward: complete the Competitor quest (free; rebuyable if lost).";
+            case ARCHITECT_SCEPTER -> "Quest reward: complete the Chapter 1 (Nether Pioneer) quest (free; rebuyable if lost).";
             default -> "Unlocked via Relic Shards, Bosses, or the Grand Tourney.";
         };
     }
@@ -231,8 +231,8 @@ public enum RelicType {
         if (mythic && hasRealMythic()) {
             return switch (this) {
                 case STORMCALLER_AXE -> "0–4 Storm Charges; full charge Cleaves 4.5b (+3.5).";
-                case PHANTOM_BLADE -> "Shadow Strike deals +4.5 from behind or post-Blink.";
-                case BLOODFANG_MACE -> "Every 2 hits Cinder 4.5 blast + Slag Pool.";
+                case PHANTOM_BLADE -> "Shadow Strike deals +4.0 from behind or post-Blink.";
+                case BLOODFANG_MACE -> "Every 3 hits Cinder 4.5 blast + Slag Pool.";
                 case SOULREAPER_BOW -> "Full-draw marks last 8s; 2nd mark detonates 3.5.";
                 default -> "";
             };
@@ -285,8 +285,8 @@ public enum RelicType {
     public String mythicSummary() {
         return switch (this) {
             case STORMCALLER_AXE -> "0–4 charges, 4.5b Cleave +3.5, 4 foes, 3s Afterstorm.";
-            case PHANTOM_BLADE -> "7s Blink 10.5b/8b, +4.5 Strike, 3.5s kill, 60% refund.";
-            case BLOODFANG_MACE -> "2-hit Cinder 4.5 + Slag, 11s Vault, 5.0b Slam 5.0.";
+            case PHANTOM_BLADE -> "7s Blink 10.0b/7.5b, +4.0 Strike, 3.5s kill, 60% refund.";
+            case BLOODFANG_MACE -> "3-hit Cinder 4.5 + Slag, 11s Vault, 5.0b Slam 5.0.";
             case SOULREAPER_BOW -> "8s marks 3.5, 12s 34b Piercer 6.0 + 4s Licht.";
             default -> "";
         };
@@ -319,8 +319,8 @@ public enum RelicType {
                 case PHANTOM_BLADE -> {
                     out.add("Cooldown: 7s • Mythic 1-of-1 • Two-Handed (no offhand)");
                     out.add("");
-                    out.add("Shadow Strike: rear hits or hits within 1.5s after Blink deal +4.5 damage.");
-                    out.add("Active [R] (7s): Shadow Blink behind your foe (10.5b target / 8b forward).");
+                    out.add("Shadow Strike: rear hits or hits within 1.5s after Blink deal +4.0 damage.");
+                    out.add("Active [R] (7s): Shadow Blink behind your foe (10.0b target / 7.5b forward).");
                     out.add("4s Snapback marker (0.1s recast). Adds a 0.3s delayed Judgement Slash (4.0 AP).");
                     out.add("Snapback also leaves a 3s Cut Scar (1.0 AP).");
                     out.add("Kill: 3.5s Speed I and 60% cooldown refund, floored at 2.5s.");
@@ -329,7 +329,7 @@ public enum RelicType {
                 case BLOODFANG_MACE -> {
                     out.add("Cooldown: 11s • Mythic 1-of-1 • Two-Handed (no offhand)");
                     out.add("");
-                    out.add("Every 2 hits ignite Cinder: a 0.3s fuse blasts for 4.5 in 3.2b (shield-blockable).");
+                    out.add("Every 3 hits ignite Cinder: a 0.3s fuse blasts for 4.5 in 3.2b (shield-blockable).");
                     out.add("Detonation also leaves a burning Slag Pool.");
                     out.add("Active [R] (11s): Molten Vault leaps 8b (needs 3b headroom) and slams for 5.0 in 5.0b.");
                     out.add("The slam leaves a ring Fissure around the crater.");
@@ -431,7 +431,7 @@ public enum RelicType {
                 out.add("Press [R]: Radial build menu.");
                 out.add("Middle-click: Pick block.");
                 out.add("Radial menu: shapes, sizes, modes (place/erase/replace), undo/redo, corner fill.");
-                out.add("Free in the Competitor quest; rebuyable if lost.");
+                out.add("Free in the Chapter 1 (Nether Pioneer) quest; rebuyable if lost.");
             }
             case ZEPHYR_BOOTS -> {
                 out.add("Cooldowns: Wind Dash 15s • Updraft 12s • Utility Relic");
@@ -456,8 +456,8 @@ public enum RelicType {
     public String mythicPerkLine() {
         return switch (this) {
             case STORMCALLER_AXE -> "Mythic Perk: Charges 0–4 | 120° Arcing Cleave 4.5b (+3.5) | [R] 8s 4-foe Chain Tempest | 3s Afterstorm free recast (50%)";
-            case PHANTOM_BLADE -> "Mythic Perk: [R] 7s Shadow Blink (10.5b / 8b) | Shadow Strike +4.5 | 3.5s Speed I + 60% refund | 0.3s Judgement Slash (4.0 AP) + 3s Cut Scar (1.0 AP)";
-            case BLOODFANG_MACE -> "Mythic Perk: Every 2 hits Cinder 4.5 in 3.2b + Slag Pool | [R] 11s Molten Vault 5.0 in 5.0b + ring Fissure";
+            case PHANTOM_BLADE -> "Mythic Perk: [R] 7s Shadow Blink (10.0b / 7.5b) | Shadow Strike +4.0 | 3.5s Speed I + 60% refund | 0.3s Judgement Slash (4.0 AP) + 3s Cut Scar (1.0 AP)";
+            case BLOODFANG_MACE -> "Mythic Perk: Every 3 hits Cinder 4.5 in 3.2b + Slag Pool | [R] 11s Molten Vault 5.0 in 5.0b + ring Fissure";
             case SOULREAPER_BOW -> "Mythic Perk: Marks 8s (3.5 AP, 1.75 bounce) | [R] 12s Soul Piercer 34b (6.0 + 2.5/mark) + 3.0 wallbang splash + 4s Licht Regen (3 arrows)";
             default -> "";
         };
@@ -490,7 +490,7 @@ public enum RelicType {
             out.add(mythicPerkLine());
         }
         out.add(tradeoff);
-        out.add("Stealable in PvP | No Ender Chests | 4-Day Inactivity Reclaim");
+        out.add("Stealable in PvP | No Ender Chests | 10-Day Inactivity Reclaim");
         return out;
     }
 
@@ -551,7 +551,7 @@ public enum RelicType {
             lore.add(Component.literal(mythicPerkLine()).withStyle(ChatFormatting.LIGHT_PURPLE));
         }
         lore.add(Component.literal(tradeoff).withStyle(ChatFormatting.RED));
-        lore.add(Component.literal("Stealable in PvP | No Ender Chests | 4-Day Inactivity Reclaim")
+        lore.add(Component.literal("Stealable in PvP | No Ender Chests | 10-Day Inactivity Reclaim")
                 .withStyle(ChatFormatting.DARK_GRAY));
         return new ItemLore(lore);
     }

@@ -206,6 +206,7 @@ public class EventManager {
     private UUID bountyTarget = null;
     private String bountyTargetName = "";
     private long nextBountyPingTick = 0;
+    private long nextStructureHuntHintTick = 0;
     private static final long BOUNTY_LOGIN_GRACE_MILLIS = 120_000L;
     private static final long BOUNTY_PVP_RECENCY_MILLIS = 24L * 60L * 60L * 1000L;
     private static final long BOUNTY_CLAIM_COOLDOWN_MILLIS = 60L * 60L * 1000L;
@@ -470,6 +471,11 @@ public class EventManager {
                                 .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
                         bossBar.setProgress(Math.min(1f, remSec / (float) Math.max(60,
                                 RelicboundMod.CONFIG.structureHuntDurationMinutes * 60)));
+                        if (tick >= nextStructureHuntHintTick) {
+                            broadcast(server, "STRUCTURE HUNT reminder: " + structureHuntCompassHint(),
+                                    ChatFormatting.AQUA);
+                            nextStructureHuntHintTick = tick + 120L * 20L;
+                        }
                     }
                     case BOSS_RAID -> {
                         tickBossBar(server, "BOSS RAID ZONE", remSec);
@@ -1051,6 +1057,7 @@ public class EventManager {
         nextBountyPingTick = 0;
         structureHuntTarget = null;
         structureHuntBiome = false;
+        nextStructureHuntHintTick = 0;
 
         switch (kind) {
             case BLOOD_MOON -> {
@@ -1090,8 +1097,10 @@ public class EventManager {
                 eventEndTick = tick + Math.max(5, RelicboundMod.CONFIG.structureHuntDurationMinutes) * 60 * 20L;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("STRUCTURE HUNT"),
                         BossEvent.BossBarColor.BLUE, BossEvent.BossBarOverlay.PROGRESS);
+                nextStructureHuntHintTick = tick + 120L * 20L;
                 broadcast(server, "STRUCTURE HUNT! Reach " + structureHuntLabel()
-                        + " and run /relic submit inside it. First explorer wins 1 Relic Token + 2 Shards + 8 Diamonds!",
+                        + " and run /relic submit inside it. " + structureHuntCompassHint()
+                        + " First explorer wins 1 Relic Token + 2 Shards + 8 Diamonds!",
                         ChatFormatting.AQUA);
             }
             case BOSS_RAID -> {
@@ -1603,25 +1612,18 @@ public class EventManager {
         // namespace (Better End ships both structures and biomes).
         Map<String, Boolean> candidates = new LinkedHashMap<>();
         for (String id : RelicboundMod.CONFIG.structureHuntStructureIds) {
-            if (isRegistered(structures, id)) candidates.put(id, false);
+            if (!isRegistered(structures, id)) continue;
+            // Skip Better End / Better Nether structures when the live
+            // dimension's BiomeSource has no matching modded biomes, since
+            // those structures can never generate and the hunt would be
+            // unreachable. Inspecting the BiomeSource avoids the main-thread
+            // chunk generation that findNearestMapStructure would trigger.
+            if (isUnreachableModdedDimensionContent(server, id, "structure")) continue;
+            candidates.put(id, false);
         }
         for (String id : RelicboundMod.CONFIG.structureHuntBiomeIds) {
             if (!isRegistered(biomes, id)) continue;
-            String namespace = ContentTargets.namespace(id);
-            if ("betterend".equals(namespace)
-                    && !hasLiveDimensionBiomeNamespace(server, Level.END, "betterend")) {
-                RelicboundMod.LOGGER.warn(
-                        "[Relicbound] Skipping Structure Hunt biome '{}': live minecraft:the_end BiomeSource has no betterend: biomes",
-                        id);
-                continue;
-            }
-            if ("betternether".equals(namespace)
-                    && !hasLiveDimensionBiomeNamespace(server, Level.NETHER, "betternether")) {
-                RelicboundMod.LOGGER.warn(
-                        "[Relicbound] Skipping Structure Hunt biome '{}': live minecraft:the_nether BiomeSource has no betternether: biomes",
-                        id);
-                continue;
-            }
+            if (isUnreachableModdedDimensionContent(server, id, "biome")) continue;
             candidates.put(id, true);
         }
         if (candidates.isEmpty()) {
@@ -1638,6 +1640,34 @@ public class EventManager {
             break;
         }
         return structureHuntTarget != null;
+    }
+
+    /**
+     * Better End / Better Nether content only generates when the live
+     * dimension's BiomeSource actually contains that mod's biomes. Checking
+     * the already-loaded BiomeSource is safe on the server thread; querying
+     * structures via findNearestMapStructure would force synchronous chunk
+     * generation and lag spikes.
+     */
+    private static boolean isUnreachableModdedDimensionContent(MinecraftServer server,
+                                                               String id,
+                                                               String kind) {
+        String namespace = ContentTargets.namespace(id);
+        if ("betterend".equals(namespace)
+                && !hasLiveDimensionBiomeNamespace(server, Level.END, "betterend")) {
+            RelicboundMod.LOGGER.warn(
+                    "[Relicbound] Skipping Structure Hunt {} '{}': live minecraft:the_end BiomeSource has no betterend: biomes",
+                    kind, id);
+            return true;
+        }
+        if ("betternether".equals(namespace)
+                && !hasLiveDimensionBiomeNamespace(server, Level.NETHER, "betternether")) {
+            RelicboundMod.LOGGER.warn(
+                    "[Relicbound] Skipping Structure Hunt {} '{}': live minecraft:the_nether BiomeSource has no betternether: biomes",
+                    kind, id);
+            return true;
+        }
+        return false;
     }
 
     private static boolean isRegistered(net.minecraft.core.Registry<?> registry, String id) {
@@ -1680,6 +1710,12 @@ public class EventManager {
         String path = ContentTargets.path(structureHuntTarget).replace('_', ' ');
         String kind = structureHuntBiome ? "biome" : "structure";
         return path + " (" + kind + ")";
+    }
+
+    private String structureHuntCompassHint() {
+        return structureHuntBiome
+                ? "Tip: use Nature's Compass to locate the target biome."
+                : "Tip: use Explorer's Compass to locate the target structure.";
     }
 
     private boolean isAtStructureHuntTarget(ServerPlayer player) {
@@ -1819,11 +1855,21 @@ public class EventManager {
         return false;
     }
 
+    /**
+     * True only when every pair of players on the hill is friendly to each
+     * other. Uses the full RELICS.isFriendly check (OPAC parties, mutual
+     * allies, claim trust, /party duel allies, and scoreboard teams while
+     * still respecting BLACKOUT and active PvP opponents) so an OPAC party
+     * or /party group can capture together instead of freezing as contested.
+     */
     private boolean allAllied(List<ServerPlayer> ring) {
         if (ring.size() <= 1) return true;
-        ServerPlayer lead = ring.get(0);
-        for (int i = 1; i < ring.size(); i++) {
-            if (!RelicboundMod.RELICS.isAlly(lead, ring.get(i))) return false;
+        for (int i = 0; i < ring.size(); i++) {
+            for (int j = i + 1; j < ring.size(); j++) {
+                if (!RelicboundMod.RELICS.isFriendly(ring.get(i), ring.get(j))) {
+                    return false;
+                }
+            }
         }
         return true;
     }
@@ -2204,7 +2250,8 @@ public class EventManager {
         }
         if (!isAtStructureHuntTarget(player)) {
             player.sendSystemMessage(Component.literal("[Relicbound] You must be inside "
-                    + structureHuntLabel() + " to submit.").withStyle(ChatFormatting.RED));
+                    + structureHuntLabel() + " to submit. " + structureHuntCompassHint())
+                    .withStyle(ChatFormatting.RED));
             return false;
         }
         giveOrDrop(player, RelicboundMod.RELICS.createRelicTokenStack(1));
@@ -2454,36 +2501,42 @@ public class EventManager {
             List<Map.Entry<UUID, Double>> ranking = new ArrayList<>(bossDamageByPlayer.entrySet());
             ranking.sort(Map.Entry.<UUID, Double>comparingByValue().reversed());
             ServerPlayer topDamager = null;
+            double topDamagerDamage = 0.0;
             for (Map.Entry<UUID, Double> entry : ranking) {
                 ServerPlayer candidate = server.getPlayerList().getPlayer(entry.getKey());
                 if (isEligible(candidate)) {
                     topDamager = candidate;
+                    topDamagerDamage = entry.getValue();
                     break;
                 }
             }
 
-            // MVP is the top damage contributor; fall back to the killer when
-            // no player damage was recorded.
+            // MVP is the top eligible damage contributor; fall back to the
+            // eligible credited killer only when no eligible player damage was
+            // recorded. This keeps MVP, primary loot and the MVP record aligned
+            // even if an offline/creative/ineligible player ranked first.
             UUID mvpUuid = null;
             String mvpName = "Unknown";
             double mvpDamage = 0.0;
-            if (!ranking.isEmpty()) {
-                Map.Entry<UUID, Double> top = ranking.get(0);
-                mvpUuid = top.getKey();
-                mvpDamage = top.getValue();
-                ServerPlayer mvpOnline = server.getPlayerList().getPlayer(mvpUuid);
-                mvpName = mvpOnline != null
-                        ? mvpOnline.getName().getString()
-                        : bossDamagerNames.getOrDefault(mvpUuid, RelicboundMod.STATE.displayName(mvpUuid));
+            if (topDamager != null) {
+                mvpUuid = topDamager.getUUID();
+                mvpName = topDamager.getName().getString();
+                mvpDamage = topDamagerDamage;
             } else if (isEligible(creditedKiller)) {
                 mvpUuid = creditedKiller.getUUID();
                 mvpName = creditedKiller.getName().getString();
             }
 
-            // The killer gets full credit; if no eligible killer was resolved
-            // (e.g. a DoT or a creative tester), the #1 damage dealer inherits
-            // the kill rewards.
-            ServerPlayer primary = isEligible(creditedKiller) ? creditedKiller : topDamager;
+            // The #1 eligible damage dealer is the MVP and receives the full
+            // primary rewards (including the 1-of-1 Mythic roll); only fall
+            // back to the credited killer when no eligible player damage was
+            // recorded. This stops a late last-hit from stealing the Mythic
+            // or full boss loot from the damage MVP.
+            ServerPlayer primary = topDamager != null
+                    ? topDamager
+                    : (isEligible(creditedKiller) ? creditedKiller : null);
+            boolean killingBlowBonus = primary != null && isEligible(creditedKiller)
+                    && !creditedKiller.getUUID().equals(primary.getUUID());
             if (primary != null) {
                 ServerPlayer recordKiller = isEligible(creditedKiller) ? creditedKiller : primary;
                 if (recordKiller != null) {
@@ -2507,8 +2560,22 @@ public class EventManager {
                         RelicboundMod.RELICS.awardUnclaimedRelic(server, primary);
                     }
                 }
-                broadcast(server, primary.getName().getString() + " slew the "
-                        + (mythic ? "MYTHIC OVERLORD" : "RELICBOUND WARLORD") + "!", ChatFormatting.GOLD);
+                String bossTitle = mythic ? "MYTHIC OVERLORD" : "RELICBOUND WARLORD";
+                if (killingBlowBonus) {
+                    // Landing the final blow still feels rewarding, but it
+                    // must not take the Mythic or primary loot from the MVP.
+                    giveOrDrop(creditedKiller, RelicboundMod.RELICS.createShardStack(1));
+                    giveOrDrop(creditedKiller, new ItemStack(Items.DIAMOND, 4));
+                    if (!SessionLock.isProtectedTemporaryInventory(creditedKiller)) {
+                        RelicboundMod.QUESTS.onBossDefeated(creditedKiller, mythic);
+                    }
+                    broadcast(server, creditedKiller.getName().getString() + " landed the killing blow on the "
+                            + bossTitle + ", but " + primary.getName().getString()
+                            + " claimed MVP & primary loot!", ChatFormatting.GOLD);
+                } else {
+                    broadcast(server, primary.getName().getString() + " slew the "
+                            + bossTitle + "!", ChatFormatting.GOLD);
+                }
                 if (!SessionLock.isProtectedTemporaryInventory(primary)) {
                     RelicboundMod.QUESTS.onBossDefeated(primary, mythic);
                 }
@@ -2542,14 +2609,16 @@ public class EventManager {
             }
             DiscordEventWebhook.postBossDefeated(bossName, mvpUuid != null ? mvpName : "No player");
 
-            // Assist rewards: >= 10% of max HP. The primary/killer is skipped
-            // because they already received the full kill reward above.
+            // Assist rewards: >= 10% of max HP. The primary/MVP and any killer
+            // who already received the killing-blow shard are skipped so no
+            // one is double-rewarded for the same boss kill.
             float assistThreshold = maxHp * 0.10f;
             for (Map.Entry<UUID, Double> entry : ranking) {
                 if (entry.getValue() < assistThreshold) continue;
                 ServerPlayer p = server.getPlayerList().getPlayer(entry.getKey());
                 if (!isEligible(p)) continue;
                 if (primary != null && p.getUUID().equals(primary.getUUID())) continue;
+                if (killingBlowBonus && p.getUUID().equals(creditedKiller.getUUID())) continue;
                 giveOrDrop(p, RelicboundMod.RELICS.createShardStack(mythic ? 2 : 1));
                 if (!SessionLock.isProtectedTemporaryInventory(p)) {
                     RelicboundMod.QUESTS.onBossDefeated(p, mythic);
@@ -2772,6 +2841,7 @@ public class EventManager {
         bountyTarget = null;
         bountyTargetName = "";
         nextBountyPingTick = 0;
+        nextStructureHuntHintTick = 0;
         structureHuntTarget = null;
         structureHuntBiome = false;
         bloodMoonKills.clear();

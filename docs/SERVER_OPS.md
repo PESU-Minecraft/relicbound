@@ -13,15 +13,15 @@ production copy is `server/config/relicbound.json`.
 | Server mod set | **Complete** — 97 jars (88 base + 9 S4 server-only additions), every jar verified against `server/mods-manifest.tsv` (SHA-512); Chunky is server-only and upgraded to `1.5.116` |
 | Fabric API | `0.161.1+26.2` |
 | Launch mode | **Mode B** — `online-mode=false`, `enforce-secure-profile=false`, `white-list=true`, `enforce-whitelist=true`; EasyAuth is the password gate, the whitelist is the admission gate |
-| Client mod allowlist | **Option A**: core integrity (`requireCoreJarIntegrity=true`, `requiredCoreModIds`) + always-on `blockedModIds` + `[ModCheck] AUDIT` logging. 158 mod IDs + 78 JAR SHA-256 hashes ship for the optional `strictWhitelistMode=true` exact-pack mode, matching the 77 mods in `pack/extracted/modrinth.index.json` plus the Relicbound override; **Chunky is not in the client allowlist or pack** |
-| Performance / crash safety | Krypton, C2ME, VMP, ScalableLux, ServerCore, Neruina (+ Configurable), Get It Together Drops, Let Me Despawn (+ Almanac), Fabric Per-Player Spawns, Debugify, Ksyxis, AchievementOptimizer, Structure Layout Optimizer (+ ResourcefulConfig), Entity View Distance, CrashExploitFixer, RecipeCooldown, Quick Pack, Disconnect Packet Fix, RailOptimization |
-| GrimAC | **Fabric 26.2 build exists and is included** (`2.3.75-078259b`), optional defence-in-depth; datastore history disabled via `config/GrimAC/database.yml`; Day-1 `config/GrimAC/punishments.yml` is alert-heavy and never auto-bans; shipped `config/GrimAC/config.yml` sets `alerts.print-to-console: false` and `check-for-updates: false`; PacketEvents modded-item guard lives in the mod so `/relics testkit` items do not trip checks |
-| EasyAuth | Included, server-side only, **required for Mode B**; hardened `session-timeout=0`, 5 login tries, 120s kick timeout, 6-char password floor, username-spoof checks, NAT-safe `ip-limit` (250 accounts/IP, 110 concurrent sessions/IP), single custom-packet allowlist; SQLite DB at `EasyAuth/easyauth.db` |
+| Client mod check | **Option A**: `strictWhitelistMode=false` (intentionally kept because students may add client mods), core JAR integrity (`requireCoreJarIntegrity=true`, the 5 `requiredCoreModIds` + pinned core JAR hashes) + always-on `blockedModIds` + `[ModCheck] AUDIT` logging; EasyAuth/whitelist/GrimAC/Ledger remain. 159 mod IDs + 78 JAR SHA-256 hashes ship for the optional `strictWhitelistMode=true` exact-pack mode, matching the 77 mods in `pack/extracted/modrinth.index.json` plus the Relicbound override; **Chunky is not in the client allowlist or pack**; **AmbientSounds stays in the base pack** (client-optional, do not remove) |
+| Performance / crash safety | Krypton, C2ME, VMP, ScalableLux, ServerCore, Neruina (+ Configurable), Get It Together Drops, Let Me Despawn (+ Almanac), Fabric Per-Player Spawns, Debugify, Ksyxis, AchievementOptimizer, Structure Layout Optimizer (+ ResourcefulConfig), Entity View Distance, CrashExploitFixer, RecipeCooldown, Quick Pack, Disconnect Packet Fix, RailOptimization. Parity-oriented defaults; accepted minor behavior/startup trade-offs are listed under "Parity-focused defaults" below |
+| GrimAC | **Fabric 26.2 build exists and is included** (`2.3.75-078259b`), optional defence-in-depth; bundled Fabric jar lacks `sqlite-jdbc`, so `config/GrimAC/database.yml` keeps `database.enabled: false` with display tag `server-name: PESU-MC-S4` and persistent `/grim history` unavailable; Day-1 `config/GrimAC/punishments.yml` is alert-heavy, never auto-bans, and only `BadPackets` kicks at `80:40` while `Simulation`/`Reach`/`Hitboxes`/`Misc` are alert/log-only with deduplicated log intervals; staff review live `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger rollback/audit; shipped `config/GrimAC/config.yml` sets `alerts.print-to-console: false` and `check-for-updates: false`; PacketEvents modded-item guard lives in the mod so `/relics testkit` items do not trip checks |
+| EasyAuth | Included, server-side only, **required for Mode B**; hardened `session-timeout=0`, 5 login tries, 120s kick timeout, 8-character password floor, username-spoof checks, NAT-safe `ip-limit` (250 accounts/IP, 110 concurrent sessions/IP), single custom-packet allowlist; SQLite DB at `EasyAuth/easyauth.db` |
 | Discord | **Simple Discord Link 3.4.5 + CraterLib 26.2-3.1.3**, shipped **disabled** (`enabled = false`, blank token/webhooks/channel IDs); plus Relicbound's **built-in event webhook** (`discordEventWebhookEnabled: false`, `discordEventWebhookUrl: ""` in `config/relicbound.json`) — strictly off by default, no Discord API traffic until an admin opts in |
 | Permissions / skins / QoL | LuckPerms (paste-ready groups in `config/luckperms/setup-groups.txt`), Skin Restorer, InvRestore, No Portals, Locator Bar Removed, Sparse Structures, Styled Player List, Voice Chat Interaction, AudioPlayer, Players Drop Heads, RightClickHarvest, Trade Cycling, Universal Shops, Image2Map, Sit! |
-| Chunky | Server-only `Chunky-Fabric-1.5.116.jar`; pre-gen commands in §8; border expands 5,000 → 7,500 → 10,000 blocks across over three weeks |
+| Chunky | Server-only `Chunky-Fabric-1.5.116.jar`; pre-gen commands in §8; initial border is **20,000 blocks across** (`worldborder set 20000`, ±10,000 radius); optional later expansion via `worldborder set <diameter> 600` |
 | systemd | `server/pesu-mc-s4.service` — Java 25 Generational ZGC (`-Xms16G -Xmx16G -XX:SoftMaxHeapSize=14G`, `-XX:+UseZGC`, `-XX:+UseCompactObjectHeaders`, `-XX:+AlwaysPreTouch`, `-XX:+UseTransparentHugePages`, `-XX:ConcGCThreads=2`) sized for the `pesumc.top` 8 vCPU / 64 GB host, `MALLOC_ARENA_MAX=2`, `User=minecraft`, journald, graceful SIGINT stop |
-| Backups | `server/backup.sh`: world + configs + `EasyAuth/easyauth.db` + `mods/luckperms/luckperms-h2-v2.mv.db`, configurable `KEEP` (default 7), lock + log, cron-friendly; hourly cron example in `docs/LAUNCH_CHECKLIST.md` |
+| Backups | `server/backup.sh`: world + configs + `EasyAuth/easyauth.db` + `mods/luckperms/luckperms-h2-v2.mv.db`, right-sized for the **100 GB total disk**: configurable `KEEP` (default **3**), built-in `MIN_FREE_MB=5120` (5 GB free-space floor), tar-listing verification + `.sha256` sidecar, lock + log, cron-friendly; `server/quiesce-backup.sh` live wrapper (systemd stop/start, `QUIESCE_CMD`/`RESUME_CMD`, or console FIFO `save-off`/`save-all flush`/`save-on`; no RCON), `server/restore-drill.sh` isolated restore check, `server/preflight-world.sh` launch readiness; 8-hourly/daily cron + daily off-host example in `docs/LAUNCH_CHECKLIST.md` |
 
 ## `pesumc.top` Production Profile & Crafty Controller Command
 
@@ -34,7 +34,7 @@ The live production server at **`https://pesumc.top/`** is a Google Cloud C4D ho
 | RAM | **64 GB DDR5** |
 | Management | **Crafty Controller** dashboard + GCP idle detection and automated scaling policies |
 | Capacity / network | **100 max players** (`0/100 Players` on the website and S3), dedicated static IP `pesumc.top`, `< 30 ms` ping |
-| Gameplay | `view-distance=12` / `simulation-distance=12`, full vanilla mob/villager/redstone behavior, zero gameplay compromises |
+| Gameplay | `view-distance=12` / `simulation-distance=12`, vanilla-parity mob/villager/redstone defaults (AI/breeding/activation-range/dynamic trimming disabled); accepted minor optimizer behavior/startup trade-offs are listed below |
 | JVM heap | **16G** Generational ZGC (`-XX:SoftMaxHeapSize=14G`) leaving ~48 GB for Linux LZ4 world page cache, Crafty Controller, SQLite/H2 and OS |
 
 ### Ready-to-paste Crafty Controller Server Execution Command
@@ -67,12 +67,27 @@ threads (`-XX:ConcGCThreads=2`) + 1 Netty/Ledger/OS thread = 8 runnable threads
 across 8 vCPUs, with the two GC threads not over-subscribing the 4 physical Zen 5
 cores.
 
-**Zero-compromise protection:** `server/config/servercore/config.yml` sets
-`dynamic.enabled: false` so ServerCore never dynamically lowers simulation/view
-distance, chunk-tick distance or mobcap percentage when MSPT rises, and pins the
-schema-verified `dynamic.default-values.CHUNK_TICK_DISTANCE: 12` (the mod's
-hardcoded default is `10`, which would clamp mob spawning/ticking below
-`simulation-distance=12`) with `MOBCAP_PERCENTAGE: 100`.
+**Parity-focused defaults:**
+`server/config/servercore/config.yml` sets `dynamic.enabled: false` so ServerCore
+never dynamically lowers simulation/view distance, chunk-tick distance or mobcap
+percentage when MSPT rises, disables villager lobotomy / breeding caps /
+activation-range throttling, and pins the schema-verified
+`dynamic.default-values.CHUNK_TICK_DISTANCE: 12` (the mod's hardcoded default is
+`10`, which would clamp mob spawning/ticking below `simulation-distance=12`) with
+`MOBCAP_PERCENTAGE: 100`. The 11 parity-safe Relicbound flags stay `true`, and
+`optimizePathfindingBackoff` / `optimizeThirdPartyTickHogs` stay `false`. Some
+bundled optimizations still make minor behavior/startup trade-offs: **Clumps**
+merges XP orbs, **Let Me Despawn** despawns mobs that picked up items, **Ksyxis**
+releases always-loaded spawn chunks, **ServerCore** keeps XP merge
+(`xp-merge-fraction: 40`, `xp-merge-radius: 0.5`), item merge
+(`item-merge-radius: 0.5`), `autosave-interval-seconds: 300`,
+`reduce-sync-loads: true` and `cache-ticking-chunks: true`, **RecipeCooldown**
+limits recipe-book requests to 50 ms per player, **Get It Together Drops**
+merges nearby item drops, and performance mods (Lithium, FerriteCore, C2ME
+alpha, Krypton, VMP, ScalableLux, RailOptimization, Structure Layout Optimizer,
+AchievementOptimizer, Quick Pack, CrashExploitFixer, Disconnect Packet Fix)
+change implementation details and startup timing. Describe the server as parity-focused with accepted minor
+optimizer differences.
 
 ## Directory layout
 
@@ -81,7 +96,7 @@ server/
 ├── server.properties              # production settings (whitelist/online-mode/border cap/MOTD)
 ├── server-icon.png                # 64×64 RGBA server icon (gold/violet relic emblem, no title logo pack)
 ├── config/
-│   ├── relicbound.json         # production config (strict client allowlist)
+│   ├── relicbound.json         # production config (Option A client mod check, strictWhitelistMode=false)
 │   ├── relicbound/
 │   │   ├── relics.json            # editable weapon tuning (/relics reload)
 │   │   └── loot.json              # editable relic-shard loot injection
@@ -90,7 +105,7 @@ server/
 │   ├── EasyAuth/
 │   │   ├── README.md              # Mode B production checklist + schema notes
 │   │   ├── main.conf              # session-timeout=0, 120s kick, 5 tries, spawn safety
-│   │   └── extended.conf          # lockdown, 6-char passwords, ip-limit, mod-check allowlist
+│   │   └── extended.conf          # lockdown, 8-char password floor, ip-limit, mod-check allowlist
 │   ├── GrimAC/
 │   │   ├── README.md              # status, tolerance + fallback
 │   │   ├── config.yml             # console alerts + update check off; checks unchanged
@@ -122,11 +137,14 @@ server/
 ├── install-parkour-dimension.sh   # installs relicbound:parkour regions into a world
 ├── parkour-world/
 │   └── parkour-regions.tar.gz     # Parkour Line + Tryzz's Parkour Spiral regions
-├── backup.sh                      # POSIX sh backup (world + configs, configurable KEEP)
-├── backups/                       # archives + backup.log (git-ignored by convention)
+├── backup.sh                      # POSIX sh backup (world + configs; verifies tar + .sha256 sidecar; KEEP=3, MIN_FREE_MB=5120)
+├── quiesce-backup.sh              # live backup wrapper (systemd stop/backup/start, QUIESCE_CMD/RESUME_CMD, or console FIFO)
+├── restore-drill.sh               # verifies archive/sidecar and test-extracts into isolated scratch dir
+├── preflight-world.sh             # static bundle + optional world launch-readiness checks
+├── backups/                       # archives + .sha256 sidecars + backup.log (git-ignored by convention)
 ├── pesu-mc-s4.service             # production systemd unit template
 ├── whitelist.json                 # [] — add players before opening
-├── ops.json                       # [] — add admins before opening
+├── ops.json                       # [] — curated explicit OP levels (2 moderator/staff, 3 admin, 4 owner)
 └── client-allowlist-sha256.tsv    # audit list of the 78 client JAR SHA-256s
 ready-mods/                        # download cache for server extras + pack deps
 dist/PESU-MC-S4-26.2.mrpack        # client pack (built from pack/extracted/modrinth.index.json)
@@ -163,6 +181,7 @@ cp -a /path/to/relicbound-26.2/server/. /srv/minecraft/pesu-mc-s4/
 cd /srv/minecraft/pesu-mc-s4
 sh sync-mods.sh          # downloads/copies all 97 jars and verifies SHA-512
 sh install-parkour-dimension.sh world   # installs relicbound:parkour regions
+sh preflight-world.sh world              # static + world checks; exits nonzero on FAIL
 ```
 
 **World preset requirement:** the Overworld must be created with
@@ -187,14 +206,18 @@ Accept the Minecraft EULA (read it first):
 echo "eula=true" > eula.txt
 ```
 
-Add admins and whitelist entries **before** opening the server:
+Add whitelist entries and curate `ops.json` **before** opening the server:
 
 ```bash
 # From the server console after first start, or edit the JSON files offline:
 whitelist add <PlayerName>
-op <AdminName>
 whitelist list
+# MC 26.2 OP levels: ALL=0, MODERATORS=1, GAMEMASTERS=2, ADMINS=3, OWNERS=4.
+# server.properties has op-permission-level=2, so plain `op <name>` grants the
+# moderator/event-staff GAMEMASTERS tier; for admins set "level": 3 and for the
+# single owner set "level": 4 in the curated ops.json.
 ```
+
 
 Start:
 
@@ -238,27 +261,30 @@ Key values in the shipped file:
 | `online-mode` | `false` | Mode B: cracked/SKLauncher allowed; EasyAuth passwords are the account gate |
 | `enforce-secure-profile` | `false` | Required with offline mode |
 | `level-type` | `wover\:normal` | WorldWeaver preset required for BetterEnd/BetterNether biome generation; plain `minecraft\:normal` disables them |
-| `max-world-size` | `5000` | Caps the world border radius at 5,000 blocks (10,000 across), leaving room for the Week 2/3 expansions |
+| `max-world-size` | `29999984` | Vanilla max radius cap so `worldborder set 20000` (±10,000 radius, 20,000 across) and any future expansion are never clipped at 5,000 |
 | `max-players` | `100` | Matches the `pesumc.top` production capacity (100-player slot count) |
-| `view-distance` / `simulation-distance` | `12` / `12` | Production `pesumc.top` zero-gameplay-compromise default: full 12-chunk view with simulation distance >= view distance |
+| `view-distance` / `simulation-distance` | `12` / `12` | Production `pesumc.top` parity-focused default: full 12-chunk view with simulation distance >= view distance (minor optimizer trade-offs listed below) |
+| `op-permission-level` | `2` | Default level for `/op`: MC 26.2 GAMEMASTERS (`COMMANDS_GAMEMASTER`), enough for `/relics` (legacy `/relic`), `/whitelist` and tournament ops; admins/owner get explicit level 3/4 in curated `ops.json` |
 | `sync-chunk-writes` | `false` | Less synchronous chunk I/O; OS page cache and clean save-all/stop flush |
 | `region-file-compression` | `lz4` | Faster region read/write than deflate (slightly larger region files) |
 | `max-chained-neighbor-updates` | `1000000` | Vanilla default so large redstone contraptions are never truncated |
 | `spawn-protection` | `16` | Protects spawn |
 | `enable-rcon` / `enable-query` | `false` | No unauthenticated remote admin surface |
 | `pause-when-empty-seconds` | `60` | Saves CPU on an empty server |
+| `player-idle-timeout` | `0` | Preserves AFK farms and idle players; `20` is only an optional emergency ops lever if player count saturates near 95–100 |
 | `difficulty` | `hard` | Season difficulty |
 | `allow-flight` | `true` | Hang Glider and elytra-safe; GrimAC still checks movement |
 | `motd` | gold/diamond 2-line S4 Relicbound MOTD | Server-list greeting (`§`/`\u00A7` colours, `\n` second line); edit only this line |
 | `server-icon.png` | `64×64` RGBA PNG | Gold-bordered obsidian/violet crossed-relic emblem shown in the multiplayer list; no client resource pack or title-screen logo is used |
 
 `allow-flight=true` is required for Hang Glider and prevents false kicks; movement
-exploits remain covered by GrimAC plus the strict client allowlist.
+exploits remain covered by GrimAC plus the Relicbound Option A core-integrity client-mod check
+(`strictWhitelistMode=false`).
 
-**Zero-gameplay-compromise defaults (`pesumc.top`):** production runs
+**Parity-focused defaults (`pesumc.top`):** production runs
 `simulation-distance=12` / `view-distance=12`, restores vanilla
-`max-chained-neighbor-updates=1000000`, and keeps every gameplay-behaviour throttle off
-by default. ServerCore villager lobotomy, breeding caps and activation-range throttling
+`max-chained-neighbor-updates=1000000`, and keeps gameplay-changing throttles off by
+default. ServerCore villager lobotomy, breeding caps and activation-range throttling
 are disabled (the boss-exclusion block remains ready for opt-in use), dynamic MSPT
 trimming is disabled (`dynamic.enabled: false`) with schema-verified
 `dynamic.default-values.CHUNK_TICK_DISTANCE: 12` and `MOBCAP_PERCENTAGE: 100` so
@@ -267,10 +293,14 @@ is off for exact vanilla biome spawn parity, `entity-view-distance.json` is `"di
 (no item/XP-orb/armor-stand/item-frame tracking pop-in), Tom's Storage uses upstream
 `invConnectorScanRange = 16` / `basicHopperCooldown = 10` with `onlyTrims = false` and
 `runMultithreaded = false`, Traveler's Backpack restores magnet `tickRate = 10` and refill
-`tickRate = 5`, and Relicbound defaults both `optimizePathfindingBackoff = false` and
-`optimizeThirdPartyTickHogs = false` while keeping the 11 parity-safe optimization flags
-`true`. Non-gameplay-safe throttles remain opt-in only if a future host is genuinely
-overloaded; see the config-schema notes below.
+`tickRate = 5`, and Relicbound defaults
+`optimizePathfindingBackoff = false` and `optimizeThirdPartyTickHogs = false` while
+keeping the 11 parity-safe optimization flags `true`. **Accepted minor
+behavior/startup trade-offs remain:** Clumps merges XP orbs; Let Me Despawn
+despawns item-carrying mobs; Ksyxis releases spawn chunks; ServerCore keeps XP/item
+merge radii, `reduce-sync-loads`, `cache-ticking-chunks` and 300s autosave; and
+RecipeCooldown limits recipe-book requests to 50 ms per player. Do not call the
+configuration as having no behavior/startup trade-offs. See the config-schema notes below.
 
 ## 3. Mod list and verification
 
@@ -537,7 +567,7 @@ do not ship a world-level lock by default.
   `activation_range.yml` / `breeding_cap.yml` files in this version. `config.yml` carries
   the exact top-level sections `features`, `dynamic`, `breeding-cap`, `mob-spawning`,
   `commands`, and `activation-range` (dotted keys such as `lobotomize-villagers.enabled`
-  are nested). The shipped zero-gameplay-compromise `config.yml` keeps
+  are nested). The shipped parity-focused `config.yml` keeps
   `lobotomize-villagers` default `enabled: false` (`tick-interval: 20`),
   `breeding-cap` default `enabled: false` (limits kept ready for opt-in:
   `villagers: limit 32 / range 64`, `animals: limit 32 / range 32`,
@@ -571,7 +601,7 @@ do not ship a world-level lock by default.
   keys `CONFIG_VERSION_DONT_TOUCH_THIS` (`1`), `_comment`, `mode`, and
   `entityViewDistance` (`minecraft:item` 32, `minecraft:experience_orb` 32,
   `minecraft:armor_stand` 48, `minecraft:item_frame` 48, `minecraft:glow_item_frame` 48).
-  The shipped zero-gameplay-compromise default is `mode: "disabled"` (no tracking-range
+  The shipped default is `mode: "disabled"` (no tracking-range
   reduction / pop-in on items, XP orbs, armor stands, or item frames). Setting
   `mode: "server"` is an opt-in throttle; players and bosses are intentionally absent
   from `entityViewDistance` so they would keep vanilla tracking range.
@@ -597,10 +627,10 @@ do not ship a world-level lock by default.
   `backpackUpgrades.refillUpgradeSettings.tickRate = 5` are restored to their original
   responsiveness.
 * **GrimAC (`config/GrimAC/config.yml`):** ships the bundled 2.3.75 default with only
-  `alerts.print-to-console: false` and `check-for-updates: false`; all anticheat checks,
-  `punishments.yml`, and `database.yml` are untouched.
+  `alerts.print-to-console: false` and `check-for-updates: false`; all anticheat checks
+  are unchanged; `punishments.yml` and `database.yml` are the shipped templates described above.
 * **Relicbound server-optimization booleans:** `config/relicbound.json` (and
-  `RelicboundConfig.java` defaults) keep all **11** zero-gameplay-compromise flags `true`:
+  `RelicboundConfig.java` defaults) keep all **11** parity-safe flags `true`:
   `enableRecipeLookupCache`, `enableVanillaMoveExemption`, `optimizeArmorStands`,
   `optimizeBrainSensors`, `optimizeGroundedArrows`, `optimizeGoalSelector`,
   `optimizeEntityTracking`, `optimizeEntityBlockEffects`, `coalesceNetworkFlushes`,
@@ -664,8 +694,29 @@ op <AdminName>
 
 With `online-mode=false`, add players by their exact **cracked/SKLauncher username**
 because there is no Mojang UUID check. EasyAuth is the password gate; the whitelist is the
-admission gate. If you deliberately switch back to `online-mode=true` (Mode A), add players
-by their Mojang name and keep EasyAuth optional.
+admission gate. **Mode B username-squatting mitigation:** coordinate whitelist admission
+with Discord IGN verification (match each student's exact cracked/SKLauncher username to
+their Discord identity) and give newly admitted players an immediate `/register` window
+before opening admission to the next batch so nobody can claim an unregistered student's
+username. If you deliberately switch back to `online-mode=true` (Mode A), add players by
+their Mojang name and keep EasyAuth optional.
+
+**Shared sky arena reserve:** reserve the shared sky arena zone around
+`(1600, 230, -1600)` via OPAC admin claims before opening so players cannot build or grief
+there. The Architect's Scepter blocks stray building inside the protected zone.
+
+### OP permission levels (MC 26.2)
+
+| Level | Minecraft name | Use here |
+| --- | --- | --- |
+| `0` | ALL | everyone |
+| `1` | MODERATORS | optional lower staff tier |
+| `2` | GAMEMASTERS (`COMMANDS_GAMEMASTER`) | moderators / event staff; default granted by `op` with `server.properties op-permission-level=2`; covers `/relics` (legacy `/relic`), `/whitelist`, tournament ops |
+| `3` | ADMINS | admins; set `"level": 3` explicitly in curated `server/ops.json` |
+| `4` | OWNERS | single owner only; set `"level": 4` explicitly in curated `server/ops.json` |
+
+LuckPerms string nodes cannot raise vanilla command levels; keep `ops.json` small
+and curated. `server/ops.json` ships as `[]`.
 
 ### Relicbound Option A client-mod check
 
@@ -678,11 +729,19 @@ by their Mojang name and keep EasyAuth optional.
   "requireCoreJarIntegrity": true,
   "requiredCoreModIds": ["relicbound", "bettercombat", "xaerominimap", "xaeroworldmap", "openpartiesandclaims"],
   "blockedModIds": ["freecam", "xray", "meteor-client", "baritone", "wurst", "killaura", "..."],
-  "allowedModIds": ["...158 Fabric mod IDs (used by strict mode)..."],
+  "allowedModIds": ["...159 Fabric mod IDs (used by strict mode)..."],
   "allowedJarHashes": ["...78 SHA-256 hashes..."],
   "allowedOptionalModIds": []
 }
 ```
+
+**Why `strictWhitelistMode=false` is intentional:** public S4 lets students add
+non-core client mods, so the shipped default audits extras instead of kicking them.
+Core-JAR integrity (`requireCoreJarIntegrity=true` + pinned core hashes),
+always-on `blockedModIds`, EasyAuth, the whitelist, GrimAC and Ledger all remain
+enforced. Use `strictWhitelistMode=true` only for an exact-pack event.
+**AmbientSounds stays in the base pack** (client-optional, server-unsupported) — do
+not remove it.
 
 How it works (see `RelicboundClientMod` / `RelicboundMod` / `ModWhitelist`):
 
@@ -785,7 +844,7 @@ offline-by-default = false
 floodgate-auto-login = false
 session-timeout = 0             # no persistent auto-login session (shared-PC safety)
 max-login-tries = 5
-kick-timeout = 120              # covers the 90s client ModCheck window
+kick-timeout = 120              # EasyAuth login window; ModCheck times out at 150s
 hide-player-coords = false       # enable only after world-spawn is verified
 world-spawn {
     dimension = "minecraft:overworld"
@@ -808,7 +867,7 @@ player-ignored = true
 hide-inventory = true
 teleportation-timeout-ms = 500
 prevent-another-location-kick = true
-min-password-length = 6
+min-password-length = 8
 allow-case-insensitive-username = false
 prevent-offline-players-with-online-usernames = true
 check-offline-players-with-online-usernames = true
@@ -868,7 +927,7 @@ enforce-whitelist=true
   admission control and must be curated by username (no Mojang UUID check).
 * The shipped overlays set `max-login-tries=5`, `kick-timeout=120`,
   `reset-login-attempts-timeout=120`, `session-timeout=0`,
-  `min-password-length=6`, `allow-case-insensitive-username=false`, and
+  `min-password-length=8`, `allow-case-insensitive-username=false`, and
   `prevent/check-offline-players-with-online-usernames=true`. The `ip-limit` block is
   NAT-safe for campus/hostel Wi-Fi (250 registrations per IP per 5 minutes, 110
   concurrent sessions per IP — 110 leaves headroom above `max-players=100`); tighten it
@@ -876,6 +935,9 @@ enforce-whitelist=true
 * EasyAuth is the password gate; back up `EasyAuth/easyauth.db` and
   `mods/luckperms/` (LuckPerms storage) with the world. `server/backup.sh` includes both
   when present.
+* **Mode B username-squatting mitigation:** coordinate whitelist admission with Discord
+  IGN verification and give newly admitted players an immediate `/register` window before
+  adding the next batch, so nobody can claim an unregistered student's username.
 * Never run Mode B without EasyAuth (or another auth plugin): unauthenticated clients would
   otherwise be able to join under any username.
 * See `server/config/EasyAuth/README.md` for the full Mode B checklist and the exact
@@ -1076,10 +1138,18 @@ database:
 ```
 
 `DataStoreLifecycle` then logs `[grim-datastore] disabled in database.yml - skipping
-storage init` and never touches SQLite. `/grim history` is unavailable by design; `/grim
-alerts`, `/grim verbose`, and all checks keep working. To re-enable history later, install
-a matching `sqlite-jdbc` jar or route to a networked backend, set `enabled: true`, and
-restart. Full key notes are in `server/config/GrimAC/README.md`.
+storage init` and never touches SQLite. The display-only `server-name` is
+`PESU-MC-S4`. Persistent violation history and legacy history/migration commands are
+unavailable by design; live `/grim alerts`, `/grim verbose`, and all checks keep
+working. Staff investigate flags with live `/grim alerts`,
+`grep -i grim logs/latest.log`, and Ledger rollback/audit — do not instruct staff to
+run history/migration commands. To re-enable history later, install a matching
+`sqlite-jdbc` jar or route to a networked backend, set `enabled: true`, and restart.
+Full key notes are in `server/config/GrimAC/README.md`.
+
+**Day-1 punishment behavior:** only `BadPackets` kicks (at `80:40`); `Simulation`, `Reach`,
+`Hitboxes`, and `Misc` are alert/log-only with deduplicated log intervals, and no group
+auto-bans. Review `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger before acting.
 
 **Fallback:** stop, remove the GrimAC jar, restart. The Relicbound handshake, Mode B whitelist +
 EasyAuth gate, and log/rollback tooling remain. GrimAC is deliberately not a hard
@@ -1089,11 +1159,17 @@ No additional Fabric anticheat is hard-depended on. If GrimAC proves too noisy, 
 Relicbound handshake plus vanilla whitelist is the baseline; other server-side Fabric
 options exist (e.g. the SS Anti-Cheat Stack) but are not installed.
 
-## 8. Chunky pre-generation and progressive world-border expansion
+## 8. Chunky pre-generation and world border
 
-The shipped `server.properties` has `max-world-size=5000`. In Minecraft this value is a
-**radius cap**, so it allows a border of up to **10,000 blocks across** (radius 5,000) —
-enough for the full three-week schedule below **without restarting the server**.
+**#1 launch-night stability gate:** complete Chunky pre-generation of the inner launch hub
+and apply `worldborder set 20000` **before** public opening for 100 players at
+`simulation-distance=12`. Opening early without the pre-gen/border in place is the most
+common cause of launch-night tick spikes and chunk-generation lag.
+
+The shipped `server.properties` has `max-world-size=29999984` (vanilla max). In Minecraft
+this value is a **radius cap**, so `worldborder set 20000` (**20,000 blocks across**,
+±10,000 radius) and any future expansion are never clipped at 5,000 as they would be with
+the old `max-world-size=5000`.
 
 **Chunky is server-only** (`Chunky-Fabric-1.5.116.jar`, Modrinth project `chunky`,
 version `4TTPJJVn`). It is not in the client `.mrpack`, `server/config/relicbound.json`,
@@ -1103,35 +1179,47 @@ Set the border explicitly after first boot (console/op); it is persistent in `le
 
 ```text
 worldborder center 0 0
+worldborder set 20000
 worldborder get
 ```
 
 | Phase | Command | Border width | Radius from center |
 | --- | --- | --- | --- |
-| Week 1 (Launch) | `worldborder set 5000` | 5,000 blocks | 2,500 blocks |
-| Week 2 (Expansion) | `worldborder set 7500 600` | 7,500 blocks | 3,750 blocks |
-| Week 3 (Expansion) | `worldborder set 10000 600` | 10,000 blocks | 5,000 blocks |
+| Launch (initial) | `worldborder set 20000` | 20,000 blocks | ±10,000 blocks |
+| Optional later expansion | `worldborder set <diameter> 600` (e.g. `30000 600`) | 30,000 blocks | ±15,000 blocks |
 
-`worldborder set <diameter> <seconds>` animates the change over that many seconds, so the
-Week 2 and Week 3 steps grow smoothly over 10 minutes instead of snapping. Because
-`max-world-size=5000` is a radius cap, `set 10000` is valid; `max-world-size=2500` would
-have clamped every expansion at 5,000 across.
+`worldborder set <diameter> <seconds>` animates the change over that many seconds, so a
+later expansion grows smoothly over 10 minutes instead of snapping. Because
+`max-world-size=29999984` is the vanilla max radius cap, both the 20,000 initial border and
+future expansions are valid without restarting the server.
+
+All eight default `DuelArenaPool` sky slots (up to radius ~3,000 around spawn) fit
+comfortably inside the ±10,000 initial border and are protected by the Architect's Scepter
+sky-zone guard.
 
 If spawn is not at `0,0`, center the border on spawn instead of `0 0`.
 
-### Recommended pre-gen radii
+### Pre-gen radii vs. the initial border
 
-Pre-generate the **Week 1** area before opening. The Nether is 8:1 and the End is mostly
-main-island in Week 1, so they need less radius than the Overworld:
+The **initial border is 20,000 blocks across (±10,000 radius)**, but do **not** pre-generate
+that whole area up front on a **100 GB total disk** server with `KEEP=3` backups: a full
+±10,000 pre-gen is ~16× the area of the default 2,500-radius hub (roughly 400M blocks),
+would take far too long, and could exhaust the disk. Pre-generate only an inner
+**launch-hub radius of 2,500–3,500** around spawn before opening (default `2500`; raise
+toward `3500` only if pre-gen time and `df -h` have ample headroom). Players can still
+explore the full ±10,000 border; chunks outside the pre-gen hub generate on demand.
+
+The Nether is 8:1 and the End is mostly main-island early on, so they need less radius than
+the Overworld:
 
 | Dimension | `chunky radius` | Why |
 | --- | --- | --- |
-| Overworld | **2500** | matches the Week 1 border radius |
-| Nether | **1250** | 8:1 mapping; enough for the early play area |
+| Overworld | **2500–3500** (default 2500) | inner launch hub inside the 20,000-block border; keeps the default 25M-block pre-gen modest for the 100 GB disk |
+| Nether | **1250** | 8:1 mapping; covers the early play area and most of the ±10,000 Overworld radius |
 | End | **1500** | main island + first outer islands; raise to 2500 if disk allows |
 
 ```text
-# Overworld
+# Overworld — inner launch hub (2,500 radius; up to 3,500 if time/disk allow)
 chunky world minecraft:overworld
 chunky center 0 0
 chunky radius 2500
@@ -1153,13 +1241,14 @@ chunky start
 chunky progress
 ```
 
-When an expansion starts, pre-generate the new ring in the background rather than the
-whole area again. Example for the Week 3 Overworld cap:
+When extending the pre-gen hub or expanding the border later, pre-generate only the new
+ring in the background rather than the whole area again. Example for extending the
+Overworld hub to 3,500:
 
 ```text
 chunky world minecraft:overworld
 chunky center 0 0
-chunky radius 5000
+chunky radius 3500
 chunky start
 chunky progress
 ```
@@ -1174,66 +1263,109 @@ chunky progress
 ```
 
 `chunky pause` / `chunky continue` / `chunky cancel` control a run. Expect several hours
-and multiple GB of world data for 25M blocks (Week 1); a Week 3 full radius is ~4× the
-area. Watch `chunky progress` and free disk. Pre-generate **before** each expansion, and
-avoid running a full pre-gen during a live event. If disk pressure starts, `chunky pause`
-(instead of cancel) and move older backups off-host.
+and multiple GB of world data for 25M blocks (2,500 radius); a 3,500 radius is ~2× the
+area, and a full ±10,000 border is ~16× the area of the 2,500 hub — do not pre-generate
+the whole 20,000-block border up front on the 100 GB disk. Watch `chunky progress` and free
+disk (keep ≥ 10 GB free after pre-gen; backups default to `KEEP=3` with a 5 GB floor).
+Pre-generate **before** each expansion, and avoid running a full pre-gen during a live
+event. If disk pressure starts, `chunky pause` (instead of cancel) and move older backups
+off-host.
 
 See [`docs/LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md) §1.8–1.9 for the launch-day
 pre-gen/border sequence.
 
 ## 9. Backups and restore
 
-`server/backup.sh` is POSIX `sh`, cron-friendly, and idempotent:
+`server/backup.sh` is POSIX `sh`, cron-friendly, and idempotent, right-sized for the
+production host's **100 GB total disk storage**:
 
 * Archives the world directory (following `level-name`), `config/`, `server.properties`,
   whitelist/ops/ban files, `usercache.json`, `eula.txt`, `mods-manifest.tsv`,
   `EasyAuth/easyauth.db`, and `mods/luckperms/luckperms-h2-v2.mv.db` when present.
 * Writes `backups/relicbound-<UTC timestamp>.tar.gz` via a temp file + rename, so a failed tar
   never leaves a truncated archive.
-* Keeps the newest **7** archives; logs to `backups/backup.log`.
+* Verifies the temp archive with `tar -tzf` and requires `server.properties` plus the
+  `level-name` world directory entry before publishing it.
+* Writes a standard `<archive>.sha256` sidecar (`<hash>  <basename>`); rotation removes
+  the sidecar with its archive.
+* Keeps the newest **3** archives by default (`KEEP=3`); logs to `backups/backup.log`.
+* Enforces **`MIN_FREE_MB=5120`** (5 GB free-space floor): below the floor it rotates old
+  archives down to the newest one, re-checks, and skips the run if space is still low, so
+  backups can never exhaust the 100 GB disk.
 * Uses a `mkdir` lock so overlapping cron runs skip instead of corrupting each other.
-* `umask 077` keeps player data private.
+* `umask 077` keeps player data private; `SERVER_DIR` can override the bundle root.
 
-For a consistent backup on a live server, quiesce first from the console/RCON:
+**RCON is disabled** (`enable-rcon=false` in `server.properties`), so never use RCON to
+quiesce. For a consistent live backup use `server/quiesce-backup.sh`, which always resumes
+via an EXIT trap even when the backup fails:
 
-```text
-save-off
-save-all flush
-# wait for "Saved the game"
-# run backup.sh
-save-on
+```bash
+# Default: systemctl stop pesu-mc-s4 -> backup.sh -> systemctl start pesu-mc-s4
+sh server/quiesce-backup.sh
+
+# Console-FIFO mode: save-off -> save-all flush -> wait 3s -> backup -> save-on
+CONSOLE_FIFO=/run/pesu-mc-s4/console.fifo sh server/quiesce-backup.sh
+
+# Custom Crafty/console hooks (both required)
+QUIESCE_CMD='crafty stop mc' RESUME_CMD='crafty start mc' sh server/quiesce-backup.sh
 ```
 
-Cron (04:15 UTC daily; use an absolute path):
+For a stopped-server backup, stop the service and run `server/backup.sh` directly.
+
+Cron (every 8 hours with `KEEP=3` — or use the daily `15 4 * * *` schedule — plus a
+daily off-host copy; use absolute paths):
 
 ```cron
-15 4 * * * cd /srv/minecraft/pesu-mc-s4 && nice -n 19 ./backup.sh >> backups/cron.log 2>&1
+# 8-hourly local rotation via quiesce-backup.sh: ~24h history kept in 3 archives
+15 */8 * * * cd /srv/minecraft/pesu-mc-s4 && KEEP=3 nice -n 19 ./quiesce-backup.sh >> backups/cron.log 2>&1
+# Daily off-host copy (rsync/S3/restic)
+30 3 * * *   rsync -a --delete /srv/minecraft/pesu-mc-s4/backups/ backup@backup.example.org:/srv/backups/pesu-mc-s4/
 ```
+
+**Restore drill:** `server/restore-drill.sh` validates a backup without touching the live
+server. It checks the optional `.sha256` sidecar, tests `tar -tzf`, rejects absolute/`..`
+paths and links/special files, extracts into an isolated scratch directory, and verifies
+`server.properties` + the world directory:
+
+```bash
+sh server/restore-drill.sh backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz
+# optional explicit scratch dir / keep scratch:
+sh server/restore-drill.sh backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz /srv/restore-check --keep
+```
+
+**Launch preflight:** `server/preflight-world.sh [world-dir]` checks the static bundle
+(`server.properties` preset/distances/`max-players`/border cap/whitelist/RCON off/
+`op-permission-level=2`, OPAC sharing flags, parkour archive + installed regions, sky-arena
+coords, optional `worldborder.dat`) and exits nonzero on any `FAIL`.
 
 Restore:
 
 ```bash
 cd /srv/minecraft/pesu-mc-s4
-tar -tzf backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz | head   # sanity check
-# stop the server first
+sh server/restore-drill.sh backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz   # verifies sidecar/archive + scratch extract
+sha256sum -c backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz.sha256           # sidecar check from backups/
+# stop the server first (sudo systemctl stop pesu-mc-s4)
 mv world world.broken.$(date -u +%Y%m%dT%H%M%SZ)
 tar -xzf backups/relicbound-YYYYMMDDTHHMMSSZ.tar.gz -C .
 chown -R minecraft:minecraft world config EasyAuth mods/luckperms server.properties whitelist.json ops.json
 # start the server and verify with /seed, /worldborder get, and a login test
 ```
 
-Copy archives off-host (rsync/S3/restic) — a backup on the same disk is not disaster
-recovery. Test one restore into a scratch directory before relying on the schedule.
+Copy archives (+ `.sha256` sidecars) off-host daily (rsync/S3/restic) — a backup on the
+same disk is not disaster recovery. Local `KEEP=3` is short on purpose for the 100 GB disk,
+so the off-host copy is the long-term recovery point.
 
 ## 10. Verification commands
 
 Run from the repository root:
 
 ```bash
-sh -n server/backup.sh
+sh -n server/backup.sh server/quiesce-backup.sh server/restore-drill.sh \
+  server/preflight-world.sh server/sync-mods.sh server/install-parkour-dimension.sh
 bash -n server/backup.sh
 find server/config -name '*.json' -print0 | xargs -0 -n1 python3 -m json.tool > /dev/null
+sh server/preflight-world.sh         # static bundle checks (add a world path for world checks)
+python3 pack/verify_pack.py --ci     # offline: build/libs vs dist JAR, 78 hashes vs allowlist TSV, mrpack
 ls -l server/mods ready-mods
 cd server && sh sync-mods.sh          # re-verifies every SHA-512 and is a no-op when complete
 ```
@@ -1251,10 +1383,15 @@ Expected:
   `view-distance=12`, `sync-chunk-writes=false`, `region-file-compression=lz4`,
   `max-players=100`, `max-chained-neighbor-updates=1000000`, and keeps
   `pause-when-empty-seconds=60` and `level-type=wover\:normal`.
-* `relicbound.json` has `strictWhitelistMode=false`, `requireCoreJarIntegrity=true`,
+* `relicbound.json` has `strictWhitelistMode=false` (intentionally kept for extra
+  student client mods), `requireCoreJarIntegrity=true`,
   `enforceXaeroFairPlay=true`, `useStructureBuildPlots=true`, `parkourDurationMinutes=10`,
-  158 allowed IDs and 78 hashes; the Discord event webhook stays disabled/blank by default
+  159 allowed IDs and 78 hashes; the Discord event webhook stays disabled/blank by default
   (`discordEventWebhookEnabled=false`, `discordEventWebhookUrl=""`).
+* `server.properties` has `op-permission-level=2`; `server/EasyAuth/extended.conf` has
+  `min-password-length = 8`; `GrimAC/database.yml` has `database.enabled: false` and
+  `server-name: "PESU-MC-S4"`; `luckperms/setup-groups.txt` does not grant a
+  Ledger purge node.
 * `server/mods` contains **97** jars (88 base + 9 S4 server-only additions); `ready-mods`
   contains the extras/cache.
 * `sync-mods.sh` ends with `Server mods are complete.`
@@ -1298,13 +1435,25 @@ the TOML files with `python3 -c 'import tomllib; ...'`.
 - [ ] Java 25 and Fabric loader 0.20.1 installed.
 - [ ] `server/` copied to the production directory; `sync-mods.sh` reports complete.
 - [ ] EULA accepted.
-- [ ] Whitelist populated; `ops.json` curated and at least one admin opped.
+- [ ] Whitelist populated with Mode B username-squatting mitigation (Discord IGN
+  verification + immediate `/register` window); `ops.json` curated with explicit levels
+  (moderators/event staff 2, admins 3, owner 4) and at least one staff member opped.
+- [ ] `server.properties op-permission-level=2` present; `server/ops.json` has no
+  accidental owner level.
+- [ ] `sh server/preflight-world.sh world` exits 0.
+- [ ] Shared sky arena zone around `(1600, 230, -1600)` reserved with OPAC admin claims;
+  Architect's Scepter blocks stray building there.
+- [ ] `player-idle-timeout=0` in `server.properties` (AFK farms preserved; `20` only as an
+  optional emergency lever near 95–100 players).
 - [ ] Launch mode is **Mode B**: `online-mode=false`, `enforce-secure-profile=false`,
   `white-list=true`, `enforce-whitelist=true`; EasyAuth `/register`/`/login` tested.
-- [ ] `worldborder center 0 0` then `worldborder set 5000` applied (Week 1); Week 2/3
-  expansion commands scheduled.
-- [ ] Chunky Week 1 pre-gen finished (or intentionally deferred); Nether/End pre-gen done
-  or scheduled. Chunky `1.5.116` is server-only and absent from the client allowlist.
+- [ ] `worldborder center 0 0` then `worldborder set 20000` applied (20,000 blocks across,
+  ±10,000 radius); any later expansion command scheduled if planned.
+- [ ] **#1 launch-night stability gate:** Chunky inner launch-hub pre-gen (Overworld radius
+  2,500–3,500, Nether 1,250, End 1,500) finished at 100% and `worldborder set 20000`
+  applied before public opening for 100 players at `simulation-distance=12`; full 20k
+  border is not bulk-pregen'd, so disk stays under the 100 GB cap with `KEEP=3` backups.
+  Chunky `1.5.116` is server-only and absent from the client allowlist.
 - [ ] `server/config/relicbound.json` allowlists match `pack/extracted/modrinth.index.json` (and the rebuilt mrpack).
 - [ ] `config/relicbound/relics.json` / `loot.json` reviewed; `/relics reload` tested.
 - [ ] Simple Discord Link left disabled (blank token/webhooks/channel IDs) or freshly
@@ -1312,15 +1461,20 @@ the TOML files with `python3 -c 'import tomllib; ...'`.
 - [ ] Relicbound Discord event webhook left disabled (`discordEventWebhookEnabled=false`,
   blank URL) or freshly enabled on the live host only; no webhook URL committed.
 - [ ] `config/EasyAuth/{main,extended}.conf` reviewed (`session-timeout=0`,
-  5 tries, `kick-timeout=120`, `min-password-length=6`, `teleportation-timeout-ms=500`,
+  5 tries, `kick-timeout=120`, `min-password-length=8`, `teleportation-timeout-ms=500`,
   verified `world-spawn`, `allowed-custom-packets=["relicbound:mod_check"]`, NAT-safe
   `ip-limit` with `max-accounts-per-ip=250` and
   `max-concurrent-sessions-per-ip=110`).
 - [ ] World created with `level-type=wover\:normal` (BetterEnd/BetterNether biomes enabled).
 - [ ] `easyauth.db` (`EasyAuth/`) and `mods/luckperms/` included in backups and restore tests.
-- [ ] `config/luckperms/setup-groups.txt` imported; `default`/`mod`/`admin` groups verified.
+- [ ] `config/luckperms/setup-groups.txt` imported; `default`/`mod`/`admin` groups verified
+  (`mod` has explicit Ledger nodes but **no Ledger purge node**).
+- [ ] Option A rationale confirmed: `strictWhitelistMode=false` is intentionally kept for
+  student-added client mods; core JAR integrity, `blockedModIds`, EasyAuth, whitelist,
+  GrimAC and Ledger remain. `AmbientSounds` stays in the base pack.
 - [ ] `config/GrimAC/punishments.yml` reviewed (Day-1 alert-heavy, no auto-ban); staff have
-  `grim.alerts`.
+  `grim.alerts`. `database.enabled: false` + `server-name: PESU-MC-S4` confirmed; staff use
+  live `/grim alerts`, logs and Ledger (persistent `/grim history` unavailable).
 - [ ] `server/pesu-mc-s4.service` (or the Crafty Controller execution command above)
   installed, enabled, and tested for a clean stop/start (Java 25 Generational ZGC, equal
   `-Xms16G -Xmx16G`, `-XX:SoftMaxHeapSize=14G`, `-XX:+UseZGC`,
@@ -1328,11 +1482,12 @@ the TOML files with `python3 -c 'import tomllib; ...'`.
   `-XX:ConcGCThreads=2`, `MALLOC_ARENA_MAX=2`; no `-XX:+ZGenerational`).
 - [ ] `<world>/noportals.json` left at defaults (portals enabled) unless a portal-lock
   phase is intentional.
-- [ ] `config/servercore/{config,optimizations}.yml` (zero-gameplay-compromise defaults:
+- [ ] `config/servercore/{config,optimizations}.yml` (parity-focused defaults:
   villager lobotomy / breeding-cap / activation-range `enabled: false` with boss
   exclusions kept ready, `fast-biome-lookups: false`, `reduce-sync-loads: true`,
   `cache-ticking-chunks: true`, `autosave-interval-seconds: 300`, `dynamic.enabled: false`
-  with `default-values.CHUNK_TICK_DISTANCE: 12` and `MOBCAP_PERCENTAGE: 100`),
+  with `default-values.CHUNK_TICK_DISTANCE: 12` and `MOBCAP_PERCENTAGE: 100`; accepted
+  minor trade-offs include XP/item merge radii and Clumps/Let Me Despawn/Ksyxis/RecipeCooldown),
   `config/entity-view-distance.json` (`mode: "disabled"`),
   `config/recipecooldown.toml`, `config/neruina.json5`, `config/vmp.properties`,
   `config/sparsestructures.json5`, `config/invrestore/config.json`,
@@ -1346,11 +1501,15 @@ the TOML files with `python3 -c 'import tomllib; ...'`.
   `config/GrimAC/config.yml` (console alerts + update check off), and
   `config/openpartiesandclaims-server.toml` (`autosaveInterval = 20`) reviewed; baseline
   `/spark health --memory --network` captured.
-- [ ] Public address stamped with `tools/set-pack-server.py` (or the pack is still a
-  placeholder); clients instructed to import the exact `.mrpack` and reimport after an
-  address change.
+- [ ] Public address `pesumc.top` ("PESU MC S4") stamped into both
+  `pack/PESU-MC-S4-26.2.mrpack` and `dist/PESU-MC-S4-26.2.mrpack` by
+  `tools/set-pack-server.py`; clients instructed to import the exact `.mrpack` and reimport
+  after an address change.
 - [ ] GrimAC tested with alerts; punishments/rollback policy agreed.
-- [ ] Hourly backup cron installed (`KEEP=48` or your retention) and one restore tested.
+- [ ] Right-sized backup cron installed for the 100 GB disk (8-hourly `15 */8 * * *` or
+  daily `15 4 * * *` with default `KEEP=3`, `MIN_FREE_MB=5120` floor, and
+  `quiesce-backup.sh` for live runs); one restore checked with
+  `sh server/restore-drill.sh <archive>` (PASS) and one real restore drill tested.
 - [ ] Off-site backup target configured.
 - [ ] Firewall exposes only 25565/tcp (and UDP 24454 for Simple Voice Chat if used).
 - [ ] `docs/LAUNCH_CHECKLIST.md` Day-0/Day-1 items completed.
@@ -1359,31 +1518,36 @@ the TOML files with `python3 -c 'import tomllib; ...'`.
 
 | Symptom | Cause / fix |
 | --- | --- |
-| `Mod not in server whitelist: <id>` | Client has an extra/different mod. Reinstall the exact mrpack, or add the ID to `allowedModIds` after verifying it is safe. |
+| `Mod not in server whitelist: <id>` / `Blocked mod` | Option A audits extra non-core mods unless blocked; a blocked mod or strict-mode mismatch requires removing it / reimporting the exact mrpack. Do not disable the core-integrity or blacklist layers. |
+| `Modified core JAR` / `Missing required mod` | Core pack JAR tampered or missing. Reimport the official pack; core integrity runs even with `strictWhitelistMode=false`. |
 | `Modified or unapproved mod JAR detected` | Client jar hash mismatch. Re-download the pack; if the pack was rebuilt, regenerate `allowedJarHashes` and `client-allowlist-sha256.tsv`. |
-| `Missing official PESU MC S4 client modpack` | Client handshake never arrived after 90s of 2s retries. Ensure `relicbound` is in the client `mods/` and `enableClientModCheck=true`. If EasyAuth is enabled, see the note below. |
+| `Missing official PESU MC S4 client modpack` | Client handshake never arrived within the 150s server timeout (2s retry cadence). Ensure `relicbound` is in the client `mods/` and `enableClientModCheck=true`. If EasyAuth is enabled, see the note below. |
 | Duplicate mod / crash on boot | Two copies of one jar in `mods/`. Keep exactly the manifest set. |
 | `Unsupported class file major version` | Wrong Java. Use Java 25. |
 | GrimAC false positives | Remove the GrimAC jar (fallback) or tune `max-transaction-time`; test before punishments. If `/relics testkit` flags appear, confirm the PacketEvents modded-item guard is present (see §7). |
-| `SQLite JDBC driver missing` / `no v2 routes installed` | Expected with the shipped `config/GrimAC/database.yml` (`database.enabled: false`). The Fabric jar has no sqlite-jdbc; live checks still run, only `/grim history` is unavailable. |
+| `SQLite JDBC driver missing` / `no v2 routes installed` | Expected with the shipped `config/GrimAC/database.yml` (`database.enabled: false`, `server-name: PESU-MC-S4`). The Fabric jar has no sqlite-jdbc; live checks still run, only persistent `/grim history` is unavailable. Use live `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger rollback/audit; do not tell staff to run history/migrate commands. |
+| `preflight-world.sh` fails | Fix the reported `FAIL` line before opening (commonly `level-type`, distances, `max-world-size`, OPAC sharing flags, parkour regions, or sky-arena coords). `WARN` items are optional/missing world-state notes. |
 | Discord bot offline / no messages | This is expected while `general.enabled = false` in `config/simple-discord-link/simple-discord-link.toml`. To opt in, add fresh S4 credentials and set `enabled = true`; see §6. |
 | Relicbound event webhook silent | Expected unless `discordEventWebhookEnabled: true` AND `discordEventWebhookUrl` is a non-blank `https://` URL in `config/relicbound.json`. Check the live config and server log for `[DiscordWebhook]` debug lines; see §6. |
 | Simple Discord Link config ignored / migrated | The file must stay under `config/simple-discord-link/` with the `[general]`/`[botConfig]`/`[channelsAndWebhooks]`/`[accessControl]`/`[minecraftCommands]` sections. Do not use the old `dcintegration` schema. |
 | Portals still work (or are locked) unexpectedly | `no-portals` reads `<world>/noportals.json`, not `config/`. Check `/noportals option <nether|end|endGateway>`; defaults are `false` (portals enabled). |
 | A ticking entity is quarantined | Neruina logged and isolated a repeatedly-throwing ticking object. Inspect the log, fix/remove the source, then restart; `auto_kill_ticking_entities` and `kill_players_instead` ship `false`. |
 | Waystones/Traveler's Backpack missing on server | Run `sync-mods.sh`; these are in the manifest. |
-| Backup tar exits 1 on a live server | Quiesce with `save-off` / `save-all flush` before running; files changed mid-tar. |
+| Backup fails / tar-list verification fails / low-disk skip | Check `backups/backup.log`; for live servers run `server/quiesce-backup.sh` (systemd stop/backup/start, paired `QUIESCE_CMD`/`RESUME_CMD`, or `CONSOLE_FIFO` save-off/save-all/save-on — never RCON, it is disabled). Bad temp archives are deleted, not published. |
+| Need to test a backup | `sh server/restore-drill.sh backups/<archive>.tar.gz` verifies the `.sha256` sidecar, tar integrity/unsafe paths and extracts into isolated scratch (checks `server.properties` + world dir). |
 
 ## 13. Launch docs, tools and service files
 
 | File | Purpose |
 | --- | --- |
-| [`docs/LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md) | Day-0/Day-1 public launch runbook: Mode B auth, whitelist, LuckPerms import, Chunky pre-gen, border schedule, pack stamper, systemd, hourly backups, rollback plan. |
+| [`docs/LAUNCH_CHECKLIST.md`](LAUNCH_CHECKLIST.md) | Day-0/Day-1 public launch runbook: Mode B auth, whitelist + username-squatting mitigation, LuckPerms import, Chunky pre-gen, 20,000 initial border, pack stamper, systemd, right-sized 100 GB backups, rollback plan. |
 | [`docs/PLAYER_GUIDE.md`](PLAYER_GUIDE.md) | Student guide: SKLauncher/Prism/Modrinth App install, cracked `/register` + `/login`, anti-cheat rules, 1C+1U Relics, Quest Book, duels/queues/kits/parties/spec/tourneys, Simple Voice Chat. |
 | [`tools/set-pack-server.py`](../tools/set-pack-server.py) | Writes MC 26.2 raw-NBT `servers.dat` (`0a 00`, not gzip) and repacks `pack/PESU-MC-S4-26.2.mrpack` from `pack/extracted/`. |
 | [`server/pesu-mc-s4.service`](../server/pesu-mc-s4.service) | systemd unit: Java 25 Generational ZGC sized for `pesumc.top` (`-Xms16G -Xmx16G -XX:SoftMaxHeapSize=14G`, `-XX:+UseZGC`, `-XX:+UseCompactObjectHeaders`, `-XX:+UseTransparentHugePages`, `-XX:ConcGCThreads=2`), `MALLOC_ARENA_MAX=2`, `User=minecraft`, journald, graceful SIGINT stop, Crafty Controller command and G1GC fallback in header. |
-| [`server/config/luckperms/setup-groups.txt`](../server/config/luckperms/setup-groups.txt) | Paste-ready `default`/`mod`/`admin` LuckPerms groups, including `grim.alerts`, `ledger.*`, `invrestore.*`, `chunky.command`, EasyAuth and voice-chat nodes. |
-| [`server/config/GrimAC/punishments.yml`](../server/config/GrimAC/punishments.yml) | Day-1 alert-heavy punishment template: no auto-ban; Reach/Simulation are alert/log-only, sustained kicks only for protocol/placement abuse. |
+| [`server/config/luckperms/setup-groups.txt`](../server/config/luckperms/setup-groups.txt) | Paste-ready `default`/`mod`/`admin` LuckPerms groups, including `grim.alerts`, explicit Ledger nodes (**no Ledger purge node**), `invrestore.*`, `chunky.command`, EasyAuth and voice-chat nodes; staff also need vanilla OP level 2 (admins 3, owner 4 explicit in `ops.json`). |
+| [`server/quiesce-backup.sh`](../server/quiesce-backup.sh) / [`server/restore-drill.sh`](../server/restore-drill.sh) | Live-safe backup wrapper (systemd/`QUIESCE_CMD`+`RESUME_CMD`/`CONSOLE_FIFO`, exit-trap resume) and isolated restore verification drill. |
+| [`server/preflight-world.sh`](../server/preflight-world.sh) | Static bundle + optional world launch-readiness checks; exits nonzero on `FAIL`. |
+| [`server/config/GrimAC/punishments.yml`](../server/config/GrimAC/punishments.yml) | Day-1 alert-heavy punishment template: no auto-ban; only `BadPackets` kicks at `80:40`; `Simulation`/`Reach`/`Hitboxes`/`Misc` are alert/log-only with deduplicated log intervals. |
 
 Quick verification:
 
@@ -1449,7 +1613,9 @@ public List<Map.Entry<String, Integer>> topTournamentWins(int limit)
 `spiral`, or `sky_gauntlet` fallback course ids); `topTournamentWins` returns
 `(playerName, wins)` sorted descending. UUIDs resolve through online player cache,
 persisted leaderboard names, then `RelicboundState.displayName`. Solo parkour practice
-finishes count for best times; only completed tournament wins count for win totals.
+(`/relics parkour`) is timed practice only and does **not** write to the persistent
+leaderboard; official tournament runs record leaderboard times, and only completed
+tournament wins count for win totals.
 
 ### Simplified 5-Second Rule weapon summary
 
@@ -1480,7 +1646,7 @@ full-charge swing and share an 8-tick per-attacker gate. `R` is Ability 2.
 * **Utility/tool (3):** Forgeheart (tree felling up to 32 logs + auto-smelt, sneak normal,
   mines 10% slower than netherite), Zephyr Boots (Speed I, no fall damage, Wind Dash
   double-jump, `Shift+R` Updraft; Mace smash bonus ×0.75 while worn), and Architect's
-  Scepter (free Chapter 1 completion reward, exempt from the 1C+1U slot, build GUI/undo).
+  Scepter (free Chapter 1 — Nether Pioneer reward, exempt from the 1C+1U slot, build GUI/undo).
 
 The player-facing quick sheet is [`docs/PLAYER_GUIDE.md`](PLAYER_GUIDE.md). Anvil-renaming
 relics hides cosmetic Easter eggs; do not document the secret reskin names in player docs.
