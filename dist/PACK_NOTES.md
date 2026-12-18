@@ -7,7 +7,18 @@
 
 > **Archive state:** this revision updates `pack/extracted/` and repacks
 > `dist/PESU-MC-S4-26.2.mrpack` (`26.2-s4-1.8.0`) with the rebuilt
-> `relicbound-1.0.0.jar` for three verified playtest fixes: Better Combat's
+> `relicbound-1.0.0.jar`. KOTH capture is now a **shared persistent hill
+> meter** (default 90 capture-seconds) instead of resetting when the holder
+> leaves: allied relay continues progress, contested rings pause it, an empty
+> ring holds for `kothDecayGraceSeconds=5` then decays slowly at
+> `kothDecayRatePercent=50` (0.5 capture-sec/s) to a 0.0 floor, and any
+> uncontested group (including enemies) can finish the shared meter (clear
+> tradeoff documented). Rewards are unchanged. Config fields
+> `kothDecayGraceSeconds` (clamped 0–60) and `kothDecayRatePercent` (clamped
+> 10–100) were added with focused JUnit + GameTest coverage. The revision
+> still removes the legacy singular command root so
+> `/relics` is the sole Relicbound command root, and retains the verified
+> playtest fixes: Better Combat's
 > server `movement_speed_while_attacking` is pinned to `1.0` (no swing movement
 > freeze/jitter), the Soul Piercer beam uses the widened sweet-spot visuals plus
 > exact 3D segment-to-cylinder hit detection (Normal 1.35b / Mythic 1.70b), and
@@ -119,21 +130,21 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** `python3 pack/verify_pack.py` → **86/86 passed, 0 failed** against `modrinth.index.json` (all sha1, sha512 and byte sizes match; 0 dead URLs, 0 mismatches; see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` and `unzip -tq pack/PESU-MC-S4-26.2.mrpack` → **No errors detected**. Both archives are byte-identical.
-- **Pack archive:** sha256 `c1e344e9cb2369372abf87b9391c0c64f54913c613365d6cdb84e7b51ef22349`, sha512 `f7ef3c2f336857c56a4fa0484a717e6384bc5064004a0b6a6f90d1820b7ecd3f737ff363ca966ec33b8c776e9a5e35e47d1ac0eb9d34f414b3ede4e365bfc535`, size `2,094,382` bytes. `overrides/servers.dat` starts `0a 00` and contains `pesumc.top` ("PESU MC S4") in both `pack/PESU-MC-S4-26.2.mrpack` and `dist/PESU-MC-S4-26.2.mrpack`; no Chunky/Carpet/playtest-bridge entries and no title-screen logo resource pack.
+- **Pack archive:** sha256 `b33a94ef8b5352bbcdde9343dad4d85e8fc73659307abeddd00064e6be8957ef`, sha512 `5b9576d860370bb3084fb1abdce47eda286565646e4557aa20b501e1402968ad44d3de775d609a1789aa99838ab4286caed6bac789c0e0db607b0f28daa0624e`, size `2,099,125` bytes. `overrides/servers.dat` starts `0a 00` and contains `pesumc.top` ("PESU MC S4") in both `pack/PESU-MC-S4-26.2.mrpack` and `dist/PESU-MC-S4-26.2.mrpack`; no Chunky/Carpet/playtest-bridge entries and no title-screen logo resource pack.
 - **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` (build, dist, ready-mods, mrpack override and server/mods copies share the same SHA-256):
-  - sha1 `48ac2e6847fb1e8b0c382ad64b2d3b8b6a171495`
-  - sha256 `6d53edd82013c1619589fa7d6d80a34eee655507f2fea7b1455b0c5259699532`
-  - sha512 `11e24992bbeb4a4ba17aa8e65780bb104d6fee5961abd26f5fc554749a2ce14e44c02901445a8a1bc476de57f4a5be410d53c5d355a687f532c887129ae46c1f`
-  - size `2182053` bytes
+  - sha1 `df3625db1373de9128fe0ef252185f781c1008f7`
+  - sha256 `d250d3649ac108d99c40ad6afd6c8ee2a345dd2fb7d783abe223a57fd749292c`
+  - sha512 `65077cb44291051b9e8eaf6df269f0e6c3cb01a4c60c910c3bd8a6e7767358151f6aaa44c3ff564e6b0978f7e4ff874c54203a39a630d5d88de97f6ef088b523`
+  - size `2187016` bytes
 - **Manifests / whitelist:** `server/mods-manifest.tsv` (97/97 rows match `server/mods/` sizes and SHA-512) and `server/client-allowlist-sha256.tsv` carry the new Relicbound hashes. The recursive JiJ scan still finds max `fabric-permissions-api-v0` **0.7.0** (Inventory Sorting 3.0.1 untouched).
-- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (336,059,037 bytes, sha256 `deeb9579e560cf7451702391f4dee456d3b3f812c7a04be4fdc38813dd866402`) with **78** flat `.jar` entries (77 Modrinth client-compatible mods including `AmbientSounds_FABRIC_v6.3.6_mc26.2.jar` (env.client=optional, env.server=unsupported) + Relicbound override); `unzip -tq` passes.
-- **Test gates:** `python3 tools/validate_assets.py` → 54 JSON + 33 PNG, **0 errors, 0 warnings**; `./gradlew cleanTest test` → latest full JUnit suite, **0 failures, 0 errors, 0 skipped** (including Better Combat config sanity, RelicTooltipAndPolicyTest, expanded ServerConfigSanityTest policy/config guards, Soul Piercer exact 3D beam-cylinder geometry/tuning tests, Blight Scythe swing-lock guard/mixin/contract tests, GrimAC offset-reset/modded-item proxy/movement-exemption tests, and real-pack `ModCheckPayloadCodecTest`); `./gradlew runGameTest` → **all 45 required GameTests passed** (current count); 0 Relicbound mixin apply errors/warnings.
+- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (336,063,788 bytes, sha256 `0ab2b8e184c81109fff78d736f7b074514a2659ee39de7da51fa681506b580dd`) with **78** flat `.jar` entries (77 Modrinth client-compatible mods including `AmbientSounds_FABRIC_v6.3.6_mc26.2.jar` (env.client=optional, env.server=unsupported) + Relicbound override); `unzip -tq` passes.
+- **Test gates:** `python3 tools/validate_assets.py` → 54 JSON + 33 PNG, **0 errors, 0 warnings**; `./gradlew cleanTest test` → latest full JUnit suite, **471/471 passed, 0 failures, 0 errors, 0 skipped** (including Better Combat config sanity, RelicTooltipAndPolicyTest, expanded ServerConfigSanityTest policy/config guards, Soul Piercer exact 3D beam-cylinder geometry/tuning tests, Blight Scythe swing-lock guard/mixin/contract tests, GrimAC offset-reset/modded-item proxy/movement-exemption tests, and real-pack `ModCheckPayloadCodecTest`); `./gradlew cleanTest test` → **471/471 passed** (0 failures, errors or skipped; includes new `KothProgressRulesTest`); `./gradlew runGameTest` → **all 46 required GameTests passed** (current count; includes actual `tickKoth` shared-meter/relay/contested/decay/win coverage); 0 Relicbound mixin apply errors/warnings.
 - **CI:** `.github/workflows/build.yml` pins every action to a commit SHA, the Gradle wrapper pins `distributionSha256Sum`, and CI runs `./gradlew build`, `python3 tools/validate_assets.py`, and `python3 pack/verify_pack.py --ci` (checks `build/libs` vs `dist` JAR and all 78 `allowedJarHashes` vs `server/client-allowlist-sha256.tsv`). The `release-gate` job extracts the tracked `.mrpack`, exports the client mods zip, runs the full `pack/verify_pack.py`, and reruns tests with the real ZIP present so no ZIP-dependent checks are skipped.
 - **ModCheck:** the pack ships the Option A handshake (`strictWhitelistMode=false` + `requireCoreJarIntegrity=true` + `requiredCoreModIds` + expanded `blockedModIds` + `[ModCheck] AUDIT` logging). `strictWhitelistMode=false` is intentionally kept because students may add client mods; core JAR integrity, `blockedModIds`, EasyAuth, whitelist, GrimAC and Ledger remain enforced. `allowedModIds` (159) and `allowedJarHashes` (78, 1-to-1 with the client allowlist) remain for the optional exact-pack `strictWhitelistMode=true` toggle. `ModCheckPayload` now bounds `jarOwners` at 4,096 chars (Fabric API's raw owner list is 1,084 chars, Fabric Language Kotlin's is 596), compacts redundant `fabric-*-vN` owners when `fabric-api` is present, and clamps client-side construction safely; `discordEventWebhookEnabled=false` and `discordEventWebhookUrl=""` in `server/config/relicbound.json`.
 - **Polish pass:** added first-join onboarding cards, `/relics leaderboard` and guide UX, Mythic holder-change webhook hooks (inactive by default), Boss Raid 50%/25% telegraph phases + live boss damage/MVP tracking, and flat-web secret bow-reskin geometry with decoupled arrow pullback (validated by `tools/validate_assets.py`).
 - Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.
 
-> **Final-sync note:** Final-sync pass complete: the archive, bundled-jar and client drop-in zip hashes/sizes above were re-synced after the last build/repack/export, and the full verification gates (JUnit 464/464, GameTests 45/45, `pack/verify_pack.py` 86/86 + 7/7, `--ci` 8/8, `validate_assets.py` 0 errors/warnings) passed.
+> **Final-sync note:** Final-sync pass complete: the archive, bundled-jar and client drop-in zip hashes/sizes above were re-synced after the last build/repack/export, and the full verification gates (JUnit 471/471, GameTests 46/46, `pack/verify_pack.py` 86/86 + 7/7, `--ci` 8/8, `validate_assets.py` 0 errors/warnings) passed.
 
 ## Remaining manual steps
 

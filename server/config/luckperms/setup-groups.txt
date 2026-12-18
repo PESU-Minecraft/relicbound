@@ -13,7 +13,7 @@
 #  HONEST NOTE ABOUT VANILLA COMMAND LEVELS (MC 26.2)
 #  Minecraft 26.2 PermissionLevel IDs are: ALL=0, MODERATORS=1,
 #  GAMEMASTERS=2 (COMMANDS_GAMEMASTER), ADMINS=3, OWNERS=4.
-#  `/relic` (including `/relic start tourney_*` and `/relic stop`),
+#  `/relics` (including `/relics start tourney_*` and `/relics stop`),
 #  `/whitelist`, `/op`, `/gamemode`, etc. are gated behind vanilla
 #  permission levels, not string permission nodes. `server.properties`
 #  ships `op-permission-level=2`, so a plain `op <name>` grants level 2
@@ -26,8 +26,8 @@
 #      owner:      "level": 4 (one owner only)
 #  The codebase has no `/tourney start|stop` root: players use
 #  `/tourney join|leave|vote`, and staff start/stop a tournament with
-#  `/relic start tourney_pvp|tourney_bracket|tourney_ffa|tourney_parkour|tourney_build`
-#  followed by `/relic stop`. `deop` when a moderator leaves the team.
+#  `/relics start tourney_pvp|tourney_bracket|tourney_ffa|tourney_parkour|tourney_build`
+#  followed by `/relics stop`. `deop` when a moderator leaves the team.
 #
 #  The mod commands themselves (`/duel`, `/queue`, `/kit`, `/party`, `/spec`,
 #  `/tourney join|leave|vote`, `/quests`, `/relics`, `/sit`) are open to all
@@ -136,7 +136,7 @@
 #  * `lp user <name> parent add admin` for an event lead
 #  * `lp sync` (or `lp networksync`) if you run a proxy/network later
 #
-#  For `/relic` (event/tournament start-stop) and `/whitelist`, staff need
+#  For `/relics` (event/tournament start-stop) and `/whitelist`, staff need
 #  vanilla permission level 2. With `server.properties` `op-permission-level=2`
 #  plain `op <name>` writes a curated level-2 entry; for level-3 admins or the
 #  level-4 owner, edit `server/ops.json` while the server is stopped (`"level": 3`

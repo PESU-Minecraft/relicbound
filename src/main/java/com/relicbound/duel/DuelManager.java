@@ -2375,7 +2375,7 @@ public final class DuelManager {
     }
 
     /**
-     * `/relic selftest` block: kits, arena specs / 8-slot pool and a pure
+     * `/relics selftest` block: kits, arena specs / 8-slot pool and a pure
      * vault escrow round-trip. Never touches live player state.
      */
     public String selfTest() {

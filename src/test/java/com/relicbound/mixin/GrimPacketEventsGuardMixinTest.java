@@ -178,7 +178,7 @@ class GrimPacketEventsGuardMixinTest {
     }
 
     /**
-     * Exact S2.8 regression shape: clicking a modded item in the /relic testkit
+     * Exact S2.8 regression shape: clicking a modded item in the /relics testkit
      * chest sends CLICK_WINDOW whose hashed stack carries the modded item id.
      * PacketEvents' {@code IRegistry.getByIdOrThrow} throws
      * {@code IllegalArgumentException("Can't resolve #1539 (V_26_2) in

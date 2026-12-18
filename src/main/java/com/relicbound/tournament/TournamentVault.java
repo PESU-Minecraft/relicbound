@@ -295,7 +295,7 @@ public class TournamentVault {
         }
     }
 
-    /** Round-trip test used by /relic selftest. */
+    /** Round-trip test used by /relics selftest. */
     public String selfTest(MinecraftServer server) {
         try {
             ItemStack test = new ItemStack(net.minecraft.world.item.Items.DIAMOND_SWORD);

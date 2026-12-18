@@ -11,18 +11,21 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * /relic and /relics must expose the same complete subcommand tree; only the
- * no-argument root handler differs (guide vs Relic Codex overview).
+ * /relics is the sole Relicbound command root and exposes the complete unified
+ * subcommand tree. The legacy singular root must not be registered.
  */
 class RelicboundCommandsParityTest {
 
@@ -33,41 +36,65 @@ class RelicboundCommandsParityTest {
     }
 
     @Test
-    void relicAndRelicsExposeIdenticalSubcommandTrees() {
+    void relicsIsSoleRootAndExposesCompleteUnifiedSubcommandTree() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
         RelicboundCommands.register(dispatcher);
 
-        CommandNode<CommandSourceStack> relic = dispatcher.getRoot().getChild("relic");
+        assertNull(dispatcher.getRoot().getChild("relic"),
+                "Legacy singular root must not be registered");
         CommandNode<CommandSourceStack> relics = dispatcher.getRoot().getChild("relics");
-        assertNotNull(relic, "/relic root must be registered");
         assertNotNull(relics, "/relics root must be registered");
 
-        Map<String, String> relicTree = collectChildTree(relic);
         Map<String, String> relicsTree = collectChildTree(relics);
-        assertFalse(relicTree.isEmpty(), "/relic must expose subcommands");
+        assertFalse(relicsTree.isEmpty(), "/relics must expose subcommands");
 
-        assertEquals(relicTree.keySet(), relicsTree.keySet(),
-                "/relic and /relics must expose identical subcommand paths");
-        assertEquals(relicTree, relicsTree,
-                "/relic and /relics subcommand node kinds/argument types/executors must match");
-
-        List<String> requiredPaths = List.of(
-                "literal:guide",
-                "literal:info/argument:id",
-                "literal:test/literal:give/argument:relic",
-                "literal:leaderboard/argument:board",
-                "literal:status",
-                "literal:reload",
-                "literal:submit",
-                "literal:start/argument:event/argument:arg2/argument:arg3",
-                "literal:craft/argument:relic_id",
+        Set<String> expectedPaths = new LinkedHashSet<>(List.of(
+                "literal:arena",
+                "literal:arena/argument:id",
+                "literal:choose",
                 "literal:choose/argument:relic_id",
+                "literal:craft",
+                "literal:craft/argument:relic_id",
+                "literal:give",
+                "literal:give/argument:target",
+                "literal:give/argument:target/argument:relic_id",
+                "literal:guide",
+                "literal:info",
+                "literal:info/argument:id",
+                "literal:leaderboard",
+                "literal:leaderboard/argument:board",
+                "literal:parkour",
+                "literal:parkour/argument:course",
+                "literal:parkour/literal:practice",
+                "literal:parkour/literal:practice/argument:course",
+                "literal:reload",
+                "literal:selftest",
+                "literal:skip",
+                "literal:start",
+                "literal:start/argument:event",
+                "literal:start/argument:event/argument:arg2",
+                "literal:start/argument:event/argument:arg2/argument:arg3",
+                "literal:status",
+                "literal:stop",
+                "literal:submit",
+                "literal:test",
+                "literal:test/literal:dummy",
+                "literal:test/literal:dummy/literal:reset",
+                "literal:test/literal:enchants",
+                "literal:test/literal:give",
+                "literal:test/literal:give/argument:relic",
+                "literal:test/literal:give/argument:relic/argument:flag",
+                "literal:test/literal:give/argument:relic/literal:mythic",
+                "literal:test/literal:leave",
+                "literal:testkit",
+                "literal:title",
+                "literal:title/argument:player",
                 "literal:token",
-                "literal:give/argument:target/argument:relic_id");
-        for (String path : requiredPaths) {
-            assertTrue(relicTree.containsKey(path), "Missing shared subcommand path: " + path);
-            assertTrue(relicsTree.containsKey(path), "/relics missing shared subcommand path: " + path);
-        }
+                "literal:tp",
+                "literal:unlockrelics",
+                "literal:welcome"));
+        assertEquals(expectedPaths, relicsTree.keySet(),
+                "/relics must expose the complete unified subcommand tree");
     }
 
     private static Map<String, String> collectChildTree(CommandNode<CommandSourceStack> root) {

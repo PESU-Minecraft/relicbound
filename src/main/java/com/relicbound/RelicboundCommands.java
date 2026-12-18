@@ -52,10 +52,8 @@ import java.util.UUID;
 
 public class RelicboundCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        // /relic and /relics share one subcommand tree; only the root no-arg behavior differs.
-        dispatcher.register(relicCommandTree("relic")
-                .executes(RelicboundCommands::relicGuide));
-        dispatcher.register(relicCommandTree("relics")
+        // /relics is the sole Relicbound command root with the complete subcommand tree.
+        dispatcher.register(relicsCommandTree("relics")
                 .executes(RelicboundCommands::relicsOverview));
 
         // ==================================================================
@@ -562,7 +560,7 @@ public class RelicboundCommands {
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
-    relicCommandTree(String root) {
+    relicsCommandTree(String root) {
         return Commands.literal(root)
                 .then(Commands.literal("guide").executes(RelicboundCommands::relicGuide))
                 .then(testRangeSubcommand())
@@ -695,7 +693,7 @@ public class RelicboundCommands {
                                         return 0;
                                     }
                                     ctx.getSource().sendSuccess(() -> Component.literal(
-                                            "[Relicbound] Placed arena preview. Use /relic tp to inspect it, then /relic stop to clear it.")
+                                            "[Relicbound] Placed arena preview. Use /relics tp to inspect it, then /relics stop to clear it.")
                                             .withStyle(ChatFormatting.AQUA), false);
                                     return 1;
                                 })))
@@ -807,7 +805,7 @@ public class RelicboundCommands {
                                     sl.addFreshEntity(dummy);
                                 }
                             }
-                            sp.sendSystemMessage(Component.literal("[Relicbound Testkit] Relics UNLOCKED, Test Chest placed in front of you, and 5 Test Dummies spawned! Use /relic skip and /relic tp to test events fast.").withStyle(ChatFormatting.GREEN));
+                            sp.sendSystemMessage(Component.literal("[Relicbound Testkit] Relics UNLOCKED, Test Chest placed in front of you, and 5 Test Dummies spawned! Use /relics skip and /relics tp to test events fast.").withStyle(ChatFormatting.GREEN));
                             return 1;
                         }))
                 .then(Commands.literal("start")
@@ -995,7 +993,7 @@ public class RelicboundCommands {
     }
 
     // ==================================================================
-    // /relic guide, info, welcome, leaderboard, title
+    // /relics guide, info, welcome, leaderboard, title
     // ==================================================================
 
     private static void chat(CommandSourceStack source, Component message) {
@@ -1041,13 +1039,13 @@ public class RelicboundCommands {
     private static Component relicInfoLink(RelicType rt) {
         return Component.literal(rt.displayName)
                 .withStyle(style -> style.withColor(rt.color)
-                        .withClickEvent(new ClickEvent.RunCommand("/relic info " + rt.commandId()))
+                        .withClickEvent(new ClickEvent.RunCommand("/relics info " + rt.commandId()))
                         .withHoverEvent(new HoverEvent.ShowText(
-                                Component.literal("Click for /relic info " + rt.commandId()))));
+                                Component.literal("Click for /relics info " + rt.commandId()))));
     }
 
     // ==================================================================
-    // /relics test (and /relic test alias)
+    // /relics test and related test-range subcommands
     // ==================================================================
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
@@ -1276,13 +1274,13 @@ public class RelicboundCommands {
         chat(source, utilityLine);
 
         chat(source, Component.literal("║ Links: ").withStyle(ChatFormatting.DARK_GRAY)
-                .append(commandLink("[/relic leaderboard]", "/relic leaderboard",
+                .append(commandLink("[/relics leaderboard]", "/relics leaderboard",
                         ChatFormatting.LIGHT_PURPLE, "Parkour, Duels, Bosses, Tournaments & Quests"))
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
                 .append(commandLink("[/relics test]", "/relics test",
                         ChatFormatting.GREEN, "Enter your isolated test range"))
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(commandLink("[/relic welcome]", "/relic welcome",
+                .append(commandLink("[/relics welcome]", "/relics welcome",
                         ChatFormatting.AQUA, "Show the new-player welcome card"))
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
                 .append(commandLink("[/duel]", "/duel",
@@ -1309,9 +1307,9 @@ public class RelicboundCommands {
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
                 .append(Component.literal("[V] ").withStyle(ChatFormatting.YELLOW))
                 .append(Component.literal("Voice").withStyle(ChatFormatting.WHITE)));
-        Component guide = commandLink("[/relic guide]", "/relic guide",
+        Component guide = commandLink("[/relics guide]", "/relics guide",
                 ChatFormatting.AQUA, "Click to open the Relic Codex");
-        Component leaderboard = commandLink("[/relic leaderboard]", "/relic leaderboard",
+        Component leaderboard = commandLink("[/relics leaderboard]", "/relics leaderboard",
                 ChatFormatting.LIGHT_PURPLE, "Click to view the leaderboard");
         lines.add(Component.literal("Relicbound: ").withStyle(ChatFormatting.GRAY)
                 .append(guide)
@@ -1374,7 +1372,7 @@ public class RelicboundCommands {
                         "/relics test give " + rt.commandId(),
                         ChatFormatting.AQUA, "Equip this relic in the test range"))
                 .append(Component.literal("  •  ").withStyle(ChatFormatting.DARK_GRAY))
-                .append(commandLink("[/relic guide]", "/relic guide",
+                .append(commandLink("[/relics guide]", "/relics guide",
                         ChatFormatting.GOLD, "Open the Relic Codex")));
         chat(source, Component.literal("╚══ ✦ " + rt.displayName.toUpperCase(Locale.ROOT)
                         + " ✦ ══╝")
@@ -1698,7 +1696,7 @@ public class RelicboundCommands {
             printIntBoard(source, "QUESTS — CLAIMED", snap.questCounts, "quest(s)", 5);
         }
         if (mode.equals("all")) {
-            chat(source, Component.literal("Earn season titles by holding #1 — run /relic title.")
+            chat(source, Component.literal("Earn season titles by holding #1 — run /relics title.")
                     .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC));
         }
         return 1;
@@ -1731,7 +1729,7 @@ public class RelicboundCommands {
                 snap.questCounts);
         sendHeader(source, "SEASON TITLES — " + playerName);
         if (titles.isEmpty()) {
-            chat(source, Component.literal("No #1 spots yet — climb /relic leaderboard to earn a title!")
+            chat(source, Component.literal("No #1 spots yet — climb /relics leaderboard to earn a title!")
                     .withStyle(ChatFormatting.GRAY));
             return 1;
         }
@@ -1749,7 +1747,7 @@ public class RelicboundCommands {
     // ==================================================================
 
     /**
-     * Pure ranking/title logic shared by /relic leaderboard and /relic title.
+     * Pure ranking/title logic shared by /relics leaderboard and /relics title.
      * No Minecraft/Brigadier types so plain JUnit can exercise it directly.
      */
     public static final class RelicLeaderboard {
@@ -1917,7 +1915,7 @@ public class RelicboundCommands {
                     if (!hasGamemasterPermission(ctx.getSource())) {
                         ctx.getSource().sendFailure(Component.literal(
                                 "Only server operators can preview parkour courses. "
-                                        + "Use /relic parkour practice to play.")
+                                        + "Use /relics parkour practice to play.")
                                 .withStyle(ChatFormatting.RED));
                         return 0;
                     }
@@ -1962,7 +1960,7 @@ public class RelicboundCommands {
         return 1;
     }
 
-    /** Shared /relic parkour executor for the random and explicit-course forms. */
+    /** Shared /relics parkour executor for the random and explicit-course forms. */
     private static int previewParkour(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx,
                                       String courseId) {
         if (!hasGamemasterPermission(ctx.getSource())) {
@@ -1998,13 +1996,13 @@ public class RelicboundCommands {
             ctx.getSource().sendSuccess(() -> Component.literal(
                             "[Relicbound] Parkour '" + placed
                                     + "' ready — teleported you to the start. Practice checkpoints and "
-                                    + "void resets are active; /relic stop returns you to where you were.")
+                                    + "void resets are active; /relics stop returns you to where you were.")
                     .withStyle(ChatFormatting.AQUA), false);
             return 1;
         }
         ctx.getSource().sendSuccess(() -> Component.literal(
                         "[Relicbound] Parkour '" + placed
-                                + "' placed. Use /relic tp to inspect it, then /relic stop to clear it.")
+                                + "' placed. Use /relics tp to inspect it, then /relics stop to clear it.")
                 .withStyle(ChatFormatting.AQUA), false);
         return 1;
     }

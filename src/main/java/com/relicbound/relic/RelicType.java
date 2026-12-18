@@ -610,7 +610,7 @@ public enum RelicType {
 
     /**
      * Ability 1 cooldown in seconds. Read from the live tuning file so
-     * {@code /relic reload} updates the HUD without restarting.
+     * {@code /relics reload} updates the HUD without restarting.
      */
     public int ability1CooldownSec() {
         return abilityCooldownFor(ability1CooldownKey, 1, false);

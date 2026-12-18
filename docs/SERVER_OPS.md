@@ -264,7 +264,7 @@ Key values in the shipped file:
 | `max-world-size` | `29999984` | Vanilla max radius cap so `worldborder set 20000` (±10,000 radius, 20,000 across) and any future expansion are never clipped at 5,000 |
 | `max-players` | `100` | Matches the `pesumc.top` production capacity (100-player slot count) |
 | `view-distance` / `simulation-distance` | `12` / `12` | Production `pesumc.top` parity-focused default: full 12-chunk view with simulation distance >= view distance (minor optimizer trade-offs listed below) |
-| `op-permission-level` | `2` | Default level for `/op`: MC 26.2 GAMEMASTERS (`COMMANDS_GAMEMASTER`), enough for `/relics` (legacy `/relic`), `/whitelist` and tournament ops; admins/owner get explicit level 3/4 in curated `ops.json` |
+| `op-permission-level` | `2` | Default level for `/op`: MC 26.2 GAMEMASTERS (`COMMANDS_GAMEMASTER`), enough for `/relics`, `/whitelist` and tournament ops; admins/owner get explicit level 3/4 in curated `ops.json` |
 | `sync-chunk-writes` | `false` | Less synchronous chunk I/O; OS page cache and clean save-all/stop flush |
 | `region-file-compression` | `lz4` | Faster region read/write than deflate (slightly larger region files) |
 | `max-chained-neighbor-updates` | `1000000` | Vanilla default so large redstone contraptions are never truncated |
@@ -711,7 +711,7 @@ there. The Architect's Scepter blocks stray building inside the protected zone.
 | --- | --- | --- |
 | `0` | ALL | everyone |
 | `1` | MODERATORS | optional lower staff tier |
-| `2` | GAMEMASTERS (`COMMANDS_GAMEMASTER`) | moderators / event staff; default granted by `op` with `server.properties op-permission-level=2`; covers `/relics` (legacy `/relic`), `/whitelist`, tournament ops |
+| `2` | GAMEMASTERS (`COMMANDS_GAMEMASTER`) | moderators / event staff; default granted by `op` with `server.properties op-permission-level=2`; covers `/relics`, `/whitelist`, tournament ops |
 | `3` | ADMINS | admins; set `"level": 3` explicitly in curated `server/ops.json` |
 | `4` | OWNERS | single owner only; set `"level": 4` explicitly in curated `server/ops.json` |
 
@@ -818,8 +818,12 @@ the previous build. Change only the production copies under `server/config/`.
 
 Current `config/relicbound.json` balance defaults: `relicShardCraftCost=10`,
 `bossTotemShardCost=8`, `relicInactivityReclaimDays=10`, `relicGracePeriodHours=72`,
-`minPlayersForAutoEvent=5`, and `zephyrMaceBonusMultiplier=0.75` (Zephyr Boots mace smash
-cap). `/relics` is the canonical command; legacy `/relic` subcommands remain as aliases.
+`minPlayersForAutoEvent=5`, `kothCaptureSeconds=90`, `kothDecayGraceSeconds=5` (clamped
+0–60), `kothDecayRatePercent=50` (clamped 10–100; 50 = 0.5 capture-sec/s), and
+`zephyrMaceBonusMultiplier=0.75` (Zephyr Boots mace smash cap). KOTH uses a shared hill meter
+that continues across holder changes/relays and can be finished by any uncontested player or
+group, pauses while contested, and after an empty-ring grace decays slowly to a 0.0 floor
+(resetting the holder to neutral). `/relics` is the sole Relicbound command root.
 `config/relicbound/relics.json` defines `zephyr_boots.zephyr.mace_bonus_multiplier: 0.75`,
 and its cooldown keys agree across `ability2_cooldown_seconds` and the weapon-specific
 paths (`shadow_blink.*`, `vault.*`, `piercer.*`, `sunspire.*`, `r.*`, `cooldown_seconds`).

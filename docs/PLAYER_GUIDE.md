@@ -8,7 +8,7 @@ Codex** with every relic's icon, Base / Mythic toggle, exact numbers, rules and 
 **`/relics info <relic_id>`** (for example **`/relics info phantom_blade`**) opens the Codex
 focused on that relic. Use **`/relics leaderboard`** to see boss MVPs, parkour records and
 tournament wins. Want to try every weapon safely? Run **`/relics test`** for your own isolated test
-island. `/relics` is the canonical command; the older **`/relic`** command remains as an alias.
+island. `/relics` is the sole Relicbound command root.
 
 ---
 
@@ -113,7 +113,7 @@ spam-clicking does not stack them. Press **`R`** for Ability 2.
 | **`[`** | Save toolbar activator (remapped). |
 
 ```text
-/relics guide                Visual Relic Codex (canonical; /relic guide is an alias)
+/relics guide                Visual Relic Codex
 /relics info <relic_id>      Open the Codex focused on one relic (e.g. phantom_blade)
 /relics leaderboard          Boss MVPs, parkour records, tournament wins
 /relics test                 Enter your isolated weapon test island
@@ -210,10 +210,28 @@ no kill-stealing — keep dealing damage and helping. Assisters (≥10% max HP) 
 rewards/quest credit, and boss kills/MVPs feed **`/relics leaderboard`**. Mythic bosses have a
 5-minute warning boss bar; skip it as staff only.
 
-**King of the Hill (KOTH):** stand in the hill ring with allies to capture it. Ring sharing
-works with **OPAC parties**, **OPAC mutual allies**, **`/party`** groups, and **vanilla
-scoreboard teams** — a ring held by any of these groups counts as uncontested and shares
-capture progress.
+**King of the Hill (KOTH):** stand in the hill ring to capture it (default **90s**). Capture
+progress is a **shared hill meter** in capture-seconds, not tied to one player: it does not
+reset when the current holder dies, disconnects, or walks off. Ring sharing works with **OPAC
+parties**, **OPAC mutual allies**, **`/party`** groups, and **vanilla scoreboard teams** — a
+ring held by any of these groups counts as uncontested. If the holder leaves but an ally
+remains, the **leader/display relays** to a ring player and the meter continues from where it
+was. Because the meter belongs to the hill, a different non-allied player or group that takes
+the hill alone also continues from the current value and can finish the remaining progress
+(tradeoff: progress is not wiped for the previous owner).
+
+- **Contested ring** (2+ players present and not all pairwise allied): progress **pauses** —
+  no gain and no decay — and the boss bar turns red with `CONTESTED!` plus current
+  progress/time.
+- **Empty ring:** progress holds unchanged for a **5-second grace period**
+  (`kothDecayGraceSeconds`, configurable 0–60s), then decays slowly at **50% of capture
+  speed** (`kothDecayRatePercent`, default **0.5 capture-seconds lost per second**,
+  configurable 10–100%) down to a floor of **0.0**. It never snaps straight to 0; at 0.0 the
+  holder resets to neutral. The boss bar shows `DECAYING` / `Unclaimed` with remaining time
+  and current progress.
+- **Rewards (unchanged):** first to fill the meter while uncontested wins **1 Relic Token +
+  2 Relic Shards + 8 Diamonds**; other ring players get **1 Relic Shard + 4 Diamonds**, with
+  the normal quest/attendance shard rules.
 
 **World border:** the initial border is **20,000 blocks across** (`worldborder set 20000`,
 ±10,000 blocks from spawn). Staff pre-generate the central launch hub (roughly a

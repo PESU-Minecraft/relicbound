@@ -210,7 +210,7 @@ cfg = {
     "duelItemBettingEnabled": True,
     "duelOwnInventoryEnabled": True,
     "duelMaxDurationSeconds": 300,
-    # Relics are unlocked by /relic testkit anyway.
+    # Relics are unlocked by /relics testkit anyway.
     "relicGracePeriodHours": 0,
     "useStructureArenas": True,
     "enableGrimExemptions": True,

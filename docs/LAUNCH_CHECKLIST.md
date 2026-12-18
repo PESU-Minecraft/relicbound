@@ -82,7 +82,7 @@ sh preflight-world.sh world          # static bundle + world checks; must exit 0
 - [ ] `install-parkour-dimension.sh` installed `r.0.-1.mca`, `r.0.0.mca`, `r.1.1.mca`, `r.1.2.mca` under `world/dimensions/relicbound/parkour/region/`; `world/dimensions/minecraft/overworld/region/` is untouched.
 - [ ] The parkour dimension is mob-free (no saved `entities/*.mca` mobs) and races use the full Line/Spiral courses with the **10:00** timer.
 - [ ] `python3 pack/export_client_mods_zip.py` wrote `dist/PESU-MC-S4-26.2-client-mods.zip`; `unzip -tq` passes and it contains **78** `.jar` files flat at the zip root (Lunar/manual Fabric installs).
-- [ ] `/relics selftest` (legacy alias `/relic selftest`) reports `[Relicbound] Self-test PASSED` and confirms `relicbound:parkour` plus the `line` and `spiral` courses are present.
+- [ ] `/relics selftest` reports `[Relicbound] Self-test PASSED` and confirms `relicbound:parkour` plus the `line` and `spiral` courses are present.
 
 ### 1.3 Mode B `server.properties`
 
@@ -152,7 +152,7 @@ whitelist list
 - [ ] **OP permission levels (MC 26.2):** ALL=0, MODERATORS=1, GAMEMASTERS=2
       (`COMMANDS_GAMEMASTER`), ADMINS=3, OWNERS=4. `server.properties` ships
       `op-permission-level=2` so a plain `op` gives moderators/event staff the
-      `COMMANDS_GAMEMASTER` tier needed by `/relics` (legacy alias `/relic`), `/whitelist`
+      `COMMANDS_GAMEMASTER` tier needed by `/relics`, `/whitelist`
       and `/tourney` ops; admins get explicit `"level": 3` and the owner explicit
       `"level": 4` in the curated `ops.json`. Keep `ops.json` small (level 4 owner only).
 - [ ] Test `whitelist reload` and a removed player is kicked.
@@ -227,7 +227,7 @@ paste `server/config/luckperms/setup-groups.txt` into the console, in order. It 
       `lp group admin permission list` look correct.
 - [ ] Assign players: `lp user <name> parent set default`.
 - [ ] Assign staff: `lp user <name> parent add mod` (and `admin` for leads).
-- [ ] **Also give staff the vanilla command level** for `/relics` (legacy alias `/relic`),
+- [ ] **Also give staff the vanilla command level** for `/relics`,
       `/tourney` ops, `/whitelist`, and other command-level commands. LuckPerms string
       nodes cannot raise MC 26.2 command levels. `server.properties` sets
       `op-permission-level=2` (GAMEMASTERS / `COMMANDS_GAMEMASTER`) for moderators/event
@@ -546,7 +546,7 @@ minutes; keep the server log (`journalctl`) and `/spark` open in a second termin
       **`M`** (Xaero map/claims), **`V`** (voice menu), **`R`** and **`Shift+R`** (relic
       abilities), plus the remapped keys (`Home` party, `F8` Tom's Storage, `=` sort).
 - [ ] `/relics guide` lists the controls; `/relics info phantom_blade` works for an example
-      weapon (legacy alias `/relic info phantom_blade` also works); `/relics leaderboard`
+      weapon; `/relics leaderboard`
       renders without errors; `/duel` opens the safe practice menu and one practice duel
       completes with inventories restored (Bo1 by default; Sumo is Best-of-3, and Bo3 can be
       toggled in the `/duel` GUI for other kits).
@@ -610,6 +610,11 @@ Run the events **back-to-back** with 5–10 players so state transitions and cle
       grief claims. No false kicks or auto-bans (only `BadPackets` kicks at `80:40`; other
       groups are alert/log-only); false flags get logged with timestamp/client/network notes
       and tuning deferred to `punishments.yml` review.
+- [ ] Confirm `/relics start koth` shows the shared hill meter: progress continues after the
+      holder leaves/dies when an ally remains (lead relays), pauses red as `CONTESTED!` when
+      enemies share the ring, and after an empty ring holds for 5s then shows `DECAYING` at
+      50% speed instead of resetting; rewards unchanged (1 Relic Token + 2 Shards + 8 Diamonds
+      to the winner, 1 Shard + 4 Diamonds to other ring players).
 - [ ] Confirm `/relics stop` ends any active event/tournament, restores terrain (KOTH/Meteor/
       arena/build plots), returns previewers to their saved spots, and removes arena marker
       files. Re-check `whitelist list`, backups (`backups/backup.log`), disk space and that no

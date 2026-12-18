@@ -88,7 +88,7 @@ class RelicUxAndLeaderboardTest {
                 "welcome card must point players at /relics test");
         assertEquals("[PESU MC S4] Welcome, Tester!", lines.get(0));
         assertEquals("[J] Quests  •  [M] Map & Claims  •  [V] Voice", lines.get(1));
-        assertEquals("Relicbound: [/relic guide]  [/relic leaderboard]", lines.get(2));
+        assertEquals("Relicbound: [/relics guide]  [/relics leaderboard]", lines.get(2));
         assertEquals("Want to test every weapon safely? Try [/relics test]", lines.get(3));
     }
 

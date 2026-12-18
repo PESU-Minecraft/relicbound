@@ -116,7 +116,7 @@ Authoring and packaging helpers:
 ### `.github/` and Gradle files
 
 - `.github/workflows/build.yml` — CI with commit-SHA-pinned actions: runs
-  `./gradlew build` (JUnit 5 + 45 required Fabric GameTests), asset validation,
+  `./gradlew build` (JUnit 5 + 46 required Fabric GameTests), asset validation,
   `pack/verify_pack.py --ci`, and a `release-gate` job that extracts the
   tracked `.mrpack`, exports the client zip, runs full `verify_pack.py`, and
   reruns tests with the real ZIP so no checks are skipped.
@@ -227,8 +227,8 @@ Ten custom relics with active abilities, cooldowns, passives, and tradeoffs:
   with +4.0 Shadow Strike; Blackhand Cinder needs 3 hits on both variants;
   Zephyr Mace smash multiplier is 0.75; Forgeheart mines 10% slower.
 - **1 Combat + 1 Utility** relic loadout; the Scepter is exempt.
-- **Relic Codex & Weapon Test Range:** `/relics guide` (canonical; `/relic
-  guide` is an alias) opens the visual Relic Codex with icons, Base / Mythic
+- **Relic Codex & Weapon Test Range:** `/relics guide` opens the visual
+  Relic Codex with icons, Base / Mythic
   toggle, exact stats, rules and leaderboard; `/relics info <relic_id>` (e.g.
   `/relics info phantom_blade`) opens it focused on one relic.
   `/relics test` snapshots your survival state and teleports you to a private
@@ -377,9 +377,18 @@ The S4 client pack ships **Xaero's Minimap 26.6.3** and **Xaero's World Map
 - Party members and mutual allies stay visible on the minimap/world map through
   OPAC's location sharing. Defaults for a fresh world live in
   `server/defaultconfigs/openpartiesandclaims-default-player-config.toml`.
-- **KOTH ring sharing** works with OPAC parties, OPAC mutual allies, `/party`
-  groups, and vanilla scoreboard teams; a ring held by any of these groups is
-  uncontested and shares capture progress.
+- **KOTH shared hill meter:** capture progress belongs to the hill, not a
+  single player. It persists when the holder dies, disconnects, or walks off;
+  an ally in the ring relays the lead and continues from the current value.
+  Ring sharing works with OPAC parties, OPAC mutual allies, `/party` groups,
+  and vanilla scoreboard teams (a group ring is uncontested). A hostile group
+  can also finish the shared meter once it is uncontested on the hill
+  (tradeoff: progress is not reset for the previous owner). Contested rings
+  pause progress (no gain, no slow decay), and an empty hill holds progress
+  for **5s** (`kothDecayGraceSeconds`) before decaying at **50%** of capture
+  speed (`kothDecayRatePercent`, default 0.5 capture-sec/s) down to **0**,
+  which resets the holder to neutral. Rewards are unchanged: winner 1 Relic
+  Token + 2 Shards + 8 Diamonds; other ring players 1 Shard + 4 Diamonds.
 - The shared sky arena zone around `(1600, 230, -1600)` is reserved with OPAC
   admin claims; the Architect's Scepter blocks stray building there. All
   `DuelArenaPool` sky slots (up to radius ~3,000) fit comfortably inside the
@@ -611,12 +620,11 @@ Perfection Legacy** (CC-BY-4.0) and recolored to the relic palette. See
 
 ## Commands
 
-`/relics` is the canonical command; the legacy `/relic` command remains as an alias for
-backwards compatibility.
+`/relics` is the sole Relicbound command root.
 
 ### Players
 ```
-/relics guide                Visual Relic Codex (canonical; /relic guide is an alias)
+/relics guide                Visual Relic Codex
 /relics info <relic_id>      Open the Codex focused on one relic (e.g. phantom_blade)
 /relics leaderboard          Boss MVPs, parkour records, tournament wins
 /relics test                 Enter your isolated weapon test island
@@ -731,6 +739,8 @@ an admin):
   "builderReach": 8.0,
   "kothCaptureSeconds": 90,
   "kothRadius": 4,
+  "kothDecayGraceSeconds": 5,
+  "kothDecayRatePercent": 50,
   "bountyDurationMinutes": 10,
   "bountyPingIntervalSeconds": 90,
   "useStructureArenas": true,
@@ -908,14 +918,14 @@ Focused GameTest run (uses the same `build/gametest` server cache):
 ```
 
 The GameTest source set lives in `src/gametest/java`; JUnit tests live in
-`src/test/java`. The current suite includes **45 required GameTests**; a
+`src/test/java`. The current suite includes **46 required GameTests**; a
 failing test fails `./gradlew build` and CI.
 
 ### CI and verification
 
 - `.github/workflows/build.yml` pins every GitHub Action to a commit SHA, and
   the Gradle wrapper pins `distributionSha256Sum`.
-- The `build` job runs `./gradlew build` (JUnit 5 + 45 Fabric GameTests),
+- The `build` job runs `./gradlew build` (JUnit 5 + 46 Fabric GameTests),
   `python3 tools/validate_assets.py`, `python3 pack/verify_pack.py --ci`, and
   shell syntax checks for `server/*.sh`.
 - `pack/verify_pack.py --ci` checks `build/libs/relicbound-1.0.0.jar` against

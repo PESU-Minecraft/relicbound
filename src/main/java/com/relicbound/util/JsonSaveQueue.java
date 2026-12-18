@@ -201,7 +201,7 @@ public final class JsonSaveQueue {
         }
     }
 
-    /** Lightweight round-trip check used by {@code /relic selftest}. */
+    /** Lightweight round-trip check used by {@code /relics selftest}. */
     public static String selfTest(Path testPath) {
         try {
             String payload = "{\"selftest\":true,\"at\":" + System.currentTimeMillis() + "}";

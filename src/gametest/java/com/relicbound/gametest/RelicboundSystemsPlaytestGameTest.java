@@ -1062,6 +1062,150 @@ public class RelicboundSystemsPlaytestGameTest {
     }
 
     // ==================================================================
+    // 5b. KOTH shared hill meter (actual tickKoth production path)
+    // ==================================================================
+
+    @GameTest(maxTicks = 3000)
+    public void kothSharedMeterTickBehavior(GameTestHelper helper) {
+        runWhen(helper, "KOTH shared meter", RelicboundSystemsPlaytestGameTest::eventSlotFree, f -> {
+            ServerLevel overworld = f.server.overworld();
+            f.onCleanup(() -> RelicboundMod.EVENTS.finishCurrentEvent(f.server, true));
+            int oldCap = RelicboundMod.CONFIG.kothCaptureSeconds;
+            int oldGrace = RelicboundMod.CONFIG.kothDecayGraceSeconds;
+            int oldRate = RelicboundMod.CONFIG.kothDecayRatePercent;
+            String teamName = "ptkoth" + Integer.toHexString(SCENARIO_IDS.incrementAndGet());
+            Scoreboard scoreboard = f.server.getScoreboard();
+            PlayerTeam team = null;
+            Bot a = f.bot("kotha");
+            Bot b = f.bot("kothb");
+            Bot c = f.bot("kothc");
+            try {
+                RelicboundMod.CONFIG.kothCaptureSeconds = 4;
+                RelicboundMod.CONFIG.kothDecayGraceSeconds = 2;
+                RelicboundMod.CONFIG.kothDecayRatePercent = 50;
+                team = scoreboard.addPlayerTeam(teamName);
+                PlayerTeam kothTeam = team;
+                f.onCleanup(() -> {
+                    if (scoreboard.getPlayerTeam(teamName) != null) {
+                        scoreboard.removePlayerTeam(kothTeam);
+                    }
+                    RelicboundMod.CONFIG.kothCaptureSeconds = oldCap;
+                    RelicboundMod.CONFIG.kothDecayGraceSeconds = oldGrace;
+                    RelicboundMod.CONFIG.kothDecayRatePercent = oldRate;
+                });
+                scoreboard.addPlayerToTeam(a.player.getScoreboardName(), kothTeam);
+                scoreboard.addPlayerToTeam(b.player.getScoreboardName(), kothTeam);
+
+                Method tickKoth = EventManager.class.getDeclaredMethod(
+                        "tickKoth", MinecraftServer.class, long.class);
+                tickKoth.setAccessible(true);
+                Field progressField = EventManager.class.getDeclaredField("kothProgress");
+                progressField.setAccessible(true);
+                Field holderField = EventManager.class.getDeclaredField("kothHolder");
+                holderField.setAccessible(true);
+                Field emptyField = EventManager.class.getDeclaredField("kothEmptySeconds");
+                emptyField.setAccessible(true);
+                Field barField = EventManager.class.getDeclaredField("bossBar");
+                barField.setAccessible(true);
+
+                RelicboundMod.EVENTS.startEvent(f.server, EventManager.EventKind.KOTH);
+                BlockPos center = RelicboundMod.EVENTS.getEventPos();
+                helper.assertTrue(center != null, "KOTH must expose its pad center");
+                BlockPos pad = center.above();
+                BlockPos offPad = center.offset(20, 1, 0);
+                f.place(a, pad);
+                f.place(b, pad);
+                f.place(c, offPad);
+                a.player.setOnGround(true);
+                b.player.setOnGround(true);
+                c.player.setOnGround(true);
+                a.player.setDeltaMovement(Vec3.ZERO);
+                b.player.setDeltaMovement(Vec3.ZERO);
+                c.player.setDeltaMovement(Vec3.ZERO);
+
+                // Allied ring captures and picks the first player as holder.
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 600L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 1.0),
+                        "allied uncontested ring must gain 1 capture-second per tick");
+                helper.assertTrue(a.id.equals((UUID) holderField.get(RelicboundMod.EVENTS)),
+                        "the first ring player becomes holder on a fresh capture");
+
+                // Holder leaves: ally remains, progress continues and lead relays.
+                f.place(a, offPad);
+                a.player.setOnGround(true);
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 599L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 2.0),
+                        "progress must continue after the holder leaves when an ally remains");
+                helper.assertTrue(b.id.equals((UUID) holderField.get(RelicboundMod.EVENTS)),
+                        "lead/holder must relay to the remaining ring player");
+
+                // Enemy joins: ring is contested, progress pauses (no gain/decay).
+                f.place(c, pad);
+                c.player.setOnGround(true);
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 598L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 2.0),
+                        "contested ring must pause the shared meter");
+                helper.assertTrue(b.id.equals((UUID) holderField.get(RelicboundMod.EVENTS)),
+                        "contested ticks keep the existing holder until a new uncontested tick");
+                Object bar = barField.get(RelicboundMod.EVENTS);
+                Method barName = bar.getClass().getMethod("getName");
+                String contestedName = ((Component) barName.invoke(bar)).getString();
+                helper.assertTrue(contestedName.contains("CONTESTED"),
+                        "contested boss bar must show CONTESTED, got: " + contestedName);
+
+                // Empty ring: 2s grace holds progress, then 50% decay (0.5/sec).
+                f.place(b, offPad);
+                b.player.setOnGround(true);
+                f.place(c, offPad);
+                c.player.setOnGround(true);
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 597L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 2.0),
+                        "empty ring tick 1 stays inside 2s grace");
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 596L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 2.0),
+                        "empty ring tick 2 stays inside 2s grace");
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 595L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 1.5),
+                        "post-grace empty ring must decay at 50% of capture speed");
+                String decayingName = ((Component) barName.invoke(bar)).getString();
+                helper.assertTrue(decayingName.contains("DECAYING"),
+                        "post-grace boss bar must show DECAYING, got: " + decayingName);
+
+                // Ally returns: continues from decayed value and then wins at cap.
+                f.place(b, pad);
+                b.player.setOnGround(true);
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 594L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 2.5),
+                        "returning uncontested player continues from the decayed shared value");
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 593L);
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 3.5),
+                        "returning uncontested player continues gaining capture seconds");
+                tickKoth.invoke(RelicboundMod.EVENTS, f.server, 592L);
+                helper.assertTrue(RelicboundMod.EVENTS.getActiveEvent()
+                                == EventManager.EventKind.NONE,
+                        "reaching the cap while uncontested must call winKoth and finish");
+                helper.assertTrue(holderField.get(RelicboundMod.EVENTS) == null,
+                        "finish/reset must clear the KOTH holder");
+                helper.assertTrue(near((Double) progressField.get(RelicboundMod.EVENTS), 0.0),
+                        "finish/reset must clear kothProgress");
+                helper.assertTrue(((Integer) emptyField.get(RelicboundMod.EVENTS)) == 0,
+                        "finish/reset must clear kothEmptySeconds");
+                helper.assertTrue(countItem(b.player, Items.DIAMOND) >= 8,
+                        "the ring lead must still receive the winner's 8 diamonds");
+            } catch (Throwable t) {
+                throw new AssertionError("KOTH shared meter GameTest failed", t);
+            } finally {
+                RelicboundMod.CONFIG.kothCaptureSeconds = oldCap;
+                RelicboundMod.CONFIG.kothDecayGraceSeconds = oldGrace;
+                RelicboundMod.CONFIG.kothDecayRatePercent = oldRate;
+                if (scoreboard.getPlayerTeam(teamName) != null) {
+                    scoreboard.removePlayerTeam(team);
+                }
+            }
+        });
+    }
+
+    // ==================================================================
     // 6. Parkour: line/spiral manifest, Option 1 preloaded metadata + reset
     // ==================================================================
 
@@ -1241,7 +1385,7 @@ public class RelicboundSystemsPlaytestGameTest {
             f.place(racer, returnPos);
             racer.player.getInventory().clearContent();
 
-            // /relic parkour: activate the fallback course, then join practice.
+            // /relics parkour: activate the fallback course, then join practice.
             String placed = RelicboundMod.TOURNAMENTS.previewParkourCourse(f.server, null);
             helper.assertTrue(placed != null, "the spiral course must activate for preview");
             helper.assertFalse(SessionLock.hasExclusiveSession(racer.player),

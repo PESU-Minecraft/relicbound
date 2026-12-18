@@ -55,8 +55,8 @@ Parkour Spiral, 5 checkpoints). The event picks one at random from
 `useStructureParkour = false` for the procedural vanilla Sky Gauntlet
 (4 stages, 3 checkpoints, finish gate), or point `parkourStructure` at
 `relicbound:parkour/jump_orion` for the optional TF2-jump event. Preview a
-specific course with `/relics parkour line` or `/relics parkour spiral`
-(`/relic` remains an alias). The Build Challenge uses the cropped Build Battle
+specific course with `/relics parkour line` or `/relics parkour spiral`.
+The Build Challenge uses the cropped Build Battle
 plot by default and falls back to the framed 19×19 procedural plot if the
 structure is missing.
 

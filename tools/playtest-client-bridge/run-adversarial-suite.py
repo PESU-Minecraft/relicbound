@@ -727,7 +727,7 @@ def s2_guis(h: Harness) -> None:
     r = h.r
     s2_ghosts: list[str] = []
     h.reset_bots()
-    # Modded /relic testkit chest (the guard bug is expected under the grim
+    # Modded /relics testkit chest (the guard bug is expected under the grim
     # profile; the nogrim profile proves the app path works).
     mark = h.chat_mark(h.a)
     pos = h.pos(h.a)
@@ -735,7 +735,7 @@ def s2_guis(h: Harness) -> None:
     import math
     dx = -math.sin(math.radians(yaw))
     dz = math.cos(math.radians(yaw))
-    h.a.cmd("/relic testkit")
+    h.a.cmd("/relics testkit")
     line, _ = h.wait_chat(h.a, ["Testkit"], timeout=8, mark=mark)
     # Test dummies would kill BotB during the long suite; keep them out.
     h.admin("/kill @e[type=minecraft:husk]")
@@ -756,7 +756,7 @@ def s2_guis(h: Harness) -> None:
     time.sleep(1.0)
     log = h.log_since(logmark)
     guard = "GrimPacketEventsGuardRules" in log or "Mixin transformation" in log
-    r.add("S2.1", "Modded /relic testkit chest opens with relic contents",
+    r.add("S2.1", "Modded /relics testkit chest opens with relic contents",
           "PASS" if len(nonempty) >= 8 else "FAIL",
           f"{len(nonempty)} non-empty top slots; screen={sc.get('title')}; "
           f"guard_crash={guard}")

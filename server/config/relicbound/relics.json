@@ -3,7 +3,7 @@
     "Relicbound weapon tuning. All gameplay values for the combat relics live here.",
     "The mod ships this file as the default. A server copy is read from",
     "config/relicbound/relics.json and overlaid on top of these defaults.",
-    "Apply changes at runtime with /relic reload (no restart required).",
+    "Apply changes at runtime with /relics reload (no restart required).",
     "Bad JSON is rejected: the previous in-memory values stay active.",
     "Every key is optional; missing keys fall back to the shipped defaults."
   ],

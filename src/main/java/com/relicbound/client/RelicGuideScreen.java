@@ -537,7 +537,7 @@ public class RelicGuideScreen extends Screen {
         )));
         cards.add(new CardData("\u25B8 WORLD & EVENTS", null, 0xFFC9973C, List.of(
                 "Boss Raids: the top-DPS MVP claims the primary loot and Mythic rewards.",
-                "KOTH: OPAC / party allies can share capture progress on the pad.",
+                "KOTH: shared hill meter (allies relay, contested pauses, empty 5s grace then 50% decay).",
                 "Relic grace: 72h grace applies to crafting and Relic Token redemption."
         )));
         cards.add(new CardData("\u25B8 CODEX", null, 0xFFC9973C, List.of(

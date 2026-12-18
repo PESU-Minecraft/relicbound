@@ -198,9 +198,10 @@ public class EventManager {
 
     private static final Gson EVENT_MARKER_GSON = new GsonBuilder().create();
 
-    // King of the Hill state
+    // King of the Hill shared hill-meter state (capture-seconds, not per-player)
     private UUID kothHolder = null;
-    private int kothCaptureSeconds = 0;
+    private double kothProgress = 0.0;
+    private int kothEmptySeconds = 0;
 
     // Bounty Hunt state
     private UUID bountyTarget = null;
@@ -462,12 +463,12 @@ public class EventManager {
                         }
                     }
                     case SCAVENGER_RUSH -> {
-                        bossBar.setName(Component.literal("SCAVENGER RUSH: " + scavengerCount + "x " + scavengerItem.getName(new ItemStack(scavengerItem)).getString() + " — /relic submit (" + formatTime(remSec) + ")").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD));
+                        bossBar.setName(Component.literal("SCAVENGER RUSH: " + scavengerCount + "x " + scavengerItem.getName(new ItemStack(scavengerItem)).getString() + " — /relics submit (" + formatTime(remSec) + ")").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD));
                         bossBar.setProgress(Math.min(1f, remSec / 600f));
                     }
                     case STRUCTURE_HUNT -> {
                         bossBar.setName(Component.literal("STRUCTURE HUNT: " + structureHuntLabel()
-                                + " — /relic submit inside (" + formatTime(remSec) + ")")
+                                + " — /relics submit inside (" + formatTime(remSec) + ")")
                                 .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
                         bossBar.setProgress(Math.min(1f, remSec / (float) Math.max(60,
                                 RelicboundMod.CONFIG.structureHuntDurationMinutes * 60)));
@@ -1051,7 +1052,8 @@ public class EventManager {
         eventParticipationAwarded.clear();
         lastDamageAttribution.clear();
         kothHolder = null;
-        kothCaptureSeconds = 0;
+        kothProgress = 0.0;
+        kothEmptySeconds = 0;
         bountyTarget = null;
         bountyTargetName = "";
         nextBountyPingTick = 0;
@@ -1083,7 +1085,7 @@ public class EventManager {
                 eventEndTick = tick + 10 * 60 * 20;
                 pickScavengerTarget();
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("SCAVENGER RUSH"), BossEvent.BossBarColor.GREEN, BossEvent.BossBarOverlay.PROGRESS);
-                broadcast(server, "SCAVENGER RUSH! First player to gather " + scavengerCount + "x " + scavengerItem.getName(new ItemStack(scavengerItem)).getString() + " and run /relic submit wins loot + 1 Relic Shard!", ChatFormatting.GREEN);
+                broadcast(server, "SCAVENGER RUSH! First player to gather " + scavengerCount + "x " + scavengerItem.getName(new ItemStack(scavengerItem)).getString() + " and run /relics submit wins loot + 1 Relic Shard!", ChatFormatting.GREEN);
             }
             case STRUCTURE_HUNT -> {
                 if (!pickStructureHuntTarget(server)) {
@@ -1099,7 +1101,7 @@ public class EventManager {
                         BossEvent.BossBarColor.BLUE, BossEvent.BossBarOverlay.PROGRESS);
                 nextStructureHuntHintTick = tick + 120L * 20L;
                 broadcast(server, "STRUCTURE HUNT! Reach " + structureHuntLabel()
-                        + " and run /relic submit inside it. " + structureHuntCompassHint()
+                        + " and run /relics submit inside it. " + structureHuntCompassHint()
                         + " First explorer wins 1 Relic Token + 2 Shards + 8 Diamonds!",
                         ChatFormatting.AQUA);
             }
@@ -1142,7 +1144,9 @@ public class EventManager {
                         BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
                 broadcast(server, "KING OF THE HILL at " + fmtPos(eventPos)
                         + "! Hold the capture platform for " + RelicboundMod.CONFIG.kothCaptureSeconds
-                        + "s — allies may share the ring. Winner: 1 Relic Token + 2 Shards + 8 Diamonds!",
+                        + "s — the hill meter is shared (allies can relay, enemies can finish it); "
+                        + "an empty hill pauses for " + RelicboundMod.CONFIG.kothDecayGraceSeconds
+                        + "s then decays slowly. Winner: 1 Relic Token + 2 Shards + 8 Diamonds!",
                         ChatFormatting.GOLD);
             }
             case BOUNTY_HUNT -> {
@@ -1794,65 +1798,86 @@ public class EventManager {
             if (presence >= 10) eventAttendees.add(p.getUUID());
         }
 
-        int cap = Math.max(1, RelicboundMod.CONFIG.kothCaptureSeconds);
+        double cap = Math.max(1, RelicboundMod.CONFIG.kothCaptureSeconds);
+        boolean ringEmpty = ring.isEmpty();
         boolean contested = ring.size() >= 2 && !allAllied(ring);
 
-        // Never let capture progress persist while the point is empty (holder
-        // died, logged out, or walked away), otherwise the next arrival would
-        // inherit progress they did not earn.
-        if (ring.isEmpty()) {
-            kothHolder = null;
-            kothCaptureSeconds = 0;
-        }
+        // Shared hill meter: capture continues from the current value regardless
+        // of who is standing on the hill, pauses while contested, and survives
+        // the holder leaving/dying/walking off. An empty hill freezes progress
+        // for kothDecayGraceSeconds, then decays slowly to a 0.0 floor.
+        KothProgressRules.TickResult step = KothProgressRules.tick(
+                kothProgress, kothEmptySeconds, ringEmpty, contested, cap,
+                RelicboundMod.CONFIG.kothDecayGraceSeconds,
+                RelicboundMod.CONFIG.kothDecayRatePercent);
+        kothProgress = step.progress();
+        kothEmptySeconds = step.emptySeconds();
+        float barProgress = (float) Math.min(1.0, kothProgress / cap);
 
-        if (!ring.isEmpty() && !contested) {
-            ServerPlayer lead = ring.get(0);
-            if (kothHolder != null) {
-                boolean holderStillHere = false;
-                for (ServerPlayer p : ring) {
-                    if (p.getUUID().equals(kothHolder)) {
-                        lead = p;
-                        holderStillHere = true;
-                        break;
-                    }
-                }
-                if (!holderStillHere) kothCaptureSeconds = 0;
-            }
+        if (!ringEmpty && !contested) {
+            ServerPlayer lead = KothProgressRules.selectLead(
+                    ring, kothHolder, ServerPlayer::getUUID);
             kothHolder = lead.getUUID();
-            kothCaptureSeconds++;
-            float progress = Math.min(1f, (float) kothCaptureSeconds / cap);
             bossBar.setName(Component.literal("KOTH at " + fmtPos(eventPos) + " — "
-                    + lead.getName().getString() + " " + kothCaptureSeconds + "/" + cap + "s")
+                    + lead.getName().getString() + " " + fmtKothProgress(kothProgress)
+                    + "/" + fmtKothProgress(cap) + "s")
                     .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
-            bossBar.setProgress(progress);
+            bossBar.setProgress(barProgress);
             bossBar.setColor(BossEvent.BossBarColor.YELLOW);
 
             // Celebratory capture particles.
             ow.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, cx, eventPos.getY() + 1.2, cz,
                     6, 1.2, 1.0, 1.2, 0.08);
-            if (kothCaptureSeconds % 5 == 0) {
+            int wholeSeconds = (int) Math.floor(kothProgress);
+            if (wholeSeconds > 0 && wholeSeconds % 5 == 0) {
                 ow.sendParticles(ParticleTypes.HAPPY_VILLAGER, cx, eventPos.getY() + 1.0, cz,
                         8, 1.6, 0.6, 1.6, 0.02);
             }
 
-            if (kothCaptureSeconds >= cap) {
+            if (step.won()) {
                 winKoth(server, lead, ring);
                 return true;
             }
         } else if (contested) {
             bossBar.setName(Component.literal("KOTH at " + fmtPos(eventPos)
-                    + " — CONTESTED! (" + formatTime(remSec) + ")")
+                    + " — CONTESTED! " + fmtKothProgress(kothProgress) + "/"
+                    + fmtKothProgress(cap) + "s (" + formatTime(remSec) + ")")
                     .withStyle(ChatFormatting.RED, ChatFormatting.BOLD));
-            bossBar.setProgress(Math.min(1f, (float) kothCaptureSeconds / cap));
+            bossBar.setProgress(barProgress);
             bossBar.setColor(BossEvent.BossBarColor.RED);
         } else {
-            bossBar.setName(Component.literal("KOTH at " + fmtPos(eventPos)
-                    + " — Unclaimed (" + formatTime(remSec) + ")")
-                    .withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD));
-            bossBar.setProgress(Math.min(1f, (float) kothCaptureSeconds / cap));
+            if (kothProgress <= 0.0) kothHolder = null;
+            int grace = KothProgressRules.sanitizeGraceSeconds(
+                    RelicboundMod.CONFIG.kothDecayGraceSeconds);
+            if (step.phase() == KothProgressRules.Phase.DECAYING) {
+                bossBar.setName(Component.literal("KOTH at " + fmtPos(eventPos)
+                        + " — DECAYING " + fmtKothProgress(kothProgress) + "/"
+                        + fmtKothProgress(cap) + "s (" + formatTime(remSec) + ")")
+                        .withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD));
+            } else if (step.phase() == KothProgressRules.Phase.GRACE) {
+                int graceLeft = Math.max(0, grace - step.emptySeconds() + 1);
+                bossBar.setName(Component.literal("KOTH at " + fmtPos(eventPos)
+                        + " — Unclaimed (grace " + graceLeft + "s) "
+                        + fmtKothProgress(kothProgress) + "/" + fmtKothProgress(cap)
+                        + "s (" + formatTime(remSec) + ")")
+                        .withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD));
+            } else {
+                bossBar.setName(Component.literal("KOTH at " + fmtPos(eventPos)
+                        + " — Unclaimed " + fmtKothProgress(kothProgress) + "/"
+                        + fmtKothProgress(cap) + "s (" + formatTime(remSec) + ")")
+                        .withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD));
+            }
+            bossBar.setProgress(barProgress);
             bossBar.setColor(BossEvent.BossBarColor.YELLOW);
         }
         return false;
+    }
+
+    private static String fmtKothProgress(double value) {
+        if (Math.abs(value - Math.rint(value)) < 1.0E-6) {
+            return Long.toString(Math.round(value));
+        }
+        return String.format(Locale.ROOT, "%.1f", value);
     }
 
     /**
@@ -2831,7 +2856,8 @@ public class EventManager {
         eventPos = null;
         eventChestPos = null;
         kothHolder = null;
-        kothCaptureSeconds = 0;
+        kothProgress = 0.0;
+        kothEmptySeconds = 0;
         kothPresenceSeconds.clear();
         eventAttendees.clear();
         eventParticipationAwarded.clear();

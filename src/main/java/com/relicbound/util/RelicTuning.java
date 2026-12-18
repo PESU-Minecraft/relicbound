@@ -24,7 +24,7 @@ import java.util.Map;
  *   <li>the server override {@code config/relicbound/relics.json} (optional).</li>
  * </ol>
  *
- * <p>The runtime override is reloaded by {@code /relic reload}. A malformed
+ * <p>The runtime override is reloaded by {@code /relics reload}. A malformed
  * override is rejected and the previously active values are kept, so a typo can
  * never brick combat mid-session. All accessors are typed and default to the
  * exact values the mod shipped with.</p>

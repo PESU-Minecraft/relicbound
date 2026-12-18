@@ -847,9 +847,9 @@ public class DuelAndPvpPlaytestGameTest {
             }
 
             s.prepareTournamentConfig();
-            int started = command(a[0], "relic start tourney_bracket sword");
+            int started = command(a[0], "relics start tourney_bracket sword");
             helper.assertTrue(started == 1,
-                    "/relic start tourney_bracket sword must succeed, got " + started);
+                    "/relics start tourney_bracket sword must succeed, got " + started);
             helper.assertTrue(TOURNAMENTS.isActive(), "the tournament signup must be active");
 
             for (Bot bot : List.of(a[0], b[0], c[0], d[0])) {

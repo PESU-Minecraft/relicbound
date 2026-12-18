@@ -175,7 +175,7 @@ public final class WaystoneGuard {
         if (uuid != null) LAST_MESSAGE.remove(uuid);
     }
 
-    /** Readable result for {@code /relic selftest}; never throws. */
+    /** Readable result for {@code /relics selftest}; never throws. */
     public static String selfTest() {
         if (!isAvailable()) return "SKIP waystone guard (Waystones not installed)";
         int blocks = 0;

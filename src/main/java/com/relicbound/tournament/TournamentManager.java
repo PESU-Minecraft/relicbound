@@ -224,12 +224,12 @@ public class TournamentManager {
     public static final ResourceKey<Level> PARKOUR_DIMENSION = ResourceKey.create(
             Registries.DIMENSION, Identifier.fromNamespaceAndPath("relicbound", "parkour"));
 
-    /** A non-participant's exact pre-preview spot, restored on /relic stop. */
+    /** A non-participant's exact pre-preview spot, restored on /relics stop. */
     private record PreviewReturn(ResourceKey<Level> dimension,
                                  double x, double y, double z, float yaw, float pitch) {}
 
     /**
-     * Live solo preview/practice run started by {@code /relic parkour <course>}.
+     * Live solo preview/practice run started by {@code /relics parkour <course>}.
      * Tournament matches keep their own state; this is only for Phase.IDLE.
      */
     private static final class PreviewSession {
@@ -532,7 +532,7 @@ public class TournamentManager {
     }
 
     // ------------------------------------------------------------------
-    // Public read-only leaderboard queries (used by /relic leaderboard)
+    // Public read-only leaderboard queries (used by /relics leaderboard)
     // ------------------------------------------------------------------
 
     /**
@@ -982,7 +982,7 @@ public class TournamentManager {
 
     /**
      * Records a non-participant's exact pre-teleport spot before a preview
-     * {@code /relic tp}. {@code /relic stop} and every arena cleanup restore it,
+     * {@code /relics tp}. {@code /relics stop} and every arena cleanup restore it,
      * which permanently fixes the "player gets dumped in a cave" bug.
      */
     public void recordPreviewReturn(ServerPlayer player) {
@@ -1530,7 +1530,7 @@ public class TournamentManager {
         serviceDeferredWork(server, tick);
         if (pendingArenaCleanup) return;
         if (phase == Phase.IDLE) {
-            // OP preview: an active /relic parkour paste still gets its effect
+            // OP preview: an active /relics parkour paste still gets its effect
             // pads and fall immunity so it can be tested without a match.
             if (parkourFinish != null) {
                 for (ServerPlayer p : server.getPlayerList().getPlayers()) {
@@ -1543,7 +1543,7 @@ public class TournamentManager {
             if (!previewSessions.isEmpty()) {
                 tickParkourPreviews(server, tick);
             }
-            // Keep the finish pad and checkpoints glowing after /relic parkour.
+            // Keep the finish pad and checkpoints glowing after /relics parkour.
             if (parkourFinish != null && tick % 10 == 0) {
                 spawnParkourGuidanceParticles(parkourLevel(server), tick);
             }
@@ -3773,7 +3773,7 @@ public class TournamentManager {
 
     /**
      * Starts a solo preview/practice run for the player who just ran
-     * {@code /relic parkour <course>}: records their return spot, teleports
+     * {@code /relics parkour <course>}: records their return spot, teleports
      * them to the course start and tracks checkpoints until they finish.
      */
     public boolean enterParkourPreview(ServerPlayer player) {
@@ -3820,7 +3820,7 @@ public class TournamentManager {
                         "[Parkour] Practice run started: " + courseName
                                 + ". Checkpoints save automatically and void falls reset you — "
                                 + "reach the finish pad to complete! Preview tools: slot 0 = "
-                                + "Checkpoint Reset, slot 8 = Restart Course. /relic stop to leave "
+                                + "Checkpoint Reset, slot 8 = Restart Course. /relics stop to leave "
                                 + "(your real inventory is restored).")
                 .withStyle(ChatFormatting.AQUA));
         return true;
@@ -4297,7 +4297,7 @@ public class TournamentManager {
         }
     }
 
-    /** Synchronous cancel used by /relic stop, shutdown and new signups. */
+    /** Synchronous cancel used by /relics stop, shutdown and new signups. */
     public void cancelImmediate(MinecraftServer server) {
         ServerLevel overworld = server.overworld();
         restoreSnapshots(server);

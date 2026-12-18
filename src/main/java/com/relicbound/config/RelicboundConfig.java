@@ -169,9 +169,13 @@ public class RelicboundConfig {
             "biomesoplenty:end_wilds"
     );
 
-    // King of the Hill
+    // King of the Hill (shared hill meter with empty-ring grace + slow decay)
     public int kothCaptureSeconds = 90;
     public int kothRadius = 4;
+    /** Seconds an empty ring leaves the shared capture meter unchanged before decay. */
+    public int kothDecayGraceSeconds = 5;
+    /** Empty-ring decay speed as a percentage of capture speed (50 => 0.5 capture-sec/s). */
+    public int kothDecayRatePercent = 50;
 
     // Bounty Hunt
     public int bountyDurationMinutes = 10;
@@ -328,7 +332,7 @@ public class RelicboundConfig {
             parkourStructure = "";
             if (legacyCastle) {
                 // Stale castle-relative markers would otherwise be applied to
-                // /relic parkour jump_orion (or any custom legacy map).
+                // /relics parkour jump_orion (or any custom legacy map).
                 if (parkourSpawn == null || parkourSpawn.isBlank()
                         || "59,15,42".equals(parkourSpawn.trim())) {
                     parkourSpawn = "";
@@ -358,6 +362,8 @@ public class RelicboundConfig {
         duelKFactor = Math.max(1, Math.min(200, duelKFactor));
         duelMaxEloDifference = Math.max(0, Math.min(2000, duelMaxEloDifference));
         kothCaptureSeconds = Math.max(10, Math.min(600, kothCaptureSeconds));
+        kothDecayGraceSeconds = Math.max(0, Math.min(60, kothDecayGraceSeconds));
+        kothDecayRatePercent = Math.max(10, Math.min(100, kothDecayRatePercent));
         bountyDurationMinutes = Math.max(1, Math.min(60, bountyDurationMinutes));
         bountyPingIntervalSeconds = Math.max(10, Math.min(600, bountyPingIntervalSeconds));
         arenaY = Math.max(0, Math.min(300, arenaY));

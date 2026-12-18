@@ -398,7 +398,7 @@ reset_state() {
             name=$(real "$b")
             send "execute as $name run queue leave"
         done
-        send "relic stop"
+        send "relics stop"
         sleep 1
         for b in "${LIVE_BOTS[@]}"; do
             name=$(real "$b")
@@ -412,7 +412,7 @@ reset_state() {
         sleep 1.25
         LIVE_BOTS=()
     fi
-    send "relic stop"
+    send "relics stop"
     sleep 0.5
     send "kill @e[type=item]"
     sleep 0.5
@@ -1026,7 +1026,7 @@ scenario_tournament() {
     done
     sleep 1
 
-    send "relic start tourney_bracket sword"
+    send "relics start tourney_bracket sword"
     need "PvP Bracket Tournament starting in" 20 "bracket signup opens" || return 1
     need "Arena prepared" 30 "bracket arena pre-placed" || return 1
 
@@ -1047,7 +1047,7 @@ scenario_tournament() {
     score_probe MQUEUE "execute as $A run queue join unranked_sword"
     expect_score MQUEUE 0 10 "queue blocked during tournament" || return 1
 
-    send "relic skip"
+    send "relics skip"
     need "PvP Bracket Tournament started" 60 "bracket started" || return 1
 
     local bout winner victim label champion="" attempt
