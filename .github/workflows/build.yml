@@ -51,6 +51,9 @@ jobs:
       - name: Build, run JUnit 5 and Fabric GameTests
         run: ./gradlew build --console=plain --stacktrace
 
+      - name: Install Python asset-validation dependencies
+        run: python3 -m pip install --break-system-packages pillow
+
       - name: Validate mod assets
         run: python3 tools/validate_assets.py
 
