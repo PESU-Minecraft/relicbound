@@ -32,10 +32,23 @@ design. They are references for ideas and UX, not code dependencies.
 | Mine Cells - 3D Weapons Pack | https://modrinth.com/resourcepack/mine-cells-3d-weapons-pack | Chunky, stylized 3D weapon models | Reference for stylized geometry. Not imported. |
 | Simply Swords | https://modrinth.com/mod/simply-swords | Weapon archetypes (spears, glaives, greataxes) and Better Combat integration | Archetype reference for Dawnbreaker, Whisperwind, and Blight Scythe. Better Combat is already in the pack; no dependency added. |
 
-The importer lives at `tools/import_weapon_models.py`. It copies models and
-textures into the `relicbound` namespace, recolors Phantom Blade (purple),
-Soulreaper Bow (violet), Blight Scythe (green), and Forgeheart (ember gem), and
-does not require the resource pack to be installed by clients.
+All relic weapons use 3D Blockbench item models (not flat sprites), including
+dedicated pull models for the Mythic Soulreaper Bow. The importer lives at
+`tools/import_weapon_models.py`. It copies models and textures into the
+`relicbound` namespace, recolors Phantom Blade (purple), Soulreaper Bow (violet),
+Blight Scythe (green), and Forgeheart (ember gem), and rewrites texture
+namespaces to `relicbound` so the pack is self-contained and does not require
+the resource pack to be installed by clients.
+
+## Custom weapon sounds
+
+Ten synthesized cues ship in `assets/relicbound/sounds/weapon/`:
+`phantom_blink`, `whisperwind_throw`, `whisperwind_zip`, `scythe_boomerang`,
+`reaper_wave`, `reaper_chain`, `blackhand_vault`, `blackhand_slam`,
+`soul_piercer`, and `dawnbreaker_sanctuary`. The Soul Piercer beam and Phantom
+Shadow Blink cues are styled after Bleach's **Cero** and **Sonido** respectively.
+Server and client both resolve them from the mod; no external sound pack is
+required.
 
 ## Arena maps
 

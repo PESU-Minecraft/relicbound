@@ -482,13 +482,16 @@ visible to unmodded clients.
 Server config: `server/config/openpartiesandclaims-server.toml` (root `[serverConfig]`,
 sub-tables `[serverConfig.parties]` / `[serverConfig.claims]`, verified from
 `xaero.pac.common.server.config.ServerConfig`). It keeps parties and claims enabled,
-keeps `claimsSynchronization = "ALL"` so the Xaero World Map can draw every claim, and
-raises `autosaveInterval` to `20` (from `10`); all claim/party protections are unchanged.
+keeps `claimsSynchronization = "ALL"` so the Xaero World Map can draw every claim,
+sets `claimableDimensionsListType = "ALL_BUT"` excluding `relicbound:parkour`,
+keeps `maxPlayerClaims = 100`, and raises `autosaveInterval` to `20` (from `10`);
+all claim/party protections are unchanged.
 
 Player-config defaults: OPAC stores them in
 `<world>/serverconfig/openpartiesandclaims-default-player-config.toml`; the shipped
-`server/config/openpartiesandclaims-default-player-config.toml` is copied there on a fresh
-world. It sets `playerConfig.parties.shareLocationWithParty` and
+`server/defaultconfigs/openpartiesandclaims-default-player-config.toml` (mirrored at
+`server/config/openpartiesandclaims-default-player-config.toml`) is copied there on a
+fresh world. It sets `playerConfig.parties.shareLocationWithParty` and
 `playerConfig.parties.shareLocationWithMutualAllyParties` (plus the two
 `receiveLocations...` options) to `true`. Upstream defaults are `false`, which would hide
 party markers under Fair-Play. Players can still opt out in the OPAC GUI. On an existing
@@ -718,6 +721,43 @@ there. The Architect's Scepter blocks stray building inside the protected zone.
 LuckPerms string nodes cannot raise vanilla command levels; keep `ops.json` small
 and curated. `server/ops.json` ships as `[]`.
 
+### Staff commands (OP level 2+)
+
+MC 26.2 OP levels: ALL=0, MODERATORS=1, GAMEMASTERS=2 (`COMMANDS_GAMEMASTER`),
+ADMINS=3, OWNERS=4. `server.properties` ships `op-permission-level=2` (the default for
+moderators/event staff); admins and the owner use explicit `"level": 3` / `"level": 4`
+entries in the curated `server/ops.json`.
+
+```text
+/relics start <event>         Start an event (blood_moon, blackout, supply_drop,
+                             scavenger, structure_hunt, boss_raid, mythic_boss,
+                             mythic_blood_moon, mythic_supply_drop, koth,
+                             bounty, meteor, tourney_pvp, tourney_bracket,
+                             tourney_ffa, tourney_parkour, tourney_build,
+                             grand_pvp)
+/relics skip                  Skip a Mythic warning / tournament countdown
+/relics tp                    Teleport to the active event / arena
+/relics arena <id>            Preview a structure arena (fire, ice, plains, water)
+/relics parkour [course]      Preview a parkour course (line, spiral;
+                             omit for a random course)
+/relics reload                Reload config/relicbound/relics.json (no restart)
+/relics selftest              Run the live vault/structure/relics self-test
+/relics stop                  End the active event and clear arena previews
+/relics unlockrelics          Skip the relic grace period
+/relics testkit               Spawn a test chest and dummies
+/relics give <player> <id>   Give a relic (id: arcanite_reaper, phantom_blade,
+                             blackhand, soulreaper_bow, dawnbreaker,
+                             whisperwind, blight_scythe, forgeheart,
+                             architects_scepter, zephyr_boots)
+/relics token                Give yourself 1 Relic Token
+/tourney winner <player>     Crown a Building Challenge winner
+```
+
+Player-facing commands (including `/relics`, `/relics guide`, `/relics test`,
+`/relics status`, `/relics submit`, `/relics leaderboard`, `/tourney join`, `/party`,
+and `/quests`) are documented in [`docs/PLAYER_GUIDE.md`](PLAYER_GUIDE.md); `/relics`
+is the sole Relicbound command root.
+
 ### Relicbound Option A client-mod check
 
 `server/config/relicbound.json` ships the **Option A** profile:
@@ -790,7 +830,10 @@ collecting Fabric mod IDs (including jar-in-jar `id` and `provides` aliases). Up
 every non-optional mod ID must be in `allowedModIds` and every JAR hash in
 `allowedJarHashes`; an omitted hash list is rejected. `blockedModIds` and core integrity
 remain enforced, and `allowedOptionalModIds` can still waive only an explicitly trusted
-optional JAR. Leave it `false` for normal public play.
+optional JAR. Leave it `false` for normal public play. This is a deterrent, not a
+cryptographic attestation: a modified client controls the list and hashes it reports, so
+the server cannot prove a client's mods. Use a server-side anti-cheat (GrimAC is bundled)
+for enforcement.
 
 **Lunar / manual Fabric users.** Build the flat drop-in zip with
 `python3 pack/export_client_mods_zip.py`; it reuses/downloads every client JAR into
@@ -803,18 +846,205 @@ Relicbound change.
 
 Two server-owned overlays ship in `server/config/relicbound/`:
 
-* `relics.json` — every combat-relic tuning value (cooldowns, damage, hitboxes, blink/zip
-  ranges, etc.). It is read from `config/relicbound/relics.json` and overlaid on the
-  mod's defaults. Edit, then run `/relics reload`; no restart. Bad JSON is rejected and the
-  previous in-memory values stay active. Every key is optional.
-* `loot.json` — relic-shard injection into 19 modded structure loot tables. Each entry has
-  `loot_table`, `chance` (0..1 per chest open), `min`, and `max` (stack size). Unknown
-  tables are ignored, so the file is safe across packs. Reload with `/relics reload` (or
-  restart). Duplicate tables keep the first entry; values are clamped to 1..64.
+* `relics.json` — every damage, cooldown, range, radius, hit count, and multiplier for the
+  combat relics lives in `config/relicbound/relics.json`. The mod ships the same file as a
+  resource default (`src/main/resources/relicbound/relics.json`), so deleting the server
+  copy restores the shipped values. A server copy is **not** auto-written (so a mod update
+  can improve defaults without an old full copy masking new values); add only the keys you
+  want to override, because the runtime file is overlaid on top of the shipped default and
+  any omitted key keeps the shipped value. Apply edits live with `/relics reload`; no
+  restart, world reload, or rejoin is needed. Malformed JSON or a non-numeric value is
+  rejected, logged, and the previously active values stay in memory — the file is never
+  partially applied. Non-weapon settings (event timers, boss HP, builder limits, mod
+  checks) stay in `config/relicbound.json` and are not part of this file. The developer run
+  directory ships a working copy at `run/config/relicbound/relics.json`.
+
+  Example override that only changes the Phantom Blade blink range:
+
+  ```json
+  {
+    "phantom_blade": {
+      "blink": {
+        "target_range": 11.0,
+        "mythic_target_range": 13.0
+      }
+    }
+  }
+  ```
+
+* `loot.json` — adds **Relic Shards** to real modded structure chest tables on the server.
+  The file is generated on first launch and lists one entry per table:
+
+  ```json
+  {
+    "loot_tables": [
+      { "loot_table": "mes:end_rare", "chance": 0.12, "min": 1, "max": 2 },
+      { "loot_table": "nova_structures:chests/lone_citadel/c_vault_boss", "chance": 0.18, "min": 1, "max": 2 }
+    ]
+  }
+  ```
+
+  `chance` is the per-chest-open probability (`0..1`); `min`/`max` are the stack size. Only
+  IDs listed in the file are touched; an unknown table (mod not installed) is a no-op, and
+  duplicate table IDs keep the first entry. Defaults cover 19 tables across Moog's End
+  Structures (`mes`), Dungeons & Taverns (`nova_structures`), and Repurposed Structures;
+  Better End / Better Nether do not ship chest loot tables (their content is used by
+  quests and Structure Hunt instead). Injection uses Fabric `LootTableEvents.MODIFY` on
+  the server; the file is read once at mod init, so **restart the server after editing it**
+  (`/relics reload` reloads relic tuning only, not `loot.json`). Values are clamped to
+  1..64.
 
 Both are copies of the mod defaults (`src/main/resources/relicbound/relics.json` and
 the generated `run/config/relicbound/loot.json`), so a fresh deploy behaves exactly like
 the previous build. Change only the production copies under `server/config/`.
+
+### Relicbound config reference (`config/relicbound.json`)
+
+`config/relicbound.json` is generated on first launch and read at boot (restart after
+editing). The shipped useful-settings excerpt (with full default lists; placeholder
+allowlist entries shown shortened here):
+
+```json
+{
+  "minEventIntervalMinutes": 60,
+  "maxEventIntervalMinutes": 90,
+  "minPlayersForAutoEvent": 5,
+  "enableStructureHunt": true,
+  "structureHuntDurationMinutes": 20,
+  "structureHuntStructureIds": [
+    "mes:enderkeep_courtyard",
+    "mes:phantom_citadel",
+    "mes:mythic_garden",
+    "mes:manuscript_shrine",
+    "mes:astral_hideaway",
+    "mes:enderwatch_tower",
+    "nova_structures:lone_citadel",
+    "nova_structures:end_castle",
+    "nova_structures:catacomb",
+    "nova_structures:creeping_crypt",
+    "nova_structures:illager_hideout",
+    "nova_structures:nether_keep",
+    "repurposed_structures:city_nether",
+    "repurposed_structures:mansion_jungle",
+    "repurposed_structures:pyramid_end",
+    "repurposed_structures:mineshaft_end"
+  ],
+  "structureHuntBiomeIds": [
+    "betterend:shadow_forest",
+    "betterend:lantern_woods",
+    "betterend:umbrella_jungle",
+    "betterend:glowing_grasslands",
+    "betterend:dragon_graveyards",
+    "betternether:nether_jungle",
+    "betternether:upside_down_forest",
+    "betternether:soul_plain",
+    "biomesoplenty:ominous_woods",
+    "biomesoplenty:mystic_grove",
+    "biomesoplenty:end_wilds"
+  ],
+  "relicGracePeriodHours": 72,
+  "relicInactivityReclaimDays": 10,
+  "personalRelics": true,
+  "discordEventWebhookEnabled": false,
+  "discordEventWebhookUrl": "",
+  "relicShardCraftCost": 10,
+  "zephyrMaceBonusMultiplier": 0.75,
+  "bossTotemShardCost": 8,
+  "bossTotemCooldownMinutes": 10,
+  "normalBossEyeDropChance": 0.05,
+  "mythicBossEyeDropChance": 0.50,
+  "bossEntityIds": [
+    "graveyard:nightmare",
+    "graveyard:corrupted_vindicator",
+    "graveyard:revenant",
+    "graveyard:reaper",
+    "mutantmonsters:mutant_zombie",
+    "mutantmonsters:mutant_skeleton",
+    "mutantmonsters:mutant_creeper"
+  ],
+  "mythicBossEntityIds": [
+    "graveyard:lich",
+    "mutantmonsters:mutant_enderman"
+  ],
+  "builderMaxBlocks": 64,
+  "builderMaxFillBlocks": 512,
+  "builderReach": 8.0,
+  "kothCaptureSeconds": 90,
+  "kothRadius": 4,
+  "kothDecayGraceSeconds": 5,
+  "kothDecayRatePercent": 50,
+  "bountyDurationMinutes": 10,
+  "bountyPingIntervalSeconds": 90,
+  "useStructureArenas": true,
+  "arenaStructures": [
+    "relicbound:pvp_arena/fire",
+    "relicbound:pvp_arena/ice",
+    "relicbound:pvp_arena/plains",
+    "relicbound:pvp_arena/water"
+  ],
+  "arenaX": 1600,
+  "arenaZ": -1600,
+  "arenaY": 230,
+  "useStructureParkour": true,
+  "parkourCourses": [],
+  "parkourStructure": "",
+  "parkourX": -1600,
+  "parkourZ": -1600,
+  "parkourY": 230,
+  "parkourSpawn": "",
+  "parkourCheckpoints": [],
+  "parkourFinish": "",
+  "useStructureBuildPlots": true,
+  "buildPlotStructure": "relicbound:build_plot/single_plot",
+  "buildPlotSpacing": 28,
+  "buildPlotSlots": 20,
+  "enableClientModCheck": true,
+  "strictWhitelistMode": false,
+  "requireCoreJarIntegrity": true,
+  "requiredCoreModIds": ["relicbound", "bettercombat", "xaerominimap", "xaeroworldmap", "openpartiesandclaims"],
+  "parkourDurationMinutes": 10,
+  "enforceXaeroFairPlay": true,
+  "blockedModIds": ["freecam", "xray", "meteor-client", "baritone", "wurst", "aristois", "liquidbounce", "chestesp", "seedcracker", "killaura", "..."],
+  "allowedModIds": ["...159 Fabric mod IDs..."],
+  "allowedJarHashes": ["...78 SHA-256 hashes..."],
+  "allowedOptionalModIds": []
+}
+```
+
+The generated file also carries duel, event-weighting, boss-HP, and optimization flags
+(`duelsEnabled`, `bossBaseHp`, `mythicBossBaseHp`, `commonWeight` / `highStakesWeight` /
+`mythicWeight`, and other tuning keys). The default **Option A** profile
+(`strictWhitelistMode: false` + `requireCoreJarIntegrity: true`) enforces the required
+core mods and pins every core JAR hash while allowing extra non-core client mods.
+Accepted additions are logged as
+`[ModCheck] AUDIT <player> joined with extra client mods (...)` and reported to online
+OPs, so staff can spot a modified client without kicking a Lunar/ReplayMod user. To
+enforce an exact client modpack for a competitive event, set `strictWhitelistMode` to
+`true` and keep `allowedModIds` / `allowedJarHashes` populated with the official pack
+values. Leaving both lists empty keeps only the blacklist and core-integrity layers
+active. The check only runs on dedicated servers; local integrated/LAN worlds are
+skipped. `allowedOptionalModIds` is the narrow trusted-optional escape hatch: a mod's
+JAR hash may be unpinned, but required core IDs, protected loader IDs and every
+`blockedModIds` entry can never be waived. Keep it empty for a uniform launch.
+
+Lunar Client and manual Fabric users can generate the flat drop-in zip with
+`python3 pack/export_client_mods_zip.py`; it verifies the 77 Modrinth client JARs
+against `modrinth.index.json` SHA-512, adds the Relicbound override, and writes
+`dist/PESU-MC-S4-26.2-client-mods.zip` (78 JARs at the zip root) for copying straight
+into `mods/`. `enforceXaeroFairPlay` makes the server request Xaero Fair-Play mode,
+hiding the global player radar and cave maps while leaving OPAC party/mutual-ally
+markers shared through the claim/party system.
+
+`useStructureParkour` defaults to `true`, so the Parkour event rotates across the
+preloaded `relicbound:parkour` courses `line` (Parkour Line) and `spiral` (Tryzz's
+Parkour Spiral); set it to `false` to use the gap-free procedural **Sky Gauntlet**
+fallback instead. `useStructureBuildPlots` defaults to `true`: tournament Build
+Challenges paste the bundled `build_plot/single_plot` structure; set it to `false` to
+use the framed 19×19 procedural grass plot fallback (stone-brick border + corner
+glowstone pillars) instead. `useStructureArenas` defaults to `true` for the Fire/Ice/Plains/Water
+structure arenas and can be set to `false` for the procedural octagonal colosseum.
+See [`docs/REFERENCES.md`](REFERENCES.md) and
+[`docs/DEVELOPMENT.md`](DEVELOPMENT.md) for map/course sources and layout details.
 
 Current `config/relicbound.json` balance defaults: `relicShardCraftCost=10`,
 `bossTotemShardCost=8`, `relicInactivityReclaimDays=10`, `relicGracePeriodHours=72`,
