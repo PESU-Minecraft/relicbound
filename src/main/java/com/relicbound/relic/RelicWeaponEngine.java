@@ -445,6 +445,11 @@ public final class RelicWeaponEngine {
         return bloodfang instanceof BloodfangMaceWeapon b && b.isVaultArmed(sp);
     }
 
+    /** True while this player's Reaping Boomerang is in flight. */
+    public boolean isBlightScytheInFlight(UUID playerId) {
+        return blight instanceof BlightScytheWeapon b && b.isScytheInFlight(playerId);
+    }
+
     // ------------------------------------------------------------------
     // Pure math used by RelicVfxMathTest
     // ------------------------------------------------------------------

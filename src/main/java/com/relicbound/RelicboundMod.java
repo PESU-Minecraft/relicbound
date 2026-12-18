@@ -70,6 +70,7 @@ import net.minecraft.world.entity.vehicle.minecart.MinecartChest;
 import net.minecraft.world.entity.vehicle.minecart.MinecartHopper;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.material.Fluids;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -153,6 +154,16 @@ public class RelicboundMod implements ModInitializer {
             context.server().execute(() -> verifyClientMods(player, payload));
         });
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            // A thrown Blight Scythe is out of hand: reject any direct melee
+            // packet while the boomerang is in flight (boomerang hits use the
+            // armor-piercing magic source and are unaffected).
+            if (source.is(DamageTypes.PLAYER_ATTACK)
+                    && source.isDirect()
+                    && source.getEntity() instanceof ServerPlayer scytheAttacker
+                    && scytheAttacker.getMainHandItem().is(RelicboundItems.BLIGHT_SCYTHE)
+                    && RELICS.isBlightScytheInFlight(scytheAttacker.getUUID())) {
+                return false;
+            }
             if (entity instanceof ServerPlayer sp && source.is(DamageTypes.FALL)) {
                 if (sp.getItemBySlot(EquipmentSlot.FEET).is(RelicboundItems.ZEPHYR_BOOTS) && RELICS.canUseRelic(sp)) {
                     return false;
@@ -329,6 +340,28 @@ public class RelicboundMod implements ModInitializer {
             if (!(entity instanceof net.minecraft.world.entity.Interaction)) return InteractionResult.PASS;
             return RELICS.onInteractEntity(sp, sl, entity, false)
                     ? InteractionResult.CONSUME : InteractionResult.PASS;
+        });
+
+        // Parkour hotbar tools must intercept block right-clicks on BOTH sides
+        // before any block/container guard: on the client SUCCESS prevents
+        // BedItem.useOn prediction from placing/emptying the Red Bed, and on the
+        // server the checkpoint/restart action runs and the click is consumed.
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) ->
+                TOURNAMENTS.onParkourToolBlockUse(player, world, hand));
+
+        // Test-range utility items (Relic Selector / Leave Test Range) must win
+        // on block right-clicks too, never being consumed or failing on a block.
+        UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            ItemStack held = player.getItemInHand(hand);
+            if (!RelicTestRangeManager.isTestUtilityItem(held)) return InteractionResult.PASS;
+            if (world.isClientSide()) return InteractionResult.SUCCESS;
+            if (player instanceof ServerPlayer sp) {
+                InteractionResult result = TEST_RANGE.handleUseItem(sp, held);
+                ProgressionGuard.syncInventory(sp);
+                sp.inventoryMenu.broadcastFullState();
+                return result != InteractionResult.PASS ? InteractionResult.CONSUME : InteractionResult.FAIL;
+            }
+            return InteractionResult.FAIL;
         });
 
         // Test-range utility items (Relic Selector / Leave Test Range) must win

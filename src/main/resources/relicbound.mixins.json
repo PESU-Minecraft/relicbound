@@ -48,6 +48,9 @@
     "TomsStorageBeaconPerfMixin",
     "TravelersBackpackOcelotPerfMixin"
   ],
+  "client": [
+    "BlightScytheSwingLockMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

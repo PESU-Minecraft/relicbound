@@ -1,5 +1,7 @@
 package com.relicbound.mixin;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
@@ -191,6 +193,28 @@ class RelicboundMixinPluginTest {
                         name + " must be listed in relicbound.mixins.json");
             }
         }
+    }
+
+    @Test
+    void blightScytheSwingLockMixinIsDeclaredClientOnly() throws Exception {
+        try (InputStream in = RelicboundMixinPluginTest.class
+                .getResourceAsStream("/relicbound.mixins.json")) {
+            assertNotNull(in, "relicbound.mixins.json must be on the test classpath");
+            JsonObject config = JsonParser.parseString(
+                    new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+            assertTrue(config.getAsJsonArray("client").toString()
+                            .contains("\"BlightScytheSwingLockMixin\""),
+                    "BlightScytheSwingLockMixin must be in the client-only mixin list");
+            assertFalse(config.getAsJsonArray("mixins").toString()
+                            .contains("\"BlightScytheSwingLockMixin\""),
+                    "BlightScytheSwingLockMixin must never be in the common mixin list");
+            assertTrue(config.getAsJsonArray("client").toString()
+                    .contains("\"BlightScytheSwingLockMixin\""));
+        }
+        assertTrue(RelicboundMixinPlugin.isClientSwingLockMixin("BlightScytheSwingLockMixin"));
+        assertTrue(RelicboundMixinPlugin.isClientSwingLockMixin(
+                "com.relicbound.mixin.BlightScytheSwingLockMixin"));
+        assertFalse(RelicboundMixinPlugin.isClientSwingLockMixin("ServerExplosionMixin"));
     }
 
     @Test

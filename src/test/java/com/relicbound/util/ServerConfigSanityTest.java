@@ -168,6 +168,27 @@ class ServerConfigSanityTest {
     }
 
     @Test
+    void betterCombatServerConfigUsesFullSpeedAttackingForGrimParity() throws Exception {
+        Path file = Path.of("server/config/bettercombat/server.json5");
+        assertTrue(Files.isRegularFile(file),
+                "server/config/bettercombat/server.json5 must exist");
+        String json5 = Files.readString(file);
+        Matcher speed = Pattern.compile(
+                "\"movement_speed_while_attacking\"\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)")
+                .matcher(json5);
+        assertTrue(speed.find(), "bettercombat server.json5 missing movement_speed_while_attacking");
+        assertEquals(1.0, Double.parseDouble(speed.group(1)), 1.0E-9,
+                "movement_speed_while_attacking must be 1.0 so swinging never slows movement");
+        Matcher smooth = Pattern.compile(
+                "\"movement_speed_applied_smoothly\"\\s*:\\s*(true|false)").matcher(json5);
+        assertTrue(smooth.find(), "bettercombat server.json5 missing movement_speed_applied_smoothly");
+        assertFalse(Boolean.parseBoolean(smooth.group(1)),
+                "movement_speed_applied_smoothly must be false");
+        assertTrue(json5.contains("\"upswing_multiplier\": 0.5"),
+                "bettercombat server.json5 must keep clean upstream defaults otherwise");
+    }
+
+    @Test
     void opacDefaultPlayerConfigExistsWithAllFourLocationFlagsTrue() throws Exception {
         Path file = Path.of("server/defaultconfigs/openpartiesandclaims-default-player-config.toml");
         assertTrue(Files.isRegularFile(file),

@@ -23,6 +23,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -56,9 +57,16 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     /** Reused scan scratch sets (server-thread only). */
     private final Set<UUID> onlineScratch = new HashSet<>();
     private final Set<UUID> validScratch = new HashSet<>();
+    /** Weak lifecycle hint for clearing vanilla cooldowns during disconnect cleanup. */
+    private MinecraftServer lastServer;
 
     public BlightScytheWeapon(RelicWeaponContext ctx) {
         this.ctx = ctx;
+    }
+
+    /** True while this player's boomerang is winding up, outbound, at apex or returning. */
+    public boolean isScytheInFlight(UUID playerId) {
+        return playerId != null && boomerangs.containsKey(playerId);
     }
 
     private record BlightState(int stacks, long expiryMillis) {
@@ -112,6 +120,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     public float modifyOutgoingMeleeDamage(ServerPlayer attacker, LivingEntity victim,
                                             ServerLevel sl, float baseAmount, boolean mythic) {
         if (attacker == null || victim == null || sl == null) return baseAmount;
+        if (isScytheInFlight(attacker.getUUID())) return 0.0f;
         if (!swingGateReady(attacker)) return baseAmount;
         boolean tip = isTipSweetspot(attacker.getEyePosition(), victim.getBoundingBox(),
                 tipMinDistance());
@@ -123,6 +132,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
                                     ItemStack weapon, boolean mythic, float dealtAmount,
                                     RelicWeaponContext ctx) {
         if (attacker == null || level == null || victim == null) return;
+        if (isScytheInFlight(attacker.getUUID())) return;
         if (!swingGateReady(attacker)) return;
         long nowMillis = System.currentTimeMillis();
         boolean tip = isTipSweetspot(attacker.getEyePosition(), victim.getBoundingBox(),
@@ -155,7 +165,14 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     }
 
     @Override
+    public boolean shouldCancelMeleeAttack(ServerPlayer sp, ServerLevel sl, LivingEntity victim) {
+        return sp != null && isScytheInFlight(sp.getUUID())
+                && sp.getMainHandItem().is(RelicboundItems.BLIGHT_SCYTHE);
+    }
+
+    @Override
     public String statusLine(ServerPlayer sp, boolean mythic) {
+        if (sp != null && isScytheInFlight(sp.getUUID())) return "Scythe: THROWN";
         int cd = ctx.relics().getCooldownRemainingSec(sp, RelicType.BLIGHT_SCYTHE.ability2CooldownKey);
         return cd > 0 ? "Scythe: " + cd + "s" : "Scythe: ready";
     }
@@ -163,6 +180,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     @Override
     public void tick(MinecraftServer server) {
         if (server == null) return;
+        lastServer = server;
         long nowTick = server.getTickCount();
         tickBoomerangs(server, nowTick);
         if (nowTick % 4 == 0) {
@@ -188,6 +206,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         if (playerId == null) return;
         Boomerang b = boomerangs.remove(playerId);
         if (b != null) ctx.discardEntity(b.display);
+        clearOwnerCooldown(playerId, b != null && b.level != null ? b.level.getServer() : lastServer);
         readyNotified.remove(playerId);
         blightStacks.remove(playerId);
         lastExecuteMillis.remove(playerId);
@@ -195,6 +214,10 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
 
     @Override
     public void cleanupAll(MinecraftServer server) {
+        if (server != null) lastServer = server;
+        for (UUID ownerId : new ArrayList<>(boomerangs.keySet())) {
+            clearOwnerCooldown(ownerId, server != null ? server : lastServer);
+        }
         for (Boomerang b : boomerangs.values()) {
             ctx.discardEntity(b.display);
         }
@@ -278,6 +301,34 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
 
     static int apexTicksFor() {
         return Math.max(1, Math.min(5, tuneInt("apex.ticks", 5)));
+    }
+
+    /** Hard flight time ceiling + 10t safety margin for the vanilla swing lock. */
+    static int maxFlightLockTicks(int windupTicks, int outboundTicks, int apexTicks,
+                                  int returnMaxTicks) {
+        return Math.max(1, windupTicks + outboundTicks + apexTicks + returnMaxTicks + 10);
+    }
+
+    static int maxFlightLockTicksFor() {
+        return maxFlightLockTicks(
+                windupTicksFor(),
+                Math.max(1, tuneInt("outbound.ticks", 9)),
+                apexTicksFor(),
+                Math.max(1, tuneInt("returning.max_ticks", 14)));
+    }
+
+    private void clearScytheCooldown(ServerPlayer sp) {
+        if (sp == null) return;
+        sp.getCooldowns().removeCooldown(sp.getCooldowns()
+                .getCooldownGroup(new ItemStack(RelicboundItems.BLIGHT_SCYTHE)));
+    }
+
+    private void clearOwnerCooldown(UUID ownerId, MinecraftServer server) {
+        if (ownerId == null) return;
+        MinecraftServer lookup = server != null ? server : lastServer;
+        if (lookup == null) return;
+        ServerPlayer online = lookup.getPlayerList().getPlayer(ownerId);
+        if (online != null) clearScytheCooldown(online);
     }
 
     private static double defaultExecuteDamage(int stacks) {
@@ -382,6 +433,11 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
         Boomerang b = new Boomerang(sp.getUUID(), sl, display, start, dir);
         b.phase = PHASE_WINDUP;
         boomerangs.put(sp.getUUID(), b);
+        if (sl.getServer() != null) lastServer = sl.getServer();
+        ItemStack heldStack = sp.getMainHandItem();
+        if (heldStack != null && heldStack.is(RelicboundItems.BLIGHT_SCYTHE)) {
+            sp.getCooldowns().addCooldown(heldStack, maxFlightLockTicksFor());
+        }
     }
 
     private static Vec3 launchPos(ServerPlayer sp, Vec3 dir) {
@@ -404,18 +460,22 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
             Boomerang b = it.next().getValue();
             if (b.display.isRemoved()) {
                 it.remove();
+                clearOwnerCooldown(b.owner, b.level != null ? b.level.getServer() : lastServer);
                 continue;
             }
             ServerPlayer owner = b.level.getServer() == null ? null
                     : b.level.getServer().getPlayerList().getPlayer(b.owner);
-            if (owner == null || owner.isDeadOrDying()) {
+            if (owner == null || owner.isDeadOrDying() || owner.isSpectator()) {
                 ctx.discardEntity(b.display);
                 it.remove();
+                if (owner != null) clearScytheCooldown(owner);
+                else clearOwnerCooldown(b.owner, b.level != null ? b.level.getServer() : lastServer);
                 continue;
             }
             if (owner.level() != b.level) {
                 ctx.discardEntity(b.display);
                 it.remove();
+                clearScytheCooldown(owner);
                 continue;
             }
 
@@ -652,6 +712,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     }
 
     private void tryCatch(ServerPlayer sp, Boomerang b, ServerLevel sl) {
+        clearScytheCooldown(sp);
         double refund = catchRefundFraction();
         ctx.refundAbility(sp, RelicType.BLIGHT_SCYTHE.ability2CooldownKey, refund);
         sl.playSound(null, sp.getX(), sp.getY(), sp.getZ(),
@@ -664,6 +725,7 @@ public final class BlightScytheWeapon implements RelicWeaponHandler {
     }
 
     private void despawnLost(ServerPlayer owner, Boomerang b) {
+        clearScytheCooldown(owner);
         b.level.playSound(null, b.pos.x, b.pos.y, b.pos.z,
                 SoundEvents.GENERIC_SMALL_FALL, SoundSource.PLAYERS, 0.9f, 0.55f);
         owner.sendSystemMessage(Component.literal("Scythe lost!")

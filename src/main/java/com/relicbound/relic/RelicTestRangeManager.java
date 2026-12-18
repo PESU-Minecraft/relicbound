@@ -338,6 +338,11 @@ public class RelicTestRangeManager {
         return data.copyTag().getStringOr(TEST_UTILITY_KEY, "");
     }
 
+    /** True for the test-range selector/leave utility items. */
+    public static boolean isTestUtilityItem(ItemStack stack) {
+        return isTestItem(stack) && !testUtilityId(stack).isEmpty();
+    }
+
     // ------------------------------------------------------------------
     // Lifecycle / persistence
     // ------------------------------------------------------------------

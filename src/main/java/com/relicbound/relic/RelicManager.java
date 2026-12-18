@@ -2777,6 +2777,11 @@ public class RelicManager {
         return weapons.isActionLocked(sp, sl);
     }
 
+    /** True while this player's Blight Scythe boomerang is in flight. */
+    public boolean isBlightScytheInFlight(UUID playerId) {
+        return weapons.isBlightScytheInFlight(playerId);
+    }
+
     /** Public facade for the shared weapon action-lock state. */
     public boolean isWeaponActionLocked(ServerPlayer player) {
         return player != null && weapons.isActionLocked(player);

@@ -132,6 +132,8 @@ class RelicTuningDefaultsTest {
         assertEquals(0.5, RelicTuning.w("soulreaper_bow").d("mark.cross_archer_fraction"));
         assertEquals(28.0, RelicTuning.w("soulreaper_bow").d("piercer.max_range"));
         assertEquals(34.0, RelicTuning.w("soulreaper_bow").d("piercer.max_range", true));
+        assertEquals(1.35, RelicTuning.w("soulreaper_bow").d("piercer.hitbox_radius"), 1.0E-9);
+        assertEquals(1.70, RelicTuning.w("soulreaper_bow").d("piercer.hitbox_radius", true), 1.0E-9);
         assertEquals(14, RelicTuning.w("soulreaper_bow").i("piercer.cooldown_seconds"));
         assertEquals(12, RelicTuning.w("soulreaper_bow").i("piercer.cooldown_seconds", true));
         assertEquals(5.0, RelicTuning.w("soulreaper_bow").d("piercer.base_damage"));

@@ -40,6 +40,7 @@ import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -364,9 +365,13 @@ public class TournamentManager {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(
                 this::cancelImmediate);
 
-        // Build Challenge containment: lock containers / ender chests and
-        // pre-place portal-frame interactions while in a parkour run.
+        // Parkour hotbar tools must win over every block interaction on both
+        // sides: on the client SUCCESS cancels BedItem.useOn prediction (so the
+        // bed never places/vanishes), and on the server the click is consumed
+        // after running the checkpoint/restart action.
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+            InteractionResult toolUse = onParkourToolBlockUse(player, world, hand);
+            if (toolUse != InteractionResult.PASS) return toolUse;
             if (!(player instanceof ServerPlayer sp) || hitResult == null) return InteractionResult.PASS;
             BlockPos clicked = hitResult.getBlockPos();
             BlockState clickedState = world.getBlockState(clicked);
@@ -4080,6 +4085,41 @@ public class TournamentManager {
         }
     }
 
+    /** True when the stack is a tagged parkour hotbar tool (bed/clock). */
+    public static boolean isParkourTool(ItemStack stack) {
+        return !parkourToolType(stack).isEmpty();
+    }
+
+    /** Returns {@code "checkpoint"}, {@code "restart"}, or {@code ""}. */
+    public static String parkourToolType(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return "";
+        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+        if (data == null) return "";
+        String tool = data.copyTag().getStringOr("relicbound_parkour_tool", "");
+        return ("checkpoint".equals(tool) || "restart".equals(tool)) ? tool : "";
+    }
+
+    /**
+     * Client+server UseBlockCallback path for parkour hotbar tools. On the
+     * logical client SUCCESS sends the use packet to the server and cancels
+     * BedItem.useOn prediction; on the server the action runs and the block
+     * interaction is always consumed/failed so a bed can never be placed.
+     */
+    public InteractionResult onParkourToolBlockUse(Player player, Level world, InteractionHand hand) {
+        if (player == null || hand == null) return InteractionResult.PASS;
+        ItemStack held = player.getItemInHand(hand);
+        if (!isParkourTool(held)) return InteractionResult.PASS;
+        if (world != null && world.isClientSide()) return InteractionResult.SUCCESS;
+        if (player instanceof ServerPlayer sp) {
+            InteractionResult res = onParkourItemUse(sp, hand);
+            sp.inventoryMenu.broadcastFullState();
+            // Never return PASS here: even a stale tool outside a parkour
+            // session must not fall through to BedItem.useOn and be placed.
+            return res != InteractionResult.PASS ? InteractionResult.CONSUME : InteractionResult.FAIL;
+        }
+        return InteractionResult.FAIL;
+    }
+
     /** Slots 0/8: right-click checkpoint reset and full course restart. */
     private void giveParkourTools(ServerPlayer p) {
         ItemStack checkpoint = new ItemStack(Items.BED.red());
@@ -4110,20 +4150,17 @@ public class TournamentManager {
         boolean previewing = phase == Phase.IDLE && hasPreviewSession(id);
         if (!racing && !previewing) return InteractionResult.PASS;
         ItemStack stack = sp.getItemInHand(hand);
-        if (stack.isEmpty()) return InteractionResult.PASS;
-        CustomData data = stack.get(DataComponents.CUSTOM_DATA);
-        if (data == null) return InteractionResult.PASS;
-        CompoundTag tag = data.copyTag();
-        if (!tag.contains("relicbound_parkour_tool")) return InteractionResult.PASS;
-        String tool = tag.getStringOr("relicbound_parkour_tool", "");
-        if (!tool.equals("checkpoint") && !tool.equals("restart")) return InteractionResult.PASS;
+        String tool = parkourToolType(stack);
+        if (tool.isEmpty()) return InteractionResult.PASS;
 
         MinecraftServer server = sp.level().getServer();
         long now = server != null ? server.getTickCount() : 0L;
         Long lastTick = parkourResetCooldownTick.get(id);
         if (lastTick != null && now - lastTick < 10L) {
             // Still consume the click: otherwise the client's prediction would
-            // re-fire the tool on the next tick.
+            // re-fire the tool on the next tick. Keep the hotbar authoritative
+            // for older clients or creative/survival edge cases.
+            sp.inventoryMenu.broadcastFullState();
             return InteractionResult.SUCCESS;
         }
         parkourResetCooldownTick.put(id, now);
@@ -4147,6 +4184,7 @@ public class TournamentManager {
         } else {
             resetParkourToCheckpoint(level, sp);
         }
+        sp.inventoryMenu.broadcastFullState();
         return InteractionResult.SUCCESS;
     }
 

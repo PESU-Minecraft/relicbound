@@ -164,6 +164,14 @@ class BlightScytheWeaponTest {
     }
 
     @Test
+    void flightLockCeilingCoversFullBoomerangTripPlusSafetyMargin() {
+        assertEquals(4 + 9 + 5 + 14 + 10, BlightScytheWeapon.maxFlightLockTicksFor());
+        assertEquals(42, BlightScytheWeapon.maxFlightLockTicksFor());
+        assertEquals(30, BlightScytheWeapon.maxFlightLockTicks(1, 10, 2, 7));
+        assertEquals(1, BlightScytheWeapon.maxFlightLockTicks(0, 0, 0, -50));
+    }
+
+    @Test
     void catchRefundIsFlatTwentyFivePercentWithoutAdvancingSplit() {
         assertEquals(0.25, BlightScytheWeapon.catchRefundFraction(), EPS);
     }

@@ -85,6 +85,8 @@ server/
 │   ├── relicbound/
 │   │   ├── relics.json            # editable weapon tuning (/relics reload)
 │   │   └── loot.json              # editable relic-shard loot injection
+│   ├── bettercombat/
+│   │   └── server.json5           # movement_speed_while_attacking=1.0 (GrimAC parity)
 │   ├── EasyAuth/
 │   │   ├── README.md              # Mode B production checklist + schema notes
 │   │   ├── main.conf              # session-timeout=0, 120s kick, 5 tries, spawn safety
@@ -203,7 +205,10 @@ java -Xms16G -Xmx16G -XX:SoftMaxHeapSize=14G -XX:+UseZGC -XX:+UseCompactObjectHe
 The first boot generates the remaining `config/GrimAC/` files (messages, languages,
 databases), the Chunky config, and any mod config missing from the shipped overlays.
 Shipped overlays include `config/GrimAC/{config,database,punishments}.yml`,
-`config/relicbound/{relics,loot}.json`, `config/EasyAuth/{main,extended}.conf`,
+`config/relicbound/{relics,loot}.json`,
+`config/bettercombat/server.json5` (`movement_speed_while_attacking = 1.0` and
+`movement_speed_applied_smoothly = false` for smooth combat & GrimAC parity),
+`config/EasyAuth/{main,extended}.conf`,
 `config/simple-discord-link/simple-discord-link.toml`,
 `config/openpartiesandclaims-server.toml`, `config/servercore/*.yml`,
 `config/ledger.toml`, `config/toms_storage.json`,

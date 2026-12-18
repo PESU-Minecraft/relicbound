@@ -1,5 +1,6 @@
 package com.relicbound.mixin;
 
+import net.fabricmc.api.EnvType;
 import net.fabricmc.loader.api.FabricLoader;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -72,6 +73,10 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         if (isTomsStorageMixin(mixinClassName)) {
             return FabricLoader.getInstance().isModLoaded(TOMS_STORAGE_MOD_ID);
         }
+        if (isClientSwingLockMixin(mixinClassName)) {
+            // Client-only mixin: never load Minecraft on a dedicated server.
+            return FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT;
+        }
         return true;
     }
 
@@ -120,6 +125,14 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         return simpleName.equals("TomsStorageBeaconPerfMixin")
                 || mixinClassName.contains("TomsStorage")
                 || mixinClassName.contains("toms_storage");
+    }
+
+    /** True for the client-only Blight Scythe swing-lock mixin. */
+    static boolean isClientSwingLockMixin(String mixinClassName) {
+        if (mixinClassName == null) return false;
+        String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+        return simpleName.equals("BlightScytheSwingLockMixin")
+                || mixinClassName.contains("BlightScytheSwingLock");
     }
 
     /** Alias with the explicit guard suffix used by config/test tooling. */

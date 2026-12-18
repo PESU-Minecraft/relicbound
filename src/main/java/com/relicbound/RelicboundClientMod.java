@@ -15,6 +15,7 @@ import com.relicbound.net.QuestActionPayload;
 import com.relicbound.net.ModCheckAckPayload;
 import com.relicbound.net.ModCheckPayload;
 import com.relicbound.net.RelicGuideOpenPayload;
+import com.relicbound.util.BlightScytheSwingGuard;
 import com.relicbound.util.ModCheckRetryPolicy;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -85,6 +86,10 @@ public class RelicboundClientMod implements ClientModInitializer {
 
     private static final java.util.Map<String, JarHash> JAR_HASH_CACHE =
             new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Soft-reflected Better Combat cancelUpswing() hook for the scythe flight lock. */
+    private static boolean cancelUpswingLookupDone = false;
+    private static java.lang.reflect.Method cancelUpswingMethod;
 
     private static RelicboundHudPayload emptyHud() {
         return new RelicboundHudPayload("", "", "", "", 0, 0, "", 0, 0, "", "");
@@ -237,6 +242,11 @@ public class RelicboundClientMod implements ClientModInitializer {
         });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> renderGhost(client));
+
+        // Drop any Better Combat upswing the instant the scythe enters its
+        // server-driven flight lock (the Mixin also blocks new attack starts).
+        ClientTickEvents.START_CLIENT_TICK.register(
+                RelicboundClientMod::enforceBlightScytheSwingLock);
 
         // Retry the mod-check handshake until the server explicitly acks it.
         // EasyAuth silently cancels serverbound custom payloads from players
@@ -508,6 +518,31 @@ public class RelicboundClientMod implements ClientModInitializer {
             mc.player.playSound(SoundEvents.WITHER_AMBIENT, 0.35f, 0.6f);
         } else if (kind.equals("BLACKOUT")) {
             mc.player.playSound(SoundEvents.AMBIENT_CAVE.value(), 0.30f, 0.45f);
+        }
+    }
+
+    /**
+     * Cancels any active Better Combat upswing while a thrown Blight Scythe's
+     * vanilla cooldown lock is active. Soft reflection keeps Better Combat a
+     * fully optional client dependency.
+     */
+    private static void enforceBlightScytheSwingLock(Minecraft client) {
+        if (client == null || client.player == null) return;
+        if (!BlightScytheSwingGuard.shouldBlockSwing(client.player)) return;
+        try {
+            if (!cancelUpswingLookupDone) {
+                cancelUpswingLookupDone = true;
+                if (!FabricLoader.getInstance().isModLoaded("bettercombat")) return;
+                Class<?> api = Class.forName("net.bettercombat.api.MinecraftClient_BetterCombat");
+                if (!api.isInstance(client)) return;
+                cancelUpswingMethod = api.getMethod("cancelUpswing");
+            }
+            if (cancelUpswingMethod != null) {
+                cancelUpswingMethod.invoke(client);
+            }
+        } catch (Throwable ignored) {
+            cancelUpswingLookupDone = true;
+            cancelUpswingMethod = null;
         }
     }
 

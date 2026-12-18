@@ -7,19 +7,27 @@
 
 > **Archive state:** this revision updates `pack/extracted/` and repacks
 > `dist/PESU-MC-S4-26.2.mrpack` (`26.2-s4-1.8.0`) with the rebuilt
-> `relicbound-1.0.0.jar` for the login compression-inflate fix (non-terminal
-> server PLAY flush coalescing only; login/configuration/client traffic keeps
-> vanilla `writeAndFlush` semantics), the Architect's Scepter preview
-> hotfix, and the `ModCheckPayload` encoder fix (raise `jarOwners` bound to
-> 4,096 chars and compact redundant Fabric API module ids so real clients no
-> longer hit `EncoderException: String too big` on join). New in this
-> build: corrected 3D cube face winding (`FACE_VERTS`) so side faces no longer
-> twist out of their blocks, plus real 16×16 Minecraft block texture mapping
-> (top/side/bottom, animated-strip frame 0, biome tints, graceful modded
-> fallback) rendered through a cached scanline affine-textured quad rasterizer.
-> The prior wave's Relic Codex, isolated `/relics test` range, compact tooltips,
-> Unicode leaderboards and rebalanced combat weapons remain unchanged; all seven
-> combat weapons stay **Two-Handed (no offhand)**; tuning is shipped in
+> `relicbound-1.0.0.jar` for three verified playtest fixes: Better Combat's
+> server `movement_speed_while_attacking` is pinned to `1.0` (no swing movement
+> freeze/jitter), the Soul Piercer beam uses the widened sweet-spot visuals plus
+> exact 3D segment-to-cylinder hit detection (Normal 1.35b / Mythic 1.70b), and
+> the Blight Scythe cannot be swung while its boomerang is in flight (client
+> swing-lock mixin + server vanilla-cooldown sync and damage gate). The
+> previous parkour checkpoint reset Red Bed fix
+> (`UseBlockCallback` now intercepts the tagged bed/clock on both client and
+> server, cancels `BedItem.useOn` prediction, runs the checkpoint/restart action
+> and broadcasts full inventory state so the tool never vanishes from slot 0),
+> plus the matching block-use interception for Test Range utility items, remain.
+> The prior login compression-inflate fix (non-terminal server PLAY flush coalescing
+> only; login/configuration/client traffic keeps vanilla `writeAndFlush`
+> semantics), the Architect's Scepter preview hotfix, and the `ModCheckPayload`
+> encoder fix remain in place. The earlier 3D cube face winding (`FACE_VERTS`)
+> and 16×16 Minecraft block texture mapping (top/side/bottom, animated-strip
+> frame 0, biome tints, graceful modded fallback) rendered through a cached
+> scanline affine-textured quad rasterizer also remain unchanged. The prior
+> wave's Relic Codex, isolated `/relics test` range, compact tooltips, Unicode
+> leaderboards and rebalanced combat weapons remain unchanged; all seven combat
+> weapons stay **Two-Handed (no offhand)**; tuning is shipped in
 > `relicbound/relics.json` and overlaid by `config/relicbound/relics.json`.
 > Secret Anvil reskins (cosmetic only) and Inventory Sorting 3.0.1
 > (`fabric-permissions-api-v0 0.7.0`) remain untouched, and the Discord event
@@ -111,15 +119,15 @@ Cloth Config (`cloth-config >=16.0.0`, satisfied by `26.2.155`).
 
 - **Download + hash check:** `python3 pack/verify_pack.py` → **86/86 passed, 0 failed** against `modrinth.index.json` (all sha1, sha512 and byte sizes match; 0 dead URLs, 0 mismatches; see `pack/verification.json`).
 - **Archive check:** `unzip -tq dist/PESU-MC-S4-26.2.mrpack` and `unzip -tq pack/PESU-MC-S4-26.2.mrpack` → **No errors detected**. Both archives are byte-identical.
-- **Pack archive:** sha256 `d15344b58ea771cd5551151cc16918c00f6c2447fd395d7754183d9f76c602bc`, sha512 `6e57f1a43000aaab40fcbdf432df020ac8b7c28ecdc799b7f8b24f5355dd753b3d062561e533e2d8fcf2d751cfe1d37f5c2f5431691e6be7f990511cda75289f`, size `2,082,222` bytes. `overrides/servers.dat` starts `0a 00` and contains `play.example.invalid`; no Chunky/Carpet/playtest-bridge entries and no title-screen logo resource pack.
+- **Pack archive:** sha256 `e327d33ab0362b416492ddabc8f3b5990537e384e6396b10acce16a45cee5202`, sha512 `22c12d881fcdc20168d6e1da3c6339d076c922b531235bfc6c1ebb38d14faa319371932291306322d65e92e324bff040937c14e0ee0ca642af998c3f805480dd`, size `2,090,778` bytes. `overrides/servers.dat` starts `0a 00` and contains `play.example.invalid`; no Chunky/Carpet/playtest-bridge entries and no title-screen logo resource pack.
 - **Bundled jar:** `overrides/mods/relicbound-1.0.0.jar` is identical to `build/libs/relicbound-1.0.0.jar` (build, dist, ready-mods, mrpack override and server/mods copies share the same SHA-256):
-  - sha1 `ec14f201df6c9bc8ee84f7d645abe74920342931`
-  - sha256 `22f326c7612771b0f1ad698b2f3439a10ee1b7a4547898c827556ce78ec4ffef`
-  - sha512 `327f2a000b2a75d5b58779e00500d6ca1850cc76377ba8e5e10205474debc8440a2f2152edafdc4c43970e5977a9e1873287814db3233cf743b2865fa824d2c6`
-  - size `2169192` bytes
+  - sha1 `4de5d3adaa463971856b985398885d599a55c275`
+  - sha256 `a6ad15ebb900cf9614b0f8649852b4b933713a6dd7b470c385a7c16e6b1e8667`
+  - sha512 `e21f46686f64345097cdbea2653f7ddffee6b7df010f039cdbf8bdab1aa39b617ecc91bb198ad698a9e9faf7476413f8a6e014864df038baa3a534bb1dc97246`
+  - size `2178423` bytes
 - **Manifests / whitelist:** `server/mods-manifest.tsv` (97/97 rows match `server/mods/` sizes and SHA-512) and `server/client-allowlist-sha256.tsv` carry the new Relicbound hashes. The recursive JiJ scan still finds max `fabric-permissions-api-v0` **0.7.0** (Inventory Sorting 3.0.1 untouched).
-- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (336,046,849 bytes, sha256 `537c70b58fa84fc709e07763793fffb3676b197bfbb025af0f9745901b02cea7`) with **78** flat `.jar` entries (77 Modrinth client-compatible mods including `AmbientSounds_FABRIC_v6.3.6_mc26.2.jar` (env.client=optional, env.server=unsupported) + Relicbound override); `unzip -tq` passes.
-- **Test gates:** `python3 tools/validate_assets.py` → 54 JSON + 33 PNG, **0 errors, 0 warnings**; `./gradlew cleanTest test` → **415 JUnit tests, 0 failures, 0 errors, 0 skipped** (including the new GrimAC offset-reset, modded-item proxy, movement-exemption contract and updated punishment tests, plus real-pack `ModCheckPayloadCodecTest`: 16,839-byte uncollapsed payload within 32,767-byte cap, 15,803-byte compacted payload saving 1,036 bytes, Option A + Strict Mode whitelist acceptance, hostile decode rejection, and all 9 payload round-trips); `./gradlew runGametest` → **all 44 required GameTests passed**; 0 Relicbound mixin apply errors/warnings.
+- **Client drop-in zip:** `python3 pack/export_client_mods_zip.py` wrote the git-ignored `dist/PESU-MC-S4-26.2-client-mods.zip` (336,055,405 bytes, sha256 `b233ca81fd502525fb47203a36716d0363b51817e4b6e38668416c893e7d6730`) with **78** flat `.jar` entries (77 Modrinth client-compatible mods including `AmbientSounds_FABRIC_v6.3.6_mc26.2.jar` (env.client=optional, env.server=unsupported) + Relicbound override); `unzip -tq` passes.
+- **Test gates:** `python3 tools/validate_assets.py` → 54 JSON + 33 PNG, **0 errors, 0 warnings**; `./gradlew cleanTest test` → **430 JUnit tests, 0 failures, 0 errors, 0 skipped** (including new Better Combat config sanity, Soul Piercer exact 3D beam-cylinder geometry/tuning tests, Blight Scythe swing-lock guard/mixin/contract tests, plus the existing GrimAC offset-reset, modded-item proxy, movement-exemption contract and updated punishment tests, plus real-pack `ModCheckPayloadCodecTest`: 16,839-byte uncollapsed payload within 32,767-byte cap, 15,803-byte compacted payload saving 1,036 bytes, Option A + Strict Mode whitelist acceptance, hostile decode rejection, and all 9 payload round-trips); `./gradlew runGametest` → **all 44 required GameTests passed**; 0 Relicbound mixin apply errors/warnings.
 - **ModCheck:** the pack ships the Option A handshake (`strictWhitelistMode=false` + `requireCoreJarIntegrity=true` + `requiredCoreModIds` + expanded `blockedModIds` + `[ModCheck] AUDIT` logging). `allowedModIds` (159) and `allowedJarHashes` (78, 1-to-1 with the client allowlist) remain for the optional exact-pack `strictWhitelistMode=true` toggle. `ModCheckPayload` now bounds `jarOwners` at 4,096 chars (Fabric API's raw owner list is 1,084 chars, Fabric Language Kotlin's is 596), compacts redundant `fabric-*-vN` owners when `fabric-api` is present, and clamps client-side construction safely; `discordEventWebhookEnabled=false` and `discordEventWebhookUrl=""` in `server/config/relicbound.json`.
 - **Polish pass:** added first-join onboarding cards, `/relics leaderboard` and guide UX, Mythic holder-change webhook hooks (inactive by default), Boss Raid 50%/25% telegraph phases + live boss damage/MVP tracking, and flat-web secret bow-reskin geometry with decoupled arrow pullback (validated by `tools/validate_assets.py`).
 - Machine-readable results: `dist/pack-verification.json`. The raw per-file result set is also in `pack/verification.json`.

@@ -55,8 +55,8 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -108,9 +108,21 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private static final double DEFAULT_PIERCER_RANGE = 28.0;
     private static final double DEFAULT_MYTHIC_PIERCER_RANGE = 34.0;
     private static final double DEFAULT_PIERCER_STEP = 0.5;
-    private static final double DEFAULT_PIERCER_HITBOX_RADIUS = 0.5;
+    private static final double DEFAULT_PIERCER_HITBOX_RADIUS = 1.35;
+    private static final double DEFAULT_MYTHIC_PIERCER_HITBOX_RADIUS = 1.70;
+    // Legacy shipped keys kept tolerated for old configs; hit detection uses
+    // the true 3D cylinder radius above.
     private static final double DEFAULT_PIERCER_HITBOX_DOWN = 0.9;
     private static final double DEFAULT_PIERCER_HITBOX_UP = 1.1;
+
+    // Beam visuals: the hitbox tracks most of the visible sheath sweet spot.
+    private static final float NORMAL_CERO_CORE_WIDTH = 1.05f;
+    private static final float NORMAL_CERO_SHEATH_WIDTH = 2.35f;
+    private static final float MYTHIC_CERO_CORE_WIDTH = 1.35f;
+    private static final float MYTHIC_CERO_SHEATH_WIDTH = 2.95f;
+    private static final double NORMAL_CERO_SHOCKWAVE_RADIUS = 1.15;
+    private static final double MYTHIC_CERO_SHOCKWAVE_RADIUS = 1.45;
+    private static final double MIN_BEAM_WIDTH_FACTOR = 0.55;
     private static final double DEFAULT_PIERCER_BASE_DAMAGE = 5.0;
     private static final double DEFAULT_MYTHIC_PIERCER_BASE_DAMAGE = 6.0;
     private static final double DEFAULT_PIERCER_MARK_DAMAGE = 2.0;
@@ -269,16 +281,37 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         return tune("piercer.ray_step", false, DEFAULT_PIERCER_STEP);
     }
 
-    private static double piercerHitboxRadius() {
-        return tune("piercer.hitbox_radius", false, DEFAULT_PIERCER_HITBOX_RADIUS);
+    public static double piercerHitboxRadius(boolean mythic) {
+        double fallback = mythic ? DEFAULT_MYTHIC_PIERCER_HITBOX_RADIUS
+                : DEFAULT_PIERCER_HITBOX_RADIUS;
+        return tune("piercer.hitbox_radius", mythic, fallback);
     }
 
+    @SuppressWarnings("unused")
     private static double piercerHitboxDown() {
         return tune("piercer.ray_hitbox_down", false, DEFAULT_PIERCER_HITBOX_DOWN);
     }
 
+    @SuppressWarnings("unused")
     private static double piercerHitboxUp() {
         return tune("piercer.ray_hitbox_up", false, DEFAULT_PIERCER_HITBOX_UP);
+    }
+
+    static float ceroCoreWidthFor(boolean mythic) {
+        return mythic ? MYTHIC_CERO_CORE_WIDTH : NORMAL_CERO_CORE_WIDTH;
+    }
+
+    static float ceroSheathWidthFor(boolean mythic) {
+        return mythic ? MYTHIC_CERO_SHEATH_WIDTH : NORMAL_CERO_SHEATH_WIDTH;
+    }
+
+    static double ceroShockwaveRadiusFor(boolean mythic) {
+        return mythic ? MYTHIC_CERO_SHOCKWAVE_RADIUS : NORMAL_CERO_SHOCKWAVE_RADIUS;
+    }
+
+    static double beamWidthFactor(int dim) {
+        return Math.max(MIN_BEAM_WIDTH_FACTOR,
+                Math.pow(piercerWallAttenuation(), Math.max(0, dim)));
     }
 
     private static double piercerBaseDamage(boolean mythic) {
@@ -398,6 +431,122 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     public static double wallDamageMultiplier(int walls) {
         int clamped = Math.max(0, Math.min(piercerMaxWalls(), walls));
         return Math.pow(piercerWallAttenuation(), clamped);
+    }
+
+    /** Exact 3D segment-to-AABB cylinder overlap result. */
+    record BeamHit(boolean hit, double distanceSquared, double alongDistance) {
+    }
+
+    /**
+     * Exact minimum squared distance between the beam segment
+     * {@code P(t) = start + dir * (t * length)} for {@code t in [0, 1]} and an
+     * entity AABB, tested against a true cylinder of {@code radius}.
+     *
+     * <p>All axis slab-crossing breakpoints clamp the distance-squared function
+     * to a single quadratic per sub-interval, so the closed-form 1D minimum is
+     * exact and rotationally invariant (no stepped axis-aligned boxes).</p>
+     */
+    static BeamHit testBeamCylinderHit(Vec3 start, Vec3 dir, double length,
+                                       double radius, AABB box) {
+        if (start == null || dir == null || box == null
+                || radius < 0.0 || Double.isNaN(length) || Double.isNaN(radius)) {
+            return new BeamHit(false, Double.POSITIVE_INFINITY, 0.0);
+        }
+        double clampedLength = Math.max(0.0, length);
+        double radiusSq = radius * radius;
+        if (clampedLength <= 0.0) {
+            double distSq = pointAabbDistanceSquared(start, box);
+            return new BeamHit(distSq <= radiusSq, distSq, 0.0);
+        }
+
+        double[] s = {start.x, start.y, start.z};
+        double[] d = {dir.x * clampedLength, dir.y * clampedLength, dir.z * clampedLength};
+        double[] min = {box.minX, box.minY, box.minZ};
+        double[] max = {box.maxX, box.maxY, box.maxZ};
+
+        double[] breaks = new double[8];
+        int count = 0;
+        breaks[count++] = 0.0;
+        breaks[count++] = 1.0;
+        for (int axis = 0; axis < 3; axis++) {
+            if (Math.abs(d[axis]) < 1.0E-12) continue;
+            double tMin = (min[axis] - s[axis]) / d[axis];
+            double tMax = (max[axis] - s[axis]) / d[axis];
+            if (tMin > 0.0 && tMin < 1.0) breaks[count++] = tMin;
+            if (tMax > 0.0 && tMax < 1.0) breaks[count++] = tMax;
+        }
+        java.util.Arrays.sort(breaks, 0, count);
+
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        double bestT = 0.0;
+        for (int i = 0; i < count - 1; i++) {
+            double t0 = breaks[i];
+            double t1 = breaks[i + 1];
+            if (t1 < t0) continue;
+            double tm = (t0 + t1) * 0.5;
+            double quadA = 0.0;
+            double quadB = 0.0;
+            double quadC = 0.0;
+            for (int axis = 0; axis < 3; axis++) {
+                double coord = s[axis] + d[axis] * tm;
+                double a;
+                double b;
+                if (coord < min[axis]) {
+                    a = min[axis] - s[axis];
+                    b = -d[axis];
+                } else if (coord > max[axis]) {
+                    a = s[axis] - max[axis];
+                    b = d[axis];
+                } else {
+                    continue;
+                }
+                quadA += b * b;
+                quadB += a * b;
+                quadC += a * a;
+            }
+            double tStar;
+            if (quadA > 1.0E-18) {
+                tStar = -quadB / quadA;
+                if (tStar < t0) tStar = t0;
+                else if (tStar > t1) tStar = t1;
+            } else {
+                tStar = t0;
+            }
+            double distSq = quadraticValue(quadA, quadB, quadC, tStar);
+            if (distSq < 0.0 && distSq > -1.0E-9) distSq = 0.0;
+            if (distSq < bestDistSq) {
+                bestDistSq = distSq;
+                bestT = tStar;
+            }
+        }
+        if (bestDistSq == Double.POSITIVE_INFINITY) {
+            bestDistSq = pointAabbDistanceSquared(start, box);
+            bestT = 0.0;
+        }
+        double along = Math.max(0.0, Math.min(clampedLength, bestT * clampedLength));
+        boolean hit = bestDistSq <= radiusSq + 1.0E-9;
+        return new BeamHit(hit, Math.max(0.0, bestDistSq), along);
+    }
+
+    private static double quadraticValue(double a, double b, double c, double t) {
+        return a * t * t + 2.0 * b * t + c;
+    }
+
+    private static double pointAabbDistanceSquared(Vec3 point, AABB box) {
+        double dx = Math.max(Math.max(box.minX - point.x, 0.0), point.x - box.maxX);
+        double dy = Math.max(Math.max(box.minY - point.y, 0.0), point.y - box.maxY);
+        double dz = Math.max(Math.max(box.minZ - point.z, 0.0), point.z - box.maxZ);
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    /** Count walls strictly at or before a target's exact along-beam distance. */
+    static int wallCountAt(List<Double> wallEntries, double alongDistance, int maxWalls) {
+        if (wallEntries == null || wallEntries.isEmpty()) return 0;
+        int count = 0;
+        for (Double entry : wallEntries) {
+            if (entry != null && entry <= alongDistance + 1.0E-4) count++;
+        }
+        return Math.max(0, Math.min(Math.max(0, maxWalls), count));
     }
 
     public static double markBonusWallMultiplier(int walls) {
@@ -1387,6 +1536,9 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
     private record BeamWallTrace(WallTrace trace, List<Double> wallEntries, double effectiveDist) {
     }
 
+    private record BeamTarget(LivingEntity entity, double alongDistance) {
+    }
+
     private void releaseSoulPiercer(ServerPlayer sp, ServerLevel sl, PiercerWindup windup) {
         boolean mythic = windup.mythic;
         boolean ginrei = windup.ginrei;
@@ -1395,61 +1547,55 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         if (dir.lengthSqr() < 1.0E-6) dir = new Vec3(0, 0, 1);
         dir = dir.normalize();
         double range = piercerRange(mythic);
-        double step = Math.max(0.05, piercerStep());
         BeamWallTrace beamTrace = traceBeamWalls(sp, sl, start, dir, range);
         WallTrace trace = beamTrace.trace();
         List<Double> wallEntries = beamTrace.wallEntries();
         double effectiveDist = Math.max(0.0, beamTrace.effectiveDist());
-        int steps = Math.max(1, Math.min(RelicWeaponContext.MAX_STEP_ITERATIONS,
-                (int) Math.ceil(Math.max(step, effectiveDist) / step)));
-        Set<UUID> hit = new HashSet<>();
+        double radius = piercerHitboxRadius(mythic);
         boolean anyMarkDetonated = false;
-        int wallIndex = 0;
 
-        for (int i = 0; i <= steps; i++) {
-            double dist = i == steps ? effectiveDist
-                    : Math.min(effectiveDist, i * step);
-            Vec3 p = start.add(dir.scale(dist));
-            while (wallIndex < wallEntries.size()
-                    && wallEntries.get(wallIndex) <= dist + 1.0E-4) {
-                wallIndex++;
+        AABB swept = new AABB(start, start.add(dir.scale(effectiveDist)))
+                .inflate(radius + 0.5);
+        List<BeamTarget> targets = new ArrayList<>();
+        for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, swept,
+                e -> ctx.isAttackableTarget(sp, e))) {
+            BeamHit beamHit = testBeamCylinderHit(start, dir, effectiveDist, radius,
+                    e.getBoundingBox());
+            if (beamHit.hit()) {
+                targets.add(new BeamTarget(e, beamHit.alongDistance()));
             }
-            double radius = piercerHitboxRadius();
-            AABB box = new AABB(
-                    p.x - radius, p.y - piercerHitboxDown(), p.z - radius,
-                    p.x + radius, p.y + piercerHitboxUp(), p.z + radius);
-            for (LivingEntity e : sl.getEntitiesOfClass(LivingEntity.class, box,
-                    e -> ctx.isAttackableTarget(sp, e) && !hit.contains(e.getUUID()))) {
-                hit.add(e.getUUID());
-                int walls = Math.min(trace.walls(), wallIndex);
-                int stacks = consumeOwnMarks(sp, e);
-                boolean hadMark = stacks > 0;
-                float total = piercerDamage(mythic, stacks, walls);
-                e.invulnerableTime = 0;
-                if (e instanceof ServerPlayer vp) {
-                    boolean wallbang = walls >= 1 || sl.clip(new ClipContext(start, vp.getEyePosition(),
-                            ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, sp))
-                            .getType() == HitResult.Type.BLOCK;
-                    ctx.recordAbilityHit(sp, vp, wallbang
-                            ? AbilityKillKind.SOUL_PIERCER_WALLBANG : AbilityKillKind.SOUL_PIERCER);
-                }
-                boolean landed = ctx.dealSoulBeam(sp, sl, e, total, start, true);
-                boolean killed = landed && !e.isAlive();
-                sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
-                        e.getX(), e.getY() + 1.0, e.getZ(),
-                        10, 0.3, 0.4, 0.3, 0.02);
-                sl.sendParticles(new DustParticleOptions(CYAN, 0.8f),
-                        e.getX(), e.getY() + 1.0, e.getZ(),
-                        5, 0.25, 0.35, 0.25, 0.02);
-                if (hadMark) {
-                    anyMarkDetonated = true;
-                    spawnMarkDetonationFx(sl, e);
-                }
-                if (hadMark || killed) {
-                    splashPiercer(sp, sl, e, mythic);
-                }
+        }
+        targets.sort(Comparator.comparingDouble(BeamTarget::alongDistance));
+
+        for (BeamTarget target : targets) {
+            LivingEntity e = target.entity();
+            int walls = wallCountAt(wallEntries, target.alongDistance(), trace.walls());
+            int stacks = consumeOwnMarks(sp, e);
+            boolean hadMark = stacks > 0;
+            float total = piercerDamage(mythic, stacks, walls);
+            e.invulnerableTime = 0;
+            if (e instanceof ServerPlayer vp) {
+                boolean wallbang = walls >= 1 || sl.clip(new ClipContext(start, vp.getEyePosition(),
+                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, sp))
+                        .getType() == HitResult.Type.BLOCK;
+                ctx.recordAbilityHit(sp, vp, wallbang
+                        ? AbilityKillKind.SOUL_PIERCER_WALLBANG : AbilityKillKind.SOUL_PIERCER);
             }
-            if (dist >= effectiveDist) break;
+            boolean landed = ctx.dealSoulBeam(sp, sl, e, total, start, true);
+            boolean killed = landed && !e.isAlive();
+            sl.sendParticles(ParticleTypes.SOUL_FIRE_FLAME,
+                    e.getX(), e.getY() + 1.0, e.getZ(),
+                    10, 0.3, 0.4, 0.3, 0.02);
+            sl.sendParticles(new DustParticleOptions(CYAN, 0.8f),
+                    e.getX(), e.getY() + 1.0, e.getZ(),
+                    5, 0.25, 0.35, 0.25, 0.02);
+            if (hadMark) {
+                anyMarkDetonated = true;
+                spawnMarkDetonationFx(sl, e);
+            }
+            if (hadMark || killed) {
+                splashPiercer(sp, sl, e, mythic);
+            }
         }
 
         float visibleLen = (float) Math.max(0.0, effectiveDist - 1.2);
@@ -1566,8 +1712,8 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         double beamStartDist = 1.2;
         if (effectiveDist <= beamStartDist + 0.1) return;
         Vec3 axis = dir.normalize();
-        float coreW = mythic ? 0.86f : 0.68f;
-        float sheathW = mythic ? 1.90f : 1.55f;
+        float coreW = ceroCoreWidthFor(mythic);
+        float sheathW = ceroSheathWidthFor(mythic);
 
         List<Double> cuts = new ArrayList<>();
         cuts.add(beamStartDist);
@@ -1592,7 +1738,7 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
             double segLen = b - a;
             if (segLen <= 0.05) continue;
             int dim = i;
-            double widthFactor = Math.pow(piercerWallAttenuation(), dim);
+            double widthFactor = beamWidthFactor(dim);
             float cw = (float) (coreW * widthFactor);
             float sw = (float) (sheathW * widthFactor);
             Vec3 center = start.add(axis.scale((a + b) * 0.5));
@@ -1709,11 +1855,12 @@ public final class SoulreaperBowWeapon implements RelicWeaponHandler {
         if (v.lengthSqr() > 1.0E-6) v = v.normalize();
         int colour = ginrei ? 0x7EF0FF : (mythic ? 0xFF3BE6 : 0x49E7FF);
         DustParticleOptions dust = new DustParticleOptions(colour, 1.15f);
+        double ringRadius = ceroShockwaveRadiusFor(mythic);
         for (double d = 3.5; d < length; d += 3.5) {
             Vec3 c = beamStart.add(dir.scale(d));
             for (int deg = 0; deg < 360; deg += 18) {
                 double rad = Math.toRadians(deg);
-                Vec3 off = u.scale(Math.cos(rad)).add(v.scale(Math.sin(rad))).scale(0.55);
+                Vec3 off = u.scale(Math.cos(rad)).add(v.scale(Math.sin(rad))).scale(ringRadius);
                 Vec3 p = c.add(off);
                 sl.sendParticles(dust, p.x, p.y, p.z, 1, 0.0, 0.0, 0.0, 0.0);
             }

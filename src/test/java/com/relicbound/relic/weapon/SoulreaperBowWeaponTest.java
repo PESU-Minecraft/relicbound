@@ -1,7 +1,11 @@
 package com.relicbound.relic.weapon;
 
 import com.relicbound.relic.weapon.SoulreaperBowWeapon.DrawProfile;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -128,5 +132,151 @@ class SoulreaperBowWeaponTest {
         assertEquals(80, SoulreaperBowWeapon.lichtDurationTicksFor());
         assertEquals(3, SoulreaperBowWeapon.lichtArrowsFor());
         assertEquals(1.35, SoulreaperBowWeapon.lichtVelocityMultiplierFor(), 1.0E-9);
+    }
+
+    // ------------------------------------------------------------------
+    // Fix 2: Soul Piercer sweet-spot radius + exact 3D cylinder beam hits
+    // ------------------------------------------------------------------
+
+    private static AABB pointBox(Vec3 p) {
+        return new AABB(p.x, p.y, p.z, p.x, p.y, p.z);
+    }
+
+    private static Vec3 perpendicular(Vec3 dir) {
+        Vec3 perp = dir.cross(new Vec3(0.0, 1.0, 0.0));
+        if (perp.lengthSqr() < 1.0E-8) perp = dir.cross(new Vec3(1.0, 0.0, 0.0));
+        return perp.normalize();
+    }
+
+    @Test
+    void piercerSweetSpotDimensionsMatchShippedTuning() {
+        assertEquals(1.35, SoulreaperBowWeapon.piercerHitboxRadius(false), 1.0E-9);
+        assertEquals(1.70, SoulreaperBowWeapon.piercerHitboxRadius(true), 1.0E-9);
+
+        // Normal: core 1.05 / sheath 2.35 (1.25x flare -> 2.9375b), ring 1.15.
+        assertEquals(1.05f, SoulreaperBowWeapon.ceroCoreWidthFor(false), 1.0E-6f);
+        assertEquals(2.35f, SoulreaperBowWeapon.ceroSheathWidthFor(false), 1.0E-6f);
+        assertEquals(1.15, SoulreaperBowWeapon.ceroShockwaveRadiusFor(false), 1.0E-9);
+        // Mythic: core 1.35 / sheath 2.95 (1.25x flare -> 3.6875b), ring 1.45.
+        assertEquals(1.35f, SoulreaperBowWeapon.ceroCoreWidthFor(true), 1.0E-6f);
+        assertEquals(2.95f, SoulreaperBowWeapon.ceroSheathWidthFor(true), 1.0E-6f);
+        assertEquals(1.45, SoulreaperBowWeapon.ceroShockwaveRadiusFor(true), 1.0E-9);
+
+        // Wall-penetrated segments stay readable at >= 55% width.
+        assertEquals(1.0, SoulreaperBowWeapon.beamWidthFactor(0), 1.0E-9);
+        assertEquals(0.55, SoulreaperBowWeapon.beamWidthFactor(1), 1.0E-9);
+        assertEquals(0.55, SoulreaperBowWeapon.beamWidthFactor(2), 1.0E-9);
+    }
+
+    @Test
+    void beamCylinderHitsCenterAndTrueOuterEdge() {
+        Vec3 start = new Vec3(0.0, 1.0, 0.0);
+        Vec3 dir = new Vec3(0.0, 0.0, 1.0);
+        double radius = 1.35;
+
+        AABB body = new AABB(-0.3, 0.1, 9.0, 0.3, 1.8, 9.6);
+        SoulreaperBowWeapon.BeamHit center =
+                SoulreaperBowWeapon.testBeamCylinderHit(start, dir, 30.0, radius, body);
+        assertTrue(center.hit(), "beam through the body center must hit");
+        assertEquals(0.0, center.distanceSquared(), 1.0E-9);
+        assertEquals(9.0, center.alongDistance(), 1.0E-6,
+                "alongDistance must be the front face entry along the beam");
+
+        // Exact outer edge: radius - 0.05 hits, radius + 0.15 misses.
+        Vec3 nearEdge = new Vec3(radius - 0.05, 1.0, 12.0);
+        SoulreaperBowWeapon.BeamHit edgeHit = SoulreaperBowWeapon.testBeamCylinderHit(
+                start, dir, 30.0, radius, pointBox(nearEdge));
+        assertTrue(edgeHit.hit(), "radius - 0.05 must hit the sweet spot");
+        assertEquals((radius - 0.05) * (radius - 0.05), edgeHit.distanceSquared(), 1.0E-6);
+        assertEquals(12.0, edgeHit.alongDistance(), 1.0E-6);
+
+        Vec3 outside = new Vec3(radius + 0.15, 1.0, 12.0);
+        SoulreaperBowWeapon.BeamHit edgeMiss = SoulreaperBowWeapon.testBeamCylinderHit(
+                start, dir, 30.0, radius, pointBox(outside));
+        assertFalse(edgeMiss.hit(), "radius + 0.15 must miss the sweet spot");
+        assertEquals((radius + 0.15) * (radius + 0.15), edgeMiss.distanceSquared(), 1.0E-6);
+    }
+
+    @Test
+    void beamCylinderIsRotationInvariantForYawAndPitch() {
+        double radius = 1.35;
+        double length = 24.0;
+        double along = 10.5;
+        Vec3 start = new Vec3(1.5, 2.0, 3.5);
+        double pitch = Math.toRadians(35.0);
+        double yaw = Math.toRadians(45.0);
+        List<Vec3> dirs = List.of(
+                new Vec3(1.0, 0.0, 1.0).normalize(),
+                new Vec3(0.0, Math.sin(pitch), Math.cos(pitch)).normalize(),
+                new Vec3(0.0, -Math.sin(pitch), Math.cos(pitch)).normalize(),
+                new Vec3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch),
+                        Math.cos(yaw) * Math.cos(pitch)).normalize());
+
+        for (Vec3 dir : dirs) {
+            Vec3 origin = start.add(dir.scale(along));
+            Vec3 perp = perpendicular(dir);
+
+            double hitOffset = radius - 0.05;
+            Vec3 hitPoint = origin.add(perp.scale(hitOffset));
+            SoulreaperBowWeapon.BeamHit hit = SoulreaperBowWeapon.testBeamCylinderHit(
+                    start, dir, length, radius, pointBox(hitPoint));
+            assertTrue(hit.hit(), "diagonal/pitched beam must hit at radius - 0.05 for dir=" + dir);
+            assertEquals(hitOffset * hitOffset, hit.distanceSquared(), 1.0E-5,
+                    "distance must be rotation-invariant for dir=" + dir);
+            assertEquals(along, hit.alongDistance(), 1.0E-5,
+                    "alongDistance must be rotation-invariant for dir=" + dir);
+
+            double missOffset = radius + 0.15;
+            Vec3 missPoint = origin.add(perp.scale(missOffset));
+            SoulreaperBowWeapon.BeamHit miss = SoulreaperBowWeapon.testBeamCylinderHit(
+                    start, dir, length, radius, pointBox(missPoint));
+            assertFalse(miss.hit(), "diagonal/pitched beam must miss at radius + 0.15 for dir=" + dir);
+            assertEquals(missOffset * missOffset, miss.distanceSquared(), 1.0E-5);
+        }
+    }
+
+    @Test
+    void beamCylinderHandlesCloseRangeOutOfRangeAndRadiusDifference() {
+        Vec3 start = new Vec3(0.0, 1.0, 0.0);
+        Vec3 dir = new Vec3(0.0, 0.0, 1.0);
+
+        // Close-range hit at along = 0.5.
+        Vec3 close = start.add(dir.scale(0.5));
+        SoulreaperBowWeapon.BeamHit closeHit = SoulreaperBowWeapon.testBeamCylinderHit(
+                start, dir, 20.0, 1.35, pointBox(close));
+        assertTrue(closeHit.hit(), "close-range target at 0.5b must hit");
+        assertEquals(0.5, closeHit.alongDistance(), 1.0E-6);
+        assertEquals(0.0, closeHit.distanceSquared(), 1.0E-9);
+
+        // Target beyond effectiveDist / segment end must miss.
+        Vec3 beyond = start.add(dir.scale(25.0));
+        SoulreaperBowWeapon.BeamHit beyondMiss = SoulreaperBowWeapon.testBeamCylinderHit(
+                start, dir, 20.0, 1.35, pointBox(beyond));
+        assertFalse(beyondMiss.hit(), "target beyond effectiveDist must miss");
+        assertEquals(20.0, beyondMiss.alongDistance(), 1.0E-6,
+                "closest segment point clamps to the beam end");
+
+        // Normal (1.35) vs Mythic (1.70): 1.50b offset misses normal, hits Mythic.
+        Vec3 offsetPoint = new Vec3(1.50, 1.0, 10.0);
+        SoulreaperBowWeapon.BeamHit normal = SoulreaperBowWeapon.testBeamCylinderHit(
+                start, dir, 28.0, SoulreaperBowWeapon.piercerHitboxRadius(false),
+                pointBox(offsetPoint));
+        SoulreaperBowWeapon.BeamHit mythic = SoulreaperBowWeapon.testBeamCylinderHit(
+                start, dir, 34.0, SoulreaperBowWeapon.piercerHitboxRadius(true),
+                pointBox(offsetPoint));
+        assertFalse(normal.hit(), "Normal radius 1.35 must miss a 1.50b offset");
+        assertTrue(mythic.hit(), "Mythic radius 1.70 must hit a 1.50b offset");
+        assertEquals(1.50 * 1.50, normal.distanceSquared(), 1.0E-6);
+        assertEquals(1.50 * 1.50, mythic.distanceSquared(), 1.0E-6);
+    }
+
+    @Test
+    void wallCountAtUsesExactAlongDistanceWithEpsilonAndCap() {
+        List<Double> walls = List.of(6.0, 14.5);
+        assertEquals(0, SoulreaperBowWeapon.wallCountAt(walls, 5.999, 2));
+        assertEquals(1, SoulreaperBowWeapon.wallCountAt(walls, 6.0 + 5.0E-5, 2));
+        assertEquals(2, SoulreaperBowWeapon.wallCountAt(walls, 14.5, 2));
+        assertEquals(1, SoulreaperBowWeapon.wallCountAt(walls, 20.0, 1));
+        assertEquals(0, SoulreaperBowWeapon.wallCountAt(null, 20.0, 2));
     }
 }
