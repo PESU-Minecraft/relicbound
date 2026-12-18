@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -38,6 +39,10 @@ class MixinTargetsJarTest {
     private static final Path MIXIN_CONFIG = Path.of("src/main/resources/relicbound.mixins.json");
     private static final Path MIXIN_SOURCE_DIR = Path.of("src/main/java/com/relicbound/mixin");
     private static final Path MODS_DIR = Path.of("server/mods");
+    private static final Path MODS_MANIFEST = Path.of("server/mods-manifest.tsv");
+    private static final String SKIP_UNSYNCED_MODS =
+            "server/mods is not synced with server/mods-manifest.tsv "
+                    + "(run server/sync-mods.sh to verify shipped mod JAR targets)";
 
     private static final Pattern MIXIN_ANNOTATION =
             Pattern.compile("@Mixin\\s*\\(([^)]*)\\)", Pattern.DOTALL);
@@ -119,9 +124,65 @@ class MixinTargetsJarTest {
                 "the PacketEvents inventory reencode guard must target the real helper class");
     }
 
+    /**
+     * Returns true only when {@code modsDir} appears to be a fully synced
+     * server mods directory, not a clean CI checkout that contains only the
+     * git-tracked {@code LuckPerms-Fabric-5.5.85.jar}. Requires at least half
+     * of the manifest JAR entries (and at least two JARs) so deleting a single
+     * mod locally still runs the JAR scan while a clean checkout skips it.
+     */
+    static boolean hasSyncedServerMods(Path modsDir, Path manifestPath) throws IOException {
+        if (!Files.isDirectory(modsDir) || !Files.isRegularFile(manifestPath)) return false;
+        long expectedCount = 0;
+        for (String line : Files.readAllLines(manifestPath, StandardCharsets.UTF_8)) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            expectedCount++;
+        }
+        long jarCount;
+        try (var files = Files.list(modsDir)) {
+            jarCount = files.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().endsWith(".jar"))
+                    .count();
+        }
+        return expectedCount > 0 && jarCount >= Math.max(2, expectedCount / 2);
+    }
+
+    @Test
+    void hasSyncedServerModsDistinguishesCleanCheckoutFromSyncedModsDir(@TempDir Path tempDir)
+            throws IOException {
+        Path manifest = tempDir.resolve("mods-manifest.tsv");
+        StringBuilder text = new StringBuilder("# test manifest\n");
+        for (int i = 0; i < 10; i++) {
+            text.append("mod-").append(i).append(".jar\tsize\tsha512\tpack\thttps://example.invalid\n");
+        }
+        Files.writeString(manifest, text.toString(), StandardCharsets.UTF_8);
+
+        Path missingDir = tempDir.resolve("missing-mods-dir");
+        assertFalse(hasSyncedServerMods(missingDir, manifest),
+                "missing server/mods directory must not count as synced");
+
+        Path emptyDir = Files.createDirectory(tempDir.resolve("empty-mods-dir"));
+        assertFalse(hasSyncedServerMods(emptyDir, manifest),
+                "empty server/mods directory must not count as synced");
+
+        Path cleanCheckout = Files.createDirectory(tempDir.resolve("clean-checkout-mods-dir"));
+        Files.writeString(cleanCheckout.resolve("LuckPerms-Fabric-5.5.85.jar"), "");
+        assertFalse(hasSyncedServerMods(cleanCheckout, manifest),
+                "clean checkout with only git-tracked LuckPerms must not count as synced");
+
+        Path syncedDir = Files.createDirectory(tempDir.resolve("synced-mods-dir"));
+        for (int i = 0; i < 5; i++) {
+            Files.writeString(syncedDir.resolve("mod-" + i + ".jar"), "");
+        }
+        assertTrue(hasSyncedServerMods(syncedDir, manifest),
+                "directory with at least half the manifest JARs must count as synced");
+        assertFalse(hasSyncedServerMods(syncedDir, tempDir.resolve("missing-manifest.tsv")),
+                "missing manifest must not count as synced");
+    }
+
     @Test
     void thirdPartyPerfPseudoMixinsTargetShippedModClasses() throws IOException {
-        Assumptions.assumeTrue(Files.isDirectory(MODS_DIR), "server/mods is not present");
         Map<String, String> expectedTargets = new LinkedHashMap<>();
         expectedTargets.put("FarmersDelightBasketPerfMixin",
                 "vectorwing.farmersdelight.common.block.entity.BasketBlockEntity");
@@ -144,6 +205,8 @@ class MixinTargetsJarTest {
                     entry.getKey() + " must remain @Pseudo");
         }
 
+        Assumptions.assumeTrue(hasSyncedServerMods(MODS_DIR, MODS_MANIFEST), SKIP_UNSYNCED_MODS);
+
         Set<String> shippedClasses = new LinkedHashSet<>();
         try (var jars = Files.list(MODS_DIR)) {
             List<Path> jarFiles = jars.filter(path -> path.toString().endsWith(".jar"))
@@ -163,7 +226,6 @@ class MixinTargetsJarTest {
 
     @Test
     void everyStringTargetClassExistsInShippedModJars() throws IOException {
-        Assumptions.assumeTrue(Files.isDirectory(MODS_DIR), "server/mods is not present");
         List<MixinTarget> targeted = scanMixinSources();
         Map<String, String> requiredInternalNames = new LinkedHashMap<>();
         for (MixinTarget mixin : targeted) {
@@ -172,6 +234,8 @@ class MixinTargetsJarTest {
             }
         }
         assertFalse(requiredInternalNames.isEmpty(), "no string target mixins found");
+
+        Assumptions.assumeTrue(hasSyncedServerMods(MODS_DIR, MODS_MANIFEST), SKIP_UNSYNCED_MODS);
 
         Set<String> shippedClasses = new LinkedHashSet<>();
         try (var jars = Files.list(MODS_DIR)) {

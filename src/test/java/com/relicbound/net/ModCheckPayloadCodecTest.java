@@ -9,6 +9,7 @@ import io.netty.handler.codec.DecoderException;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -51,7 +52,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModCheckPayloadCodecTest {
     private static final Path CLIENT_ZIP = Path.of("dist/PESU-MC-S4-26.2-client-mods.zip");
+    private static final Path MRPACK_DIST = Path.of("dist/PESU-MC-S4-26.2.mrpack");
+    private static final Path MRPACK_PACK = Path.of("pack/PESU-MC-S4-26.2.mrpack");
     private static final Path SERVER_CONFIG = Path.of("server/config/relicbound.json");
+    private static final String SKIP_REAL_ZIP =
+            "git-ignored dist/PESU-MC-S4-26.2-client-mods.zip is not present; "
+                    + "run pack/export_client_mods_zip.py to exercise real-ZIP codec tests";
+    private static final List<String> REAL_FABRIC_API_MODULES = List.of(
+            "fabric-advancement-api-v1", "fabric-api-base", "fabric-api-lookup-api-v1",
+            "fabric-biome-api-v1", "fabric-block-api-v1", "fabric-block-getter-api-v2",
+            "fabric-command-api-v2", "fabric-content-registries-v0", "fabric-convention-tags-v2",
+            "fabric-crash-report-info-v1", "fabric-creative-tab-api-v1",
+            "fabric-data-attachment-api-v1", "fabric-data-generation-api-v1",
+            "fabric-debug-api-v1", "fabric-dimensions-v1", "fabric-entity-events-v1",
+            "fabric-events-interaction-v0", "fabric-game-rule-api-v1", "fabric-item-api-v1",
+            "fabric-key-mapping-api-v1", "fabric-lifecycle-events-v1", "fabric-loot-api-v3",
+            "fabric-menu-api-v1", "fabric-message-api-v1", "fabric-model-loading-api-v1",
+            "fabric-networking-api-v1", "fabric-object-builder-api-v1", "fabric-particles-v1",
+            "fabric-permission-api-v1", "fabric-recipe-api-v1", "fabric-registry-sync-v0",
+            "fabric-renderer-api-v1", "fabric-renderer-indigo", "fabric-rendering-fluids-v1",
+            "fabric-rendering-v1", "fabric-resource-conditions-api-v1",
+            "fabric-resource-loader-v0", "fabric-resource-loader-v1", "fabric-screen-api-v1",
+            "fabric-serialization-api-v1", "fabric-sound-api-v1", "fabric-tag-api-v1",
+            "fabric-transfer-api-v1", "fabric-transitive-access-wideners-v1");
     /** Minecraft's ServerboundCustomPayloadPacket hard wire cap. */
     private static final int SERVERBOUND_MAX_BYTES = 32_767;
     /** Minecraft's ClientboundCustomPayloadPacket wire cap. */
@@ -70,7 +93,7 @@ class ModCheckPayloadCodecTest {
 
     @BeforeAll
     static void loadRealPack() throws Exception {
-        pack = loadPack();
+        pack = Files.isRegularFile(CLIENT_ZIP) ? loadPack() : null;
     }
 
     // ------------------------------------------------------------------
@@ -79,6 +102,7 @@ class ModCheckPayloadCodecTest {
 
     @Test
     void uncollapsedRealPackPayloadRoundTripsWithinServerboundCap() {
+        Assumptions.assumeTrue(pack != null, SKIP_REAL_ZIP);
         PackData data = pack;
         assertEquals(78, data.jars().size(), "shipped client pack must contain 78 JARs");
 
@@ -113,6 +137,7 @@ class ModCheckPayloadCodecTest {
 
     @Test
     void compactedClientPayloadRoundTripsSmallerAndPassesBothWhitelistModes() throws Exception {
+        Assumptions.assumeTrue(pack != null, SKIP_REAL_ZIP);
         PackData data = pack;
         ModCheckPayload uncollapsed = buildPayload(data, false);
         ModCheckPayload compacted = buildPayload(data, true);
@@ -158,6 +183,133 @@ class ModCheckPayloadCodecTest {
         assertTrue(strict.isEmpty(),
                 "shipped config Strict Mode (strictWhitelistMode=true) must accept the real pack, got "
                         + strict);
+    }
+
+    // ------------------------------------------------------------------
+    // 2b. CI-safe tracked mrpack/config payload regression
+    // ------------------------------------------------------------------
+
+    @Test
+    void trackedPackManifestSizedPayloadWithMegaJarsRoundTripsAndPassesShippedConfig()
+            throws Exception {
+        JsonObject config = JsonParser.parseString(
+                Files.readString(SERVER_CONFIG)).getAsJsonObject();
+        List<String> blocked = stringList(config.get("blockedModIds"));
+        List<String> allowedMods = stringList(config.get("allowedModIds"));
+        List<String> allowedOptional = stringList(config.get("allowedOptionalModIds"));
+        List<String> required = stringList(config.get("requiredCoreModIds"));
+        List<String> allowedHashes = stringList(config.get("allowedJarHashes"));
+        assertEquals(78, allowedHashes.size(), "shipped config must pin 78 JAR hashes");
+
+        JsonObject index = loadTrackedMrpackIndex();
+        List<String> names = new ArrayList<>();
+        for (JsonElement element : index.getAsJsonArray("files")) {
+            String path = element.getAsJsonObject().get("path").getAsString();
+            if (path.startsWith("mods/") && path.endsWith(".jar")) {
+                names.add(path.substring("mods/".length()));
+            }
+        }
+        assertEquals(77, names.size(), "tracked mrpack must declare 77 mods/*.jar entries");
+        names.add("relicbound-1.0.0.jar");
+        assertEquals(78, names.size(), "78 JAR names must match the 78 pinned hashes");
+
+        List<String> fabricApiOwners = new ArrayList<>();
+        fabricApiOwners.add("fabric-api");
+        fabricApiOwners.addAll(REAL_FABRIC_API_MODULES);
+        for (String id : allowedMods) {
+            if (id.startsWith("fabric-")) fabricApiOwners.add(id);
+        }
+        fabricApiOwners = new ArrayList<>(new TreeSet<>(fabricApiOwners));
+        String fabricRawOwners = String.join(",", fabricApiOwners);
+        assertTrue(fabricRawOwners.length() > ModCheckPayload.MAX_STRING_LENGTH,
+                "fixture must exercise the >512 char Fabric API owner regression, got "
+                        + fabricRawOwners.length());
+
+        List<String> kotlinOwners = new ArrayList<>();
+        kotlinOwners.add("fabric-language-kotlin");
+        for (String id : allowedMods) {
+            String lower = id.toLowerCase(Locale.ROOT);
+            if (id.startsWith("org_jetbrains_") || id.startsWith("org_jsoup_")
+                    || (lower.contains("kotlin") && !id.equals("fabric-language-kotlin"))) {
+                kotlinOwners.add(id);
+            }
+        }
+        kotlinOwners = new ArrayList<>(new TreeSet<>(kotlinOwners));
+        String kotlinRawOwners = String.join(",", kotlinOwners);
+        assertTrue(kotlinRawOwners.length() > ModCheckPayload.MAX_STRING_LENGTH,
+                "fixture must exercise the >512 char Fabric Language Kotlin owner regression, got "
+                        + kotlinRawOwners.length());
+
+        List<String> modIds = new ArrayList<>(new TreeSet<>(concat(
+                List.of("minecraft", "java", "fabricloader", "fabric-api", "mixinextras",
+                        "relicbound"),
+                allowedMods)));
+        List<JarInfo> jars = new ArrayList<>(names.size());
+        for (int i = 0; i < names.size(); i++) {
+            String name = names.get(i);
+            List<String> owners;
+            if (name.startsWith("fabric-api-")) {
+                owners = fabricApiOwners;
+            } else if (name.startsWith("fabric-language-kotlin-")) {
+                owners = kotlinOwners;
+            } else if (name.equals("relicbound-1.0.0.jar")) {
+                owners = List.of("relicbound");
+            } else {
+                owners = List.of("minecraft");
+            }
+            String rawOwners = String.join(",", owners);
+            String compactOwners = ModCheckPayload.formatJarOwners(owners);
+            jars.add(new JarInfo(name, allowedHashes.get(i), owners, rawOwners, compactOwners));
+        }
+        PackData data = new PackData(List.copyOf(modIds), List.copyOf(jars));
+
+        ModCheckPayload uncollapsed = buildPayload(data, false);
+        ModCheckPayload compacted = buildPayload(data, true);
+
+        RegistryFriendlyByteBuf uncollapsedBuf = newBuf();
+        ModCheckPayload.CODEC.encode(uncollapsedBuf, uncollapsed);
+        int uncollapsedBytes = uncollapsedBuf.readableBytes();
+        assertTrue(uncollapsedBytes <= SERVERBOUND_MAX_BYTES,
+                "uncollapsed tracked-pack payload is " + uncollapsedBytes
+                        + " bytes, exceeding the " + SERVERBOUND_MAX_BYTES + "-byte serverbound cap");
+        ModCheckPayload uncollapsedDecoded = ModCheckPayload.CODEC.decode(uncollapsedBuf);
+        assertEquals(uncollapsed, uncollapsedDecoded,
+                "uncollapsed tracked-pack payload must survive the real wire codec");
+        assertEquals(0, uncollapsedBuf.readableBytes(),
+                "codec must consume the whole uncollapsed payload");
+
+        RegistryFriendlyByteBuf compactedBuf = newBuf();
+        ModCheckPayload.CODEC.encode(compactedBuf, compacted);
+        int compactedBytes = compactedBuf.readableBytes();
+        assertTrue(compactedBytes <= SERVERBOUND_MAX_BYTES,
+                "compacted tracked-pack payload is " + compactedBytes
+                        + " bytes, exceeding the " + SERVERBOUND_MAX_BYTES + "-byte serverbound cap");
+        assertTrue(compactedBytes < uncollapsedBytes,
+                "compacted tracked-pack payload (" + compactedBytes
+                        + ") must be strictly smaller than raw (" + uncollapsedBytes + ")");
+        ModCheckPayload compactedDecoded = ModCheckPayload.CODEC.decode(compactedBuf);
+        assertEquals(compacted, compactedDecoded,
+                "compacted tracked-pack payload must survive the real wire codec");
+        assertEquals(0, compactedBuf.readableBytes(),
+                "codec must consume the whole compacted payload");
+
+        for (ModCheckPayload decoded : List.of(uncollapsedDecoded, compactedDecoded)) {
+            List<String> optionA = ModWhitelist.evaluate(
+                    decoded.modIds(), decoded.jarHashes(), decoded.jarOwners(), decoded.jarNames(),
+                    blocked, allowedMods, allowedOptional, required, allowedHashes,
+                    false, true);
+            assertTrue(optionA.isEmpty(),
+                    "shipped config Option A (strictWhitelistMode=false) must accept the "
+                            + "tracked pack payload, got " + optionA);
+
+            List<String> strict = ModWhitelist.evaluate(
+                    decoded.modIds(), decoded.jarHashes(), decoded.jarOwners(), decoded.jarNames(),
+                    blocked, allowedMods, allowedOptional, required, allowedHashes,
+                    true, true);
+            assertTrue(strict.isEmpty(),
+                    "shipped config Strict Mode (strictWhitelistMode=true) must accept the "
+                            + "tracked pack payload, got " + strict);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -355,6 +507,25 @@ class ModCheckPayloadCodecTest {
                 .filter(jar -> jar.name().startsWith(prefix))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("missing JAR starting with " + prefix));
+    }
+
+    private static List<String> concat(List<String> first, List<String> second) {
+        List<String> out = new ArrayList<>(first.size() + second.size());
+        out.addAll(first);
+        out.addAll(second);
+        return out;
+    }
+
+    private static JsonObject loadTrackedMrpackIndex() throws IOException {
+        Path mrpack = Files.isRegularFile(MRPACK_DIST) ? MRPACK_DIST : MRPACK_PACK;
+        try (ZipFile zip = new ZipFile(mrpack.toFile())) {
+            ZipEntry entry = zip.getEntry("modrinth.index.json");
+            assertTrue(entry != null, "mrpack is missing modrinth.index.json: " + mrpack);
+            try (InputStream in = zip.getInputStream(entry)) {
+                return JsonParser.parseString(
+                        new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+            }
+        }
     }
 
     private static PackData loadPack() throws Exception {

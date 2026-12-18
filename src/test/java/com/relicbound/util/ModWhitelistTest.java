@@ -5,10 +5,15 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -509,12 +514,45 @@ class ModWhitelistTest {
         return out;
     }
 
+    private static JsonObject loadModrinthIndex() throws IOException {
+        Path extracted = Path.of("pack/extracted/modrinth.index.json");
+        if (Files.isRegularFile(extracted)) {
+            return JsonParser.parseString(Files.readString(extracted)).getAsJsonObject();
+        }
+        Path distMrpack = Path.of("dist/PESU-MC-S4-26.2.mrpack");
+        Path mrpack = Files.isRegularFile(distMrpack)
+                ? distMrpack
+                : Path.of("pack/PESU-MC-S4-26.2.mrpack");
+        return loadModrinthIndexFromMrpack(mrpack);
+    }
+
+    static JsonObject loadModrinthIndexFromMrpack(Path mrpack) throws IOException {
+        try (ZipFile zip = new ZipFile(mrpack.toFile())) {
+            ZipEntry entry = zip.getEntry("modrinth.index.json");
+            assertTrue(entry != null, "mrpack is missing modrinth.index.json: " + mrpack);
+            try (InputStream in = zip.getInputStream(entry)) {
+                return JsonParser.parseString(
+                        new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject();
+            }
+        }
+    }
+
+    @Test
+    void trackedMrpackContainsModrinthIndexWith77ModJars() throws Exception {
+        JsonObject index = loadModrinthIndexFromMrpack(Path.of("dist/PESU-MC-S4-26.2.mrpack"));
+        int modJars = 0;
+        for (JsonElement element : index.getAsJsonArray("files")) {
+            String path = element.getAsJsonObject().get("path").getAsString();
+            if (path.startsWith("mods/") && path.endsWith(".jar")) modJars++;
+        }
+        assertEquals(77, modJars, "tracked mrpack must declare 77 mods/*.jar entries");
+    }
+
     @Test
     void realPackStrictWhitelistAcceptsPostHogAndRejectsParallelArraysAndEmptyHashes() throws Exception {
         JsonObject config = JsonParser.parseString(Files.readString(
                 Path.of("server/config/relicbound.json"))).getAsJsonObject();
-        JsonObject index = JsonParser.parseString(Files.readString(
-                Path.of("pack/extracted/modrinth.index.json"))).getAsJsonObject();
+        JsonObject index = loadModrinthIndex();
 
         List<String> allowedMods = stringList(config.getAsJsonArray("allowedModIds"));
         List<String> blocked = stringList(config.getAsJsonArray("blockedModIds"));
