@@ -95,29 +95,29 @@ Relicbound ModCheck window and `max-concurrent-sessions-per-ip = 110` leaves hea
 ```properties
 online-mode=true
 enforce-secure-profile=true
-white-list=true
-enforce-whitelist=true
+white-list=false
+enforce-whitelist=false
 ```
 
 * Mojang authentication is enforced; only premium accounts can join.
 * EasyAuth is **optional**. Premium players are auto-logged in, so `/register` and `/login`
   are not part of the normal flow. Removing the jar is safe.
-* The whitelist holds Mojang names/UUIDs and remains the admission gate.
+* The whitelist is off by default; if enabled, it holds Mojang names/UUIDs.
 
 ### Mode B — `online-mode=false` + EasyAuth (mixed / college clients)
 
 ```properties
 online-mode=false
 enforce-secure-profile=false
-white-list=true
-enforce-whitelist=true
+white-list=false
+enforce-whitelist=false
 ```
 
 * Mojang auth is off, so **EasyAuth is the password gate**: first join requires
   `/register <password> <password>`, then `/login <password>` each session.
-* Keep **both** `white-list=true` and `enforce-whitelist=true`; curate the whitelist by
-  username because there is no Mojang UUID check. The whitelist is the only admission
-  gate, so add every student before launch.
+* The whitelist ships off (`white-list=false`, `enforce-whitelist=false`). EasyAuth is
+  the primary admission gate; if you enable the whitelist for invite-only play, curate it
+  by username because there is no Mojang UUID check.
 * **Account-squatting mitigation:** because there is no Mojang UUID check, anyone could
   join with a whitelisted username that has not yet run `/register` and claim it with their
   own password. Coordinate whitelist onboarding and verify each student's IGN via Discord
@@ -145,7 +145,7 @@ enforce-whitelist=true
 Apply in this order; every item is verifiable from the shipped config or a console command.
 
 - [ ] `server.properties` has `online-mode=false`, `enforce-secure-profile=false`,
-      `white-list=true`, `enforce-whitelist=true`.
+      `white-list=false`, `enforce-whitelist=false` (default).
 - [ ] `whitelist.json` contains every admitted username; `whitelist reload` then
       `whitelist list` shows them. Remove players with `whitelist remove <name>`.
 - [ ] `main.conf`: `premium-auto-login=false`, `offline-by-default=false`,

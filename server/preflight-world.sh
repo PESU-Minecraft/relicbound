@@ -8,7 +8,7 @@
 # Override SERVER_DIR to point at another server bundle (tests/fixtures).
 # Checks:
 #   - server.properties: wover\:normal, distances 12/12, max-players=100,
-#     max-world-size>=20000, whitelist enforced, rcon/query disabled, op level 2
+#     max-world-size>=20000, whitelist disabled by default, rcon/query disabled, op level 2
 #   - OPAC default player config has all four party sharing flags true; a world
 #     serverconfig copy (when present) must match
 #   - parkour archive contains the 4 expected region files; world parkour region
@@ -94,8 +94,8 @@ else
     check_prop_eq simulation-distance 12 "simulation-distance"
     check_prop_eq view-distance 12 "view-distance"
     check_prop_eq max-players 100 "max-players"
-    check_prop_eq white-list true "white-list"
-    check_prop_eq enforce-whitelist true "enforce-whitelist"
+    check_prop_eq white-list false "white-list"
+    check_prop_eq enforce-whitelist false "enforce-whitelist"
     check_prop_eq enable-rcon false "enable-rcon"
     check_prop_eq enable-query false "enable-query"
 

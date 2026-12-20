@@ -12,7 +12,7 @@ production copy is `server/config/relicbound.json`.
 | --- | --- |
 | Server mod set | **Complete** — 97 jars (88 base + 9 S4 server-only additions), every jar verified against `server/mods-manifest.tsv` (SHA-512); Chunky is server-only and upgraded to `1.5.116` |
 | Fabric API | `0.161.1+26.2` |
-| Launch mode | **Mode B** — `online-mode=false`, `enforce-secure-profile=false`, `white-list=true`, `enforce-whitelist=true`; EasyAuth is the password gate, the whitelist is the admission gate |
+| Launch mode | **Mode B** — `online-mode=false`, `enforce-secure-profile=false`, `white-list=false`, `enforce-whitelist=false`; EasyAuth is the password gate; whitelist is off by default and optional |
 | Client mod check | **Option A**: `strictWhitelistMode=false` (intentionally kept because students may add client mods), core JAR integrity (`requireCoreJarIntegrity=true`, the 5 `requiredCoreModIds` + pinned core JAR hashes) + always-on `blockedModIds` + `[ModCheck] AUDIT` logging; EasyAuth/whitelist/GrimAC/Ledger remain. 159 mod IDs + 78 JAR SHA-256 hashes ship for the optional `strictWhitelistMode=true` exact-pack mode, matching the 77 mods in `pack/extracted/modrinth.index.json` plus the Relicbound override; **Chunky is not in the client allowlist or pack**; **AmbientSounds stays in the base pack** (client-optional, do not remove) |
 | Performance / crash safety | Krypton, C2ME, VMP, ScalableLux, ServerCore, Neruina (+ Configurable), Get It Together Drops, Let Me Despawn (+ Almanac), Fabric Per-Player Spawns, Debugify, Ksyxis, AchievementOptimizer, Structure Layout Optimizer (+ ResourcefulConfig), Entity View Distance, CrashExploitFixer, RecipeCooldown, Quick Pack, Disconnect Packet Fix, RailOptimization. Parity-oriented defaults; accepted minor behavior/startup trade-offs are listed under "Parity-focused defaults" below |
 | GrimAC | **Fabric 26.2 build exists and is included** (`2.3.75-078259b`), optional defence-in-depth; bundled Fabric jar lacks `sqlite-jdbc`, so `config/GrimAC/database.yml` keeps `database.enabled: false` with display tag `server-name: PESU-MC-S4` and persistent `/grim history` unavailable; Day-1 `config/GrimAC/punishments.yml` is alert-heavy, never auto-bans, and only `BadPackets` kicks at `80:40` while `Simulation`/`Reach`/`Hitboxes`/`Misc` are alert/log-only with deduplicated log intervals; staff review live `/grim alerts`, `grep -i grim logs/latest.log`, and Ledger rollback/audit; shipped `config/GrimAC/config.yml` sets `alerts.print-to-console: false` and `check-for-updates: false`; PacketEvents modded-item guard lives in the mod so `/relics testkit` items do not trip checks |
@@ -281,8 +281,8 @@ Key values in the shipped file:
 
 | Key | Value | Why |
 | --- | --- | --- |
-| `white-list` | `true` | Admission control |
-| `enforce-whitelist` | `true` | Kicks players removed while online |
+| `white-list` | `false` | Open admission by default; enable for invite-only |
+| `enforce-whitelist` | `false` | Only relevant when the whitelist is enabled |
 | `online-mode` | `false` | Mode B: cracked/SKLauncher allowed; EasyAuth passwords are the account gate |
 | `enforce-secure-profile` | `false` | Required with offline mode |
 | `level-type` | `wover\:normal` | WorldWeaver preset required for BetterEnd/BetterNether biome generation; plain `minecraft\:normal` disables them |
@@ -704,14 +704,14 @@ URL.
 Shipped values (Mode B public launch):
 
 ```properties
-white-list=true
-enforce-whitelist=true
+white-list=false
+enforce-whitelist=false
 online-mode=false
 enforce-secure-profile=false
 ```
 
 `server/whitelist.json` and `server/ops.json` ship as empty arrays so the state is
-explicit. **The server is closed until you add players.** From the console:
+explicit. **The server is open by default** (EasyAuth is still the password gate). Enable `white-list=true` and add players if you want invite-only admission. From the console:
 
 ```text
 whitelist add <PlayerName>
@@ -1162,28 +1162,29 @@ this with `allow-all-packets=true`.
 ```properties
 online-mode=true
 enforce-secure-profile=true
-white-list=true
-enforce-whitelist=true
+white-list=false
+enforce-whitelist=false
 ```
 
 * Mojang is the authentication authority; only premium accounts can join.
 * EasyAuth is optional in this mode: premium players are auto-logged in, so `/register` +
   `/login` are not part of the normal flow. It is safe to remove the jar.
-* Whitelist entries are Mojang usernames/UUIDs, managed by admins.
+* Whitelist is off by default; if enabled, entries are Mojang usernames/UUIDs managed by admins.
 
 ### Mode B — mixed / college clients (`online-mode=false` + EasyAuth)
 
 ```properties
 online-mode=false
 enforce-secure-profile=false
-white-list=true
-enforce-whitelist=true
+white-list=false
+enforce-whitelist=false
 ```
 
 * Mojang authentication is off, so **EasyAuth becomes the password gate**: every player
   must run `/register <password> <password>` once, then `/login <password>` on each join.
-* Keep `white-list=true` **and** `enforce-whitelist=true` — the whitelist is now the only
-  admission control and must be curated by username (no Mojang UUID check).
+* The whitelist ships off (`white-list=false`, `enforce-whitelist=false`); EasyAuth is
+  the admission gate by default. If invite-only admission is desired, enable and curate
+  the whitelist by username (no Mojang UUID check).
 * The shipped overlays set `max-login-tries=5`, `kick-timeout=120`,
   `reset-login-attempts-timeout=120`, `session-timeout=0`,
   `min-password-length=8`, `allow-case-insensitive-username=false`, and
@@ -1705,7 +1706,7 @@ the TOML files with `python3 -c 'import tomllib; ...'`.
 - [ ] `player-idle-timeout=0` in `server.properties` (AFK farms preserved; `20` only as an
   optional emergency lever near 95–100 players).
 - [ ] Launch mode is **Mode B**: `online-mode=false`, `enforce-secure-profile=false`,
-  `white-list=true`, `enforce-whitelist=true`; EasyAuth `/register`/`/login` tested.
+  `white-list=false`, `enforce-whitelist=false`; EasyAuth `/register`/`/login` tested.
 - [ ] `worldborder center 0 0` then `worldborder set 20000` applied (20,000 blocks across,
   ±10,000 radius); any later expansion command scheduled if planned.
 - [ ] **#1 launch-night stability gate:** Chunky inner launch-hub pre-gen (Overworld radius
