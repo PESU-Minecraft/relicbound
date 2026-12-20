@@ -53,7 +53,7 @@ public class TravelersBackpackGuardMixin {
         if (context == null) return;
         ServerPlayer player = context.player();
         if (player == null) return;
-        if (SessionLock.hasExclusiveSession(player) || ProgressionGuard.isActionLocked(player)) {
+        if (SessionLock.isProtectedTemporaryInventory(player) || ProgressionGuard.isActionLocked(player)) {
             player.sendOverlayMessage(Component.literal(
                             "Backpack actions are disabled during this session.")
                     .withStyle(ChatFormatting.RED));

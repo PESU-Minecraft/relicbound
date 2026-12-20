@@ -178,7 +178,9 @@ Reach:
     threshold: 0.0005
     # Should we cancel hits that we know are impossible?
     # 3.00-3.03 hits may go through but still be flagged, due to packet order limitations
-    block-impossible-hits: true
+    # Disabled: Better Combat arc attacks and modded/entity hitbox prediction
+    # can legitimately exceed Grim's vanilla ray model; Reach stays alert-only.
+    block-impossible-hits: false
     # This will send an additional packet at the end of every tick to increase the likelihood of catching cheats
     # This injects into server's connection list to send a final packet just before the server flushes
     # Enabling this will increase bandwidth usage for all players

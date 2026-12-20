@@ -494,6 +494,23 @@ public class TournamentManager {
     }
 
     /**
+     * True only while a tournament participant is actually in a live match
+     * (RUNNING or VOTING). SIGNUP participants keep their own survival
+     * inventory and world interactions, so gameplay locks, containers, drops,
+     * waystones and relic restrictions must not treat them as match players
+     * until the signup countdown ends.
+     */
+    public boolean isInLiveTournament(UUID id) {
+        return id != null && participants.contains(id)
+                && (phase == Phase.RUNNING || phase == Phase.VOTING);
+    }
+
+    /** True only for a live Build Challenge participant (not signup). */
+    public boolean isInLiveBuildChallenge(UUID id) {
+        return isInLiveTournament(id) && mode == Mode.BUILD;
+    }
+
+    /**
      * True while the player is in a solo parkour preview/practice session.
      * Used by SessionLock, WaystoneGuard, ProgressionGuard and RelicboundMod.
      */
@@ -1326,15 +1343,18 @@ public class TournamentManager {
      */
     public boolean canModifyBlock(ServerPlayer player, BlockPos pos) {
         if (player == null || pos == null) return true;
+        // Signup is an open countdown, not a match: participants and other
+        // players are still in normal survival and may place/break blocks.
+        if (phase == Phase.SIGNUP) return true;
         if (player.level() instanceof ServerLevel level && isPvpArenaProtectedBlock(level, pos)) {
             return isPvpArenaBlockChangeAllowed(player, pos);
         }
-        boolean buildProtected = (phase == Phase.SIGNUP || phase == Phase.RUNNING || phase == Phase.VOTING)
+        boolean buildProtected = (phase == Phase.RUNNING || phase == Phase.VOTING)
                 && mode == Mode.BUILD;
         if (!buildProtected) return true;
         boolean overworld = Level.OVERWORLD.equals(player.level().dimension());
 
-        if (isParticipant(player.getUUID()) && phase != Phase.SIGNUP) {
+        if (isParticipant(player.getUUID())) {
             // A Build/Voting participant can never edit anything outside the
             // Overworld (no Nether/End smuggling or portal escape edits), and
             // during voting their own plot is frozen too.
@@ -1344,9 +1364,6 @@ public class TournamentManager {
             if (center == null) return false;
             int radius = buildPlotRadii.getOrDefault(player.getUUID(), 9);
             return insideBuildPlot(center, radius, pos);
-        }
-        if (isParticipant(player.getUUID()) && phase == Phase.SIGNUP && !overworld) {
-            return false;
         }
 
         if (!overworld) return true;
@@ -1379,7 +1396,7 @@ public class TournamentManager {
     public boolean isPvpArenaProtectedBlock(ServerLevel level, BlockPos pos) {
         if (level == null || pos == null) return false;
         if (!isPvpMode()) return false;
-        if (phase != Phase.SIGNUP && phase != Phase.RUNNING && phase != Phase.VOTING) return false;
+        if (phase != Phase.RUNNING && phase != Phase.VOTING) return false;
         if (!Level.OVERWORLD.equals(level.dimension())) return false;
         return insideActiveArena(pos.getX(), pos.getY(), pos.getZ());
     }
@@ -1393,7 +1410,6 @@ public class TournamentManager {
     public boolean isPvpArenaBlockChangeAllowed(ServerPlayer player, BlockPos pos) {
         if (player == null || pos == null) return true;
         if (!isPvpMode()) return true;
-        if (phase == Phase.SIGNUP) return false;
         if (phase != Phase.RUNNING) return true;
         if (!(player.level() instanceof ServerLevel level)) return true;
         if (!isPvpArenaProtectedBlock(level, pos)) return true;

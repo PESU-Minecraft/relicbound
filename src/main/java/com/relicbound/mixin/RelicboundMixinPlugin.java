@@ -182,6 +182,7 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
                 || simpleName.equals("PacketEventsModdedBlockStateMixin")
                 || simpleName.equals("GrimModdedBlockBreakGuardMixin")
                 || simpleName.equals("GrimCollisionDataOverrideMixin")
+                || simpleName.equals("GrimInsideBlockOverrideMixin")
                 || simpleName.equals("GrimBlockBreakCancelLogMixin")
                 || mixinClassName.contains("GrimPacketEvents")
                 || mixinClassName.contains("PacketEventsEncoderGuard")
@@ -191,6 +192,7 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.contains("PacketEventsModdedBlockState")
                 || mixinClassName.contains("GrimModdedBlockBreak")
                 || mixinClassName.contains("GrimCollisionDataOverride")
+                || mixinClassName.contains("GrimInsideBlockOverride")
                 || mixinClassName.contains("GrimBlockBreakCancelLog");
     }
 

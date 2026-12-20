@@ -121,6 +121,8 @@ class BloodfangMaceWeaponTest {
         assertEquals(13.0, BloodfangMaceWeapon.defaultTuning().get("vault.cooldown_seconds"), 1.0E-9);
         assertEquals(11.0, BloodfangMaceWeapon.defaultTuning().get("vault.mythic_cooldown_seconds"), 1.0E-9);
         assertEquals(6.0, BloodfangMaceWeapon.defaultTuning().get("cinder.fuse_blast_ticks"), 1.0E-9);
+        assertEquals(0.85, BloodfangMaceWeapon.defaultTuning().get("cinder.charge_gate"), 1.0E-9,
+                "Cinder must share the global near-full-charge gate, not reject full-charge hits early");
         assertEquals(0.55, BloodfangMaceWeapon.defaultTuning().get("vault.jump_forward"), 1.0E-9);
         assertEquals(0.75, BloodfangMaceWeapon.defaultTuning().get("vault.jump_up"), 1.0E-9);
         assertEquals(0.85, BloodfangMaceWeapon.defaultTuning().get("vault.mythic_jump_up"), 1.0E-9);

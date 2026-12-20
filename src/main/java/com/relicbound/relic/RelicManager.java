@@ -1294,7 +1294,7 @@ public class RelicManager {
             return RelicboundMod.DUELS.shouldPreserveRelicLoadout(player.getUUID());
         }
         if (RelicboundMod.TOURNAMENTS != null
-                && RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID())
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(player.getUUID())
                 && !RelicboundMod.TOURNAMENTS.isRelicUseAllowed()) {
             return false;
         }
@@ -1720,7 +1720,7 @@ public class RelicManager {
             // nested inside shulker boxes/bundles. Exclusive sessions use a
             // temporary/vaulted inventory whose Ender Chest sweep can pop live
             // items out of the stored survival inventory, so skip it entirely.
-            if (scanWorldContainers && !SessionLock.hasExclusiveSession(player)) {
+            if (scanWorldContainers && !SessionLock.isProtectedTemporaryInventory(player)) {
                 var ender = player.getEnderChestInventory();
                 for (int i = 0; i < ender.getContainerSize(); i++) {
                     ItemStack s = ender.getItem(i);
@@ -2591,10 +2591,9 @@ public class RelicManager {
             return !RelicboundMod.DUELS.areAllies(sp.getUUID(), other.getUUID());
         }
         if (RelicboundMod.TOURNAMENTS != null
-                && RelicboundMod.TOURNAMENTS.isActive()
-                && RelicboundMod.TOURNAMENTS.isPvpMode()
-                && RelicboundMod.TOURNAMENTS.isParticipant(sp.getUUID())
-                && RelicboundMod.TOURNAMENTS.isParticipant(other.getUUID())) {
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(sp.getUUID())
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(other.getUUID())
+                && RelicboundMod.TOURNAMENTS.isPvpMode()) {
             return RelicboundMod.DUELS == null
                     || !RelicboundMod.DUELS.areAllies(sp.getUUID(), other.getUUID());
         }
@@ -2643,7 +2642,7 @@ public class RelicManager {
         if (player == null) return false;
         if (RelicboundMod.DUELS != null && RelicboundMod.DUELS.isInMatch(player.getUUID())) return true;
         return RelicboundMod.TOURNAMENTS != null
-                && RelicboundMod.TOURNAMENTS.isParticipant(player.getUUID());
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(player.getUUID());
     }
 
     /**

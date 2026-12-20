@@ -473,6 +473,8 @@ class ServerConfigSanityTest {
                 "GrimAC verbose.print-to-console must be false");
         assertEquals("false", scalars.get("check-for-updates"),
                 "GrimAC check-for-updates must be false");
+        assertEquals("false", scalars.get("Reach.block-impossible-hits"),
+                "GrimAC Reach must not cancel valid Better Combat/modded hitbox hits");
     }
 
     @Test
@@ -566,6 +568,8 @@ class ServerConfigSanityTest {
                 "GrimAC README must not claim Misc auto-kicks at 120");
         assertTrue(readme.contains("database.enabled: false"),
                 "GrimAC README must reflect database.enabled: false");
+        assertTrue(readme.contains("Reach.block-impossible-hits: false"),
+                "GrimAC README must document that Reach does not cancel hit packets");
     }
 
     @Test

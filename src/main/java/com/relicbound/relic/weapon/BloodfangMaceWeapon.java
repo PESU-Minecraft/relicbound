@@ -100,7 +100,7 @@ public final class BloodfangMaceWeapon implements RelicWeaponHandler {
             Map.entry("cinder.base_hits", 3.0),
             Map.entry("cinder.mythic_base_hits", 2.0),
             Map.entry("cinder.fuse_blast_ticks", 6.0),
-            Map.entry("cinder.charge_gate", 0.95),
+            Map.entry("cinder.charge_gate", 0.85),
             Map.entry("cinder.detonation_icd_millis", 1200.0),
             Map.entry("cinder.radius", 2.8),
             Map.entry("cinder.mythic_radius", 3.2),

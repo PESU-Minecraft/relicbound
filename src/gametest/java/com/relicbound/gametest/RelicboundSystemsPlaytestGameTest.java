@@ -410,6 +410,31 @@ public class RelicboundSystemsPlaytestGameTest {
                     "builder A must join the Build tournament");
             helper.assertTrue(RelicboundMod.TOURNAMENTS.join(f.server, builderB.player),
                     "builder B must join the Build tournament");
+
+            int buildY = RelicboundMod.CONFIG.arenaY + 1;
+            int spacing = Math.max(16, RelicboundMod.CONFIG.buildPlotSpacing);
+            BlockPos aPlot = new BlockPos(RelicboundMod.CONFIG.arenaX, buildY,
+                    RelicboundMod.CONFIG.arenaZ);
+            BlockPos bPlot = new BlockPos(RelicboundMod.CONFIG.arenaX + spacing, buildY,
+                    RelicboundMod.CONFIG.arenaZ);
+
+            // Signup is still normal survival: no temporary inventory, action,
+            // progression or block-edit lock before the match actually starts.
+            helper.assertFalse(SessionLock.isProtectedTemporaryInventory(builderA.player),
+                    "Build signup must not use a temporary inventory");
+            helper.assertFalse(ProgressionGuard.shouldSuppressProgression(builderA.player),
+                    "Build signup must not suppress normal progression");
+            helper.assertFalse(ProgressionGuard.isDropLocked(builderA.player),
+                    "Build signup must allow normal item drops");
+            helper.assertTrue(RelicboundMod.TOURNAMENTS.isParticipant(builderA.player.getUUID()),
+                    "builder A is registered for signup");
+            helper.assertFalse(RelicboundMod.TOURNAMENTS.isInLiveTournament(builderA.player.getUUID()),
+                    "signup is not a live tournament match");
+            helper.assertTrue(RelicboundMod.TOURNAMENTS.canModifyBlock(builderA.player, aPlot),
+                    "signup players must be able to edit blocks at the prebuilt plots");
+            helper.assertTrue(RelicboundMod.TOURNAMENTS.canModifyBlock(builderA.player, bPlot),
+                    "signup players must be able to edit blocks anywhere");
+
             helper.assertTrue(RelicboundMod.TOURNAMENTS.skipSignup(f.server),
                     "skipping signup must start the Build match");
             helper.assertTrue(SessionLock.hasExclusiveSession(builderA.player),
@@ -424,12 +449,6 @@ public class RelicboundSystemsPlaytestGameTest {
             helper.assertTrue(ProgressionGuard.isDropLocked(builderA.player),
                     "Build Challenge participants must not drop plot items");
 
-            int buildY = RelicboundMod.CONFIG.arenaY + 1;
-            int spacing = Math.max(16, RelicboundMod.CONFIG.buildPlotSpacing);
-            BlockPos aPlot = new BlockPos(RelicboundMod.CONFIG.arenaX, buildY,
-                    RelicboundMod.CONFIG.arenaZ);
-            BlockPos bPlot = new BlockPos(RelicboundMod.CONFIG.arenaX + spacing, buildY,
-                    RelicboundMod.CONFIG.arenaZ);
             helper.assertTrue(RelicboundMod.TOURNAMENTS.canModifyBlock(builderA.player, aPlot),
                     "a builder must be allowed to edit their own plot");
             helper.assertFalse(RelicboundMod.TOURNAMENTS.canModifyBlock(builderA.player, bPlot),

@@ -2,7 +2,9 @@ package com.relicbound.compat;
 
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -29,6 +31,18 @@ class GrimModdedBlockProxyTest {
         assertFalse(GrimModdedBlockProxy.isModdedBlockBreak(null));
         assertFalse(GrimModdedBlockProxy.isModdedProxy(null));
         assertFalse(GrimModdedBlockProxy.isModdedProxy(new Object()));
+    }
+
+    @Test
+    void insideEffectHelpersFailClosedForUnknownStates() {
+        assertNull(GrimModdedBlockProxy.insideEffectForProxy(null));
+        assertNull(GrimModdedBlockProxy.insideEffectForProxy(new Object()));
+        assertDoesNotThrow(() -> GrimModdedBlockProxy.multiplyVelocity(
+                null, new double[]{0.8, 1.0, 0.8}));
+        assertDoesNotThrow(() -> GrimModdedBlockProxy.multiplyVelocity(
+                new Object(), new double[]{0.8, 1.0, 0.8}));
+        assertDoesNotThrow(() -> GrimModdedBlockProxy.applyCustomStuckSpeed(
+                new Object(), new double[]{0.75, 0.5, 0.75}));
     }
 
     @Test

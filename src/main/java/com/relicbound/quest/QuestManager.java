@@ -1111,7 +1111,7 @@ public class QuestManager {
         if (p == null || ProgressionGuard.shouldSuppressProgression(p)) return;
         // Tournament participants keep their loadout via the tournament vault.
         if (RelicboundMod.TOURNAMENTS != null
-                && RelicboundMod.TOURNAMENTS.isParticipant(p.getUUID())) return;
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(p.getUUID())) return;
         if (p.level().getGameRules().get(GameRules.KEEP_INVENTORY)) return;
         // Remove every Scepter copy anywhere the grave could reach: direct
         // slots, cursor, worn backpack, and nested shulker/bundle/backpack
@@ -1292,7 +1292,8 @@ public class QuestManager {
                     .withStyle(ChatFormatting.YELLOW), false);
             return false;
         }
-        if (RelicboundMod.TOURNAMENTS != null && RelicboundMod.TOURNAMENTS.isParticipant(p.getUUID())) {
+        if (RelicboundMod.TOURNAMENTS != null
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(p.getUUID())) {
             p.sendSystemMessage(Component.literal("Finish the tournament before claiming quest rewards!")
                     .withStyle(ChatFormatting.YELLOW), false);
             return false;

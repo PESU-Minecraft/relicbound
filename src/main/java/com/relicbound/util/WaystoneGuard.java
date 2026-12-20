@@ -145,7 +145,7 @@ public final class WaystoneGuard {
         if (events == null) return null;
         if (events.isBountyActive()) return "Bounty Hunt";
         if (RelicboundMod.TOURNAMENTS != null
-                && RelicboundMod.TOURNAMENTS.isParticipant(uuid)) {
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(uuid)) {
             return "Tournament";
         }
         if (events.getActiveEvent() != EventManager.EventKind.NONE) {

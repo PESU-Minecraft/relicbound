@@ -38,8 +38,7 @@ public class KitEditItemPickupMixin {
                 && ((RelicboundMod.DUELS != null
                         && RelicboundMod.DUELS.isPickupLocked(serverPlayer))
                     || (RelicboundMod.TOURNAMENTS != null
-                        && RelicboundMod.TOURNAMENTS.isBuildBlockProtectionActive()
-                        && RelicboundMod.TOURNAMENTS.isParticipant(serverPlayer.getUUID()))
+                        && RelicboundMod.TOURNAMENTS.isInLiveBuildChallenge(serverPlayer.getUUID()))
                     || ProgressionGuard.isInTestRange(serverPlayer.getUUID()))) {
             callbackInfo.cancel();
         }

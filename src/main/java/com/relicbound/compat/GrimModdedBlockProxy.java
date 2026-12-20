@@ -3,6 +3,8 @@ package com.relicbound.compat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -10,6 +12,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.lang.reflect.Constructor;
@@ -56,8 +59,103 @@ public final class GrimModdedBlockProxy {
             new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Object, Object> AIR_PROXIES =
             new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Integer, Object> EXACT_COLLISION_BOXES =
+    private record ExactCollisionTemplate(Object box, boolean usesOffset, BlockState state) {
+    }
+
+    private static final ConcurrentHashMap<Integer, ExactCollisionTemplate> EXACT_COLLISION_BOXES =
             new ConcurrentHashMap<>();
+    /** Modded states whose block.entityInside applies a custom velocity effect. */
+    private static final ConcurrentHashMap<Integer, InsideEffect> MODDED_INSIDE_EFFECTS =
+            new ConcurrentHashMap<>();
+    private static volatile Field grimStuckSpeedField;
+    private static volatile Constructor<?> indexedVectorCtor;
+    private static volatile boolean stuckSpeedBridgeResolved;
+    private static volatile Method vectorGetX;
+    private static volatile Method vectorGetY;
+    private static volatile Method vectorGetZ;
+    private static volatile Method vectorSetX;
+    private static volatile Method vectorSetY;
+    private static volatile Method vectorSetZ;
+
+    /** Empty-collision water source state (StateType SEAGRASS is a water source). */
+    private static final ModdedBlockShapeCatalog.ProxySpec WATER_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("SEAGRASS", List.of(),
+                    "minecraft:seagrass", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec LAVA_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("LAVA", List.of(),
+                    "minecraft:lava", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec BUBBLE_COLUMN_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("BUBBLE_COLUMN", List.of(),
+                    "minecraft:bubble_column", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec CLIMBABLE_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("LADDER", List.of(),
+                    "minecraft:ladder[facing=north,waterlogged=false]", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec CLIMBABLE_WATER_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("LADDER",
+                    List.of(new ModdedBlockShapeCatalog.ProxyProperty(
+                            "setWaterlogged", ModdedBlockShapeCatalog.PropertyKind.BOOL,
+                            null, "true")),
+                    "minecraft:ladder[facing=north,waterlogged=true]", 0);
+    /** VINE is both in minecraft:climbable and minecraft:can_glide_through. */
+    private static final ModdedBlockShapeCatalog.ProxySpec CLIMBABLE_GLIDE_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("VINE", List.of(),
+                    "minecraft:vine", 0);
+    /** Leaves StateType prevents Grim treating modded leaves as suffocating blocks. */
+    private static final ModdedBlockShapeCatalog.ProxySpec LEAVES_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("OAK_LEAVES", List.of(),
+                    "minecraft:oak_leaves[waterlogged=false]", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec LEAVES_WATER_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("OAK_LEAVES",
+                    List.of(new ModdedBlockShapeCatalog.ProxyProperty(
+                            "setWaterlogged", ModdedBlockShapeCatalog.PropertyKind.BOOL,
+                            null, "true")),
+                    "minecraft:oak_leaves[waterlogged=true]", 0);
+    /** Non-air empty proxy so Grim visits entityInside effects for empty plants. */
+    private static final ModdedBlockShapeCatalog.ProxySpec SLOW_PLANT_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("SHORT_GRASS", List.of(),
+                    "minecraft:short_grass", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec STUCK_PLANT_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("SWEET_BERRY_BUSH", List.of(),
+                    "minecraft:sweet_berry_bush", 0);
+    /** Vanilla movement-physics donors for modded friction/bounce overrides. */
+    private static final ModdedBlockShapeCatalog.ProxySpec ICE_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("ICE", List.of(),
+                    "minecraft:ice", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec BLUE_ICE_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("BLUE_ICE", List.of(),
+                    "minecraft:blue_ice", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec SLIME_BLOCK_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("SLIME_BLOCK", List.of(),
+                    "minecraft:slime_block", 0);
+    private static final ModdedBlockShapeCatalog.ProxySpec BED_BOUNCE_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("WHITE_BED", List.of(),
+                    "minecraft:white_bed", 0);
+    /** HONEY_BLOCK is Grim's 0.4x speed-factor donor for modern clients. */
+    private static final ModdedBlockShapeCatalog.ProxySpec HONEY_BLOCK_PROXY =
+            new ModdedBlockShapeCatalog.ProxySpec("HONEY_BLOCK", List.of(),
+                    "minecraft:honey_block", 0);
+
+    /**
+     * Modded blocks whose entityInside modifies movement. {@code stuck=true}
+     * mirrors makeStuckInBlock (cobweb-style); {@code stuck=false} mirrors
+     * setDeltaMovement(delta.multiply(...)) and is applied to Grim's velocity
+     * after movement, matching vanilla's post-move block effects.
+     */
+    public record InsideEffect(double[] speed, boolean stuck) {
+    }
+
+    private static final java.util.Map<String, InsideEffect> BLOCK_INSIDE_EFFECTS = java.util.Map.of(
+            "biomesoplenty:high_grass_plant", new InsideEffect(new double[]{0.8, 1.0, 0.8}, false),
+            "biomesoplenty:stringy_cobweb", new InsideEffect(new double[]{0.75, 1.0, 0.75}, false),
+            "biomesoplenty:webbing", new InsideEffect(new double[]{0.625, 0.75, 0.625}, false),
+            "biomesoplenty:hanging_cobweb", new InsideEffect(new double[]{0.75, 0.5, 0.75}, true),
+            "biomesoplenty:hanging_cobweb_strand", new InsideEffect(new double[]{0.75, 0.5, 0.75}, true)
+    );
+
+    /** Modded bubble-column clones (entityInside mirrors vanilla bubble columns). */
+    private static final java.util.Set<String> BUBBLE_COLUMN_BLOCKS = java.util.Set.of(
+            "betterend:vent_bubble_column"
+    );
     private static final Set<Object> MARKED_MODDED_BREAKS =
             Collections.newSetFromMap(new WeakHashMap<>());
 
@@ -133,9 +231,14 @@ public final class GrimModdedBlockProxy {
         }
         if (decision.kind == DecisionKind.VANILLA) return mapped;
 
-        Object prototype = decision.kind == DecisionKind.EMPTY
-                ? airProxy(clientVersion, mapped)
-                : proxyPrototype(clientVersion, decision.spec);
+        Object prototype;
+        if (decision.kind == DecisionKind.EMPTY) {
+            prototype = decision.spec == null
+                    ? airProxy(clientVersion, mapped)
+                    : proxyPrototype(clientVersion, decision.spec);
+        } else {
+            prototype = proxyPrototype(clientVersion, decision.spec);
+        }
         if (prototype == null) return mapped;
 
         // Always clone: PacketEvents callers must never receive or mutate a
@@ -177,16 +280,29 @@ public final class GrimModdedBlockProxy {
         if (state == null || !isModdedProxy(state)) return null;
         int sourceId = getProxySourceGlobalId(state);
         if (sourceId <= 0) return null;
-        Object template = EXACT_COLLISION_BOXES.get(sourceId);
+        ExactCollisionTemplate template = EXACT_COLLISION_BOXES.get(sourceId);
         if (template == null) return null;
         Method copy = collisionBoxCopy;
         Method offset = collisionBoxOffset;
         if (copy == null || offset == null) return null;
         try {
-            Object box = copy.invoke(template);
+            Object box = copy.invoke(template.box());
             if (box == null) return null;
-            if (x != 0 || y != 0 || z != 0) {
-                offset.invoke(box, (double) x, (double) y, (double) z);
+            double dx = x;
+            double dy = y;
+            double dz = z;
+            if (template.usesOffset()) {
+                // Some modded plants (for example BetterNether barrel cactus)
+                // include the state's position-seeded horizontal offset in
+                // their collision shape. The stored template is normalised to
+                // local block coordinates, so add the actual block offset here.
+                Vec3 offsetAt = template.state().getOffset(new BlockPos(x, y, z));
+                dx += offsetAt.x;
+                dy += offsetAt.y;
+                dz += offsetAt.z;
+            }
+            if (dx != 0.0 || dy != 0.0 || dz != 0.0) {
+                offset.invoke(box, dx, dy, dz);
             }
             return box;
         } catch (Throwable ignored) {
@@ -274,15 +390,110 @@ public final class GrimModdedBlockProxy {
         }
     }
 
-    private static void registerExactCollisionShape(int globalId, VoxelShape shape) {
-        if (globalId <= 0 || shape == null || shape.isEmpty()) return;
+    private static void registerEmptyExactCollisionShape(int globalId, BlockState state) {
+        if (globalId <= 0 || state == null || !resolveCollisionBridge()) return;
+        try {
+            Object empty = complexCollisionBoxCtor.newInstance(0);
+            EXACT_COLLISION_BOXES.put(globalId, new ExactCollisionTemplate(empty, false, state));
+        } catch (Throwable ignored) {
+            // Keep the vanilla empty collision fallback if the bridge is unavailable.
+        }
+    }
+
+    /** Returns the custom inside-block effect for a marked proxy, or null. */
+    public static InsideEffect insideEffectForProxy(Object state) {
+        if (state == null || !isModdedProxy(state)) return null;
+        int sourceId = getProxySourceGlobalId(state);
+        if (sourceId <= 0) return null;
+        return MODDED_INSIDE_EFFECTS.get(sourceId);
+    }
+
+    /** Multiplies a Grim velocity vector in-place for setDeltaMovement-style effects. */
+    public static void multiplyVelocity(Object velocity, double[] speed) {
+        if (velocity == null || speed == null || speed.length != 3) return;
+        if (!resolveVectorBridge(velocity.getClass())) return;
+        try {
+            double x = (Double) vectorGetX.invoke(velocity);
+            double y = (Double) vectorGetY.invoke(velocity);
+            double z = (Double) vectorGetZ.invoke(velocity);
+            vectorSetX.invoke(velocity, x * speed[0]);
+            vectorSetY.invoke(velocity, y * speed[1]);
+            vectorSetZ.invoke(velocity, z * speed[2]);
+        } catch (Throwable ignored) {
+            // Prediction simply keeps vanilla behavior if Grim shape changes.
+        }
+    }
+
+    private static boolean resolveVectorBridge(Class<?> velocityClass) {
+        Method getX = vectorGetX;
+        if (getX != null && getX.getDeclaringClass() == velocityClass) return true;
+        synchronized (GrimModdedBlockProxy.class) {
+            if (vectorGetX != null && vectorGetX.getDeclaringClass() == velocityClass) return true;
+            try {
+                vectorGetX = velocityClass.getMethod("getX");
+                vectorGetY = velocityClass.getMethod("getY");
+                vectorGetZ = velocityClass.getMethod("getZ");
+                vectorSetX = velocityClass.getMethod("setX", double.class);
+                vectorSetY = velocityClass.getMethod("setY", double.class);
+                vectorSetZ = velocityClass.getMethod("setZ", double.class);
+            } catch (Throwable ignored) {
+                vectorGetX = null;
+                vectorGetY = null;
+                vectorGetZ = null;
+                vectorSetX = null;
+                vectorSetY = null;
+                vectorSetZ = null;
+            }
+        }
+        return vectorGetX != null;
+    }
+
+    /** Applies a modded entityInside slowdown to GrimAC's stuck-speed prediction field. */
+    public static void applyCustomStuckSpeed(Object grimPlayer, double[] speed) {
+        if (grimPlayer == null || speed == null || speed.length != 3) return;
+        if (!resolveStuckSpeedBridge()) return;
+        try {
+            // Grim indexes stuck-speed states by bit; use the sweet-berry slot
+            // because every slowdown proxy is represented by that state type.
+            Object stuck = indexedVectorCtor.newInstance("relicbound_modded_slow", 4,
+                    speed[0], speed[1], speed[2]);
+            grimStuckSpeedField.set(grimPlayer, stuck);
+        } catch (Throwable ignored) {
+            // Prediction simply keeps vanilla behavior if Grim shape changes.
+        }
+    }
+
+    private static boolean resolveStuckSpeedBridge() {
+        if (stuckSpeedBridgeResolved) return true;
+        synchronized (GrimModdedBlockProxy.class) {
+            if (stuckSpeedBridgeResolved) return true;
+            try {
+                Class<?> grimPlayer = Class.forName("ac.grim.grimac.player.GrimPlayer");
+                Field field = grimPlayer.getField("stuckSpeedMultiplier");
+                field.setAccessible(true);
+                Class<?> indexed = Class.forName("ac.grim.grimac.utils.data.IndexedVector3d");
+                Constructor<?> ctor = indexed.getConstructor(
+                        String.class, int.class, double.class, double.class, double.class);
+                grimStuckSpeedField = field;
+                indexedVectorCtor = ctor;
+                stuckSpeedBridgeResolved = true;
+            } catch (Throwable ignored) {
+                grimStuckSpeedField = null;
+                indexedVectorCtor = null;
+            }
+        }
+        return stuckSpeedBridgeResolved;
+    }
+
+    private static void registerExactCollisionShape(int globalId, List<AABB> boxes,
+                                                      boolean usesOffset, BlockState state) {
+        if (globalId <= 0 || boxes == null || boxes.isEmpty()) return;
         if (!resolveCollisionBridge()) return;
         try {
-            List<AABB> aabbs = shape.toAabbs();
-            if (aabbs.isEmpty()) return;
-            List<AABB> valid = new ArrayList<>(aabbs.size());
-            for (AABB box : aabbs) {
-                if (!Double.isFinite(box.minX) || !Double.isFinite(box.minY) || !Double.isFinite(box.minZ)
+            List<AABB> valid = new ArrayList<>(boxes.size());
+            for (AABB box : boxes) {
+                if (box == null
+                        || !Double.isFinite(box.minX) || !Double.isFinite(box.minY) || !Double.isFinite(box.minZ)
                         || !Double.isFinite(box.maxX) || !Double.isFinite(box.maxY) || !Double.isFinite(box.maxZ)
                         || box.maxX <= box.minX || box.maxY <= box.minY || box.maxZ <= box.minZ) {
                     return;
@@ -303,10 +514,49 @@ public final class GrimModdedBlockProxy {
                 }
                 template = valid.size() > 15 ? safeComplexBox(complex) : complex;
             }
-            if (template != null) EXACT_COLLISION_BOXES.put(globalId, template);
+            if (template != null) {
+                EXACT_COLLISION_BOXES.put(globalId,
+                        new ExactCollisionTemplate(template, usesOffset, state));
+            }
         } catch (Throwable ignored) {
             // Keep the approximate proxy collision if exact boxes cannot be built.
         }
+    }
+
+    private static List<AABB> translatedBoxes(List<AABB> boxes, Vec3 shift) {
+        List<AABB> out = new ArrayList<>(boxes.size());
+        for (AABB box : boxes) {
+            out.add(new AABB(box.minX - shift.x, box.minY - shift.y, box.minZ - shift.z,
+                    box.maxX - shift.x, box.maxY - shift.y, box.maxZ - shift.z));
+        }
+        out.sort((a, b) -> {
+            int cmp = Double.compare(a.minX, b.minX);
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(a.minY, b.minY);
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(a.minZ, b.minZ);
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(a.maxX, b.maxX);
+            if (cmp != 0) return cmp;
+            cmp = Double.compare(a.maxY, b.maxY);
+            if (cmp != 0) return cmp;
+            return Double.compare(a.maxZ, b.maxZ);
+        });
+        return out;
+    }
+
+    private static boolean sameBoxes(List<AABB> a, List<AABB> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            AABB x = a.get(i);
+            AABB y = b.get(i);
+            if (Math.abs(x.minX - y.minX) > 1e-6 || Math.abs(x.minY - y.minY) > 1e-6
+                    || Math.abs(x.minZ - y.minZ) > 1e-6 || Math.abs(x.maxX - y.maxX) > 1e-6
+                    || Math.abs(x.maxY - y.maxY) > 1e-6 || Math.abs(x.maxZ - y.maxZ) > 1e-6) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean resolveCollisionBridge() {
@@ -500,17 +750,160 @@ public final class GrimModdedBlockProxy {
                 return new ProxyDecision(DecisionKind.DYNAMIC,
                         ModdedBlockShapeCatalog.FULL_CUBE, 1.0);
             }
-            if (!shouldProxyModdedBlock(true, shape == null || shape.isEmpty())) {
-                return new ProxyDecision(DecisionKind.EMPTY, null, 0.0);
+            Identifier blockId = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            String idString = blockId == null ? "" : blockId.toString();
+            InsideEffect insideEffect = BLOCK_INSIDE_EFFECTS.get(idString);
+            int globalId = Block.getId(state);
+            if (insideEffect != null) {
+                MODDED_INSIDE_EFFECTS.put(globalId, insideEffect);
             }
-            registerExactCollisionShape(Block.getId(state), shape);
+            boolean waterFluid = false;
+            boolean lavaFluid = false;
+            try {
+                FluidState fluidState = state.getFluidState();
+                if (fluidState != null && !fluidState.isEmpty()) {
+                    waterFluid = fluidState.is(FluidTags.WATER);
+                    lavaFluid = fluidState.is(FluidTags.LAVA);
+                }
+            } catch (Throwable ignored) {
+                // Treat unknown fluid lookup as non-liquid; collision still applies.
+            }
+            boolean bubbleColumn = BUBBLE_COLUMN_BLOCKS.contains(idString);
+            boolean climbable = false;
+            boolean canGlideThrough = false;
+            boolean leaves = false;
+            try {
+                climbable = state.is(BlockTags.CLIMBABLE);
+                canGlideThrough = climbable && state.is(BlockTags.CAN_GLIDE_THROUGH);
+                leaves = state.is(BlockTags.LEAVES);
+            } catch (Throwable ignored) {
+                // Tags may be unbound in isolated unit tests; fall back to shape proxy.
+            }
+            ModdedBlockShapeCatalog.ProxySpec physicsSpec = null;
+            try {
+                float friction = state.getBlock().getFriction();
+                float speedFactor = state.getBlock().getSpeedFactor();
+                float bounce = state.getBlock().getBounceRestitution();
+                if (friction >= 0.985f) {
+                    physicsSpec = BLUE_ICE_PROXY;
+                } else if (friction >= 0.97f) {
+                    physicsSpec = ICE_PROXY;
+                } else if (bounce >= 0.9f) {
+                    physicsSpec = SLIME_BLOCK_PROXY;
+                } else if (bounce > 0.1f) {
+                    physicsSpec = BED_BOUNCE_PROXY;
+                } else if (Math.abs(speedFactor - 1.0f) > 1e-4f && speedFactor <= 0.5f) {
+                    physicsSpec = HONEY_BLOCK_PROXY;
+                }
+            } catch (Throwable ignored) {
+                // Fall through to tag/shape-based proxy selection.
+            }
+            ModdedBlockShapeCatalog.ProxySpec special = null;
+            if (bubbleColumn) {
+                special = BUBBLE_COLUMN_PROXY;
+            } else if (climbable) {
+                if (waterFluid) {
+                    special = CLIMBABLE_WATER_PROXY;
+                } else {
+                    special = canGlideThrough ? CLIMBABLE_GLIDE_PROXY : CLIMBABLE_PROXY;
+                }
+            } else if (physicsSpec != null) {
+                special = physicsSpec;
+            } else if (leaves) {
+                special = waterFluid ? LEAVES_WATER_PROXY : LEAVES_PROXY;
+            } else if (waterFluid) {
+                special = WATER_PROXY;
+            } else if (lavaFluid) {
+                special = LAVA_PROXY;
+            } else if (insideEffect != null) {
+                special = insideEffect.stuck() ? STUCK_PLANT_PROXY : SLOW_PLANT_PROXY;
+            }
+            if (!shouldProxyModdedBlock(true, shape == null || shape.isEmpty())) {
+                if (special == null) {
+                    return new ProxyDecision(DecisionKind.EMPTY, null, 0.0);
+                }
+                registerEmptyExactCollisionShape(globalId, state);
+                return new ProxyDecision(DecisionKind.EMPTY, special, 0.0);
+            }
+            List<AABB> boxes = shape.toAabbs();
+            List<AABB> exactBoxes = boxes;
+            boolean usesOffset = false;
+            boolean positionDependent = false;
+            // Detect collision shapes that change with the block position.
+            // Vanilla/modded offsetType plants (e.g. BetterNether barrel
+            // cactus) move their collision box by a position-seeded offset;
+            // others can implement a fully dynamic shape. Probe a handful of
+            // positions with differing seeds without touching world state.
+            BlockPos[] probePositions = {
+                    new BlockPos(1, 0, 1),
+                    new BlockPos(2, 3, 5),
+                    new BlockPos(-7, 4, 11),
+                    new BlockPos(19, -5, 37)
+            };
+            boolean hasOffset = false;
+            Vec3 zeroOffset = Vec3.ZERO;
+            try {
+                hasOffset = state.hasOffsetFunction();
+                if (hasOffset) zeroOffset = state.getOffset(BlockPos.ZERO);
+            } catch (Throwable ignored) {
+                hasOffset = false;
+                zeroOffset = Vec3.ZERO;
+            }
+            List<AABB> normalisedAtZero = translatedBoxes(boxes, zeroOffset);
+            boolean sawDifferentShape = false;
+            for (BlockPos probePos : probePositions) {
+                probe.dynamic = false;
+                VoxelShape other;
+                try {
+                    other = state.getCollisionShape(probe, probePos);
+                } catch (Throwable ignored) {
+                    return new ProxyDecision(DecisionKind.DYNAMIC,
+                            special != null ? special : ModdedBlockShapeCatalog.FULL_CUBE, 1.0);
+                }
+                if (probe.dynamic) {
+                    return new ProxyDecision(DecisionKind.DYNAMIC,
+                            special != null ? special : ModdedBlockShapeCatalog.FULL_CUBE, 1.0);
+                }
+                List<AABB> otherBoxes = other == null ? List.of() : other.toAabbs();
+                if (sameBoxes(translatedBoxes(boxes, Vec3.ZERO),
+                        translatedBoxes(otherBoxes, Vec3.ZERO))) {
+                    continue;
+                }
+                sawDifferentShape = true;
+                if (hasOffset) {
+                    Vec3 offsetAt = state.getOffset(probePos);
+                    if (sameBoxes(normalisedAtZero, translatedBoxes(otherBoxes, offsetAt))) {
+                        usesOffset = true;
+                        exactBoxes = normalisedAtZero;
+                        continue;
+                    }
+                }
+                // Shape varies by position without matching the offset
+                // function; cannot use a single static exact template.
+                positionDependent = true;
+                break;
+            }
+            if (positionDependent) {
+                return new ProxyDecision(DecisionKind.DYNAMIC,
+                        special != null ? special : ModdedBlockShapeCatalog.FULL_CUBE, 1.0);
+            }
+            if (sawDifferentShape && !usesOffset) {
+                // Should be unreachable because static shapes matched above,
+                // but keep the safe fallback if a shape changed in a way not
+                // explained by the offset function.
+                return new ProxyDecision(DecisionKind.DYNAMIC,
+                        special != null ? special : ModdedBlockShapeCatalog.FULL_CUBE, 1.0);
+            }
+            registerExactCollisionShape(globalId, exactBoxes, usesOffset, state);
             ModdedBlockShapeCatalog.Match match = ModdedBlockShapeCatalog.find(shape);
             DecisionKind kind = switch (match.kind()) {
                 case EXACT -> DecisionKind.EXACT;
                 case NEAREST -> DecisionKind.NEAREST;
                 case FALLBACK_FULL -> DecisionKind.FALLBACK_FULL;
             };
-            return new ProxyDecision(kind, match.spec(), match.mismatch());
+            ModdedBlockShapeCatalog.ProxySpec chosen = special != null ? special : match.spec();
+            double mismatch = special != null ? 0.0 : match.mismatch();
+            return new ProxyDecision(kind, chosen, mismatch);
         } catch (Throwable ignored) {
             return new ProxyDecision(DecisionKind.FALLBACK_FULL,
                     ModdedBlockShapeCatalog.FULL_CUBE, 1.0);

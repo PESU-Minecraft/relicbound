@@ -326,7 +326,7 @@ public class RelicboundMod implements ModInitializer {
             java.util.UUID id = sp.getUUID();
             boolean testRange = TEST_RANGE.isInTestRange(sp);
             boolean preview = TOURNAMENTS.isPreviewing(id);
-            boolean tourney = TOURNAMENTS.isParticipant(id);
+            boolean tourney = TOURNAMENTS.isInLiveTournament(id);
             boolean duel = DUELS.isInActiveDuelOrEdit(id);
             if (!(testRange || preview || tourney || duel)) return InteractionResult.PASS;
             String prefix = testRange ? "[Test Range] "
@@ -431,7 +431,7 @@ public class RelicboundMod implements ModInitializer {
             // into a second inventory for session gear.
             if (player instanceof ServerPlayer sp
                     && isTravelersBackpackItem(sp.getItemInHand(hand))
-                    && (TOURNAMENTS.isParticipant(sp.getUUID())
+                    && (TOURNAMENTS.isInLiveTournament(sp.getUUID())
                         || TOURNAMENTS.isPreviewing(sp.getUUID())
                         || TEST_RANGE.isInTestRange(sp)
                         || DUELS.isInActiveDuelOrEdit(sp.getUUID()))) {
@@ -505,7 +505,7 @@ public class RelicboundMod implements ModInitializer {
 
             if ((isTravelersBackpackItem(held) || isTravelersBackpackBlock(clickedState))
                     && (DUELS.isInActiveDuelOrEdit(sp.getUUID())
-                        || TOURNAMENTS.isParticipant(sp.getUUID())
+                        || TOURNAMENTS.isInLiveTournament(sp.getUUID())
                         || TOURNAMENTS.isPreviewing(sp.getUUID())
                         || TEST_RANGE.isInTestRange(sp))) {
                 sp.sendSystemMessage(net.minecraft.network.chat.Component.literal(

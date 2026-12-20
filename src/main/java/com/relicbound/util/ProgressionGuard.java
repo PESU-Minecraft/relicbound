@@ -130,8 +130,7 @@ public final class ProgressionGuard {
     public static boolean isInBuildChallenge(UUID id) {
         return id != null
                 && RelicboundMod.TOURNAMENTS != null
-                && RelicboundMod.TOURNAMENTS.isBuildBlockProtectionActive()
-                && RelicboundMod.TOURNAMENTS.isParticipant(id);
+                && RelicboundMod.TOURNAMENTS.isInLiveBuildChallenge(id);
     }
 
     public static boolean isParkourDimension(Identifier dimensionId) {
@@ -162,7 +161,7 @@ public final class ProgressionGuard {
             inMatch = RelicboundMod.DUELS.isInMatch(id);
         }
         boolean tournamentParticipant = RelicboundMod.TOURNAMENTS != null
-                && RelicboundMod.TOURNAMENTS.isParticipant(id);
+                && RelicboundMod.TOURNAMENTS.isInLiveTournament(id);
         ResourceKey<Level> dimension = player.level() == null
                 ? null : player.level().dimension();
         boolean inParkour = dimension != null

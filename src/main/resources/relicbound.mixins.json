@@ -50,6 +50,7 @@
     "PacketEventsModdedBlockStateMixin",
     "GrimModdedBlockBreakGuardMixin",
     "GrimCollisionDataOverrideMixin",
+    "GrimInsideBlockOverrideMixin",
     "GrimBlockBreakCancelLogMixin",
     "ServerBlockBreakDiagMixin"
   ],

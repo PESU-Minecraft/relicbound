@@ -578,6 +578,26 @@ public class WeaponEcosystemPlaytestGameTest {
             f.remove(b);
             f.remove(v);
 
+            // A third hit landing at 14/16 charge (90.6%) still primes Cinder:
+            // Better Combat allows early swings and 1-tick network jitter makes
+            // 0.95 stricter than the shared 0.85 melee passive gate.
+            Bot nearCharge = f.botWithRelic("bfnc", RelicType.BLOODFANG_MACE, false);
+            Zombie nz = f.zombie(p.add(2.0, 0, 0), 100f, 100f, 0f);
+            f.place(nearCharge, p.add(0, 0, 2.0), 0f, 0f);
+            meleeHit(f, nearCharge, nz);
+            helper.assertTrue(nearCharge.chatContains("Cinder 1/3"), "near-charge case must start at Cinder 1/3");
+            sleepMillis(430);
+            f.advance(9);
+            meleeHit(f, nearCharge, nz);
+            helper.assertTrue(nearCharge.chatContains("Cinder 2/3"), "near-charge case must reach Cinder 2/3");
+            sleepMillis(430);
+            f.advance(9);
+            meleeHitAtCharge(f, nearCharge, nz, 14);
+            helper.assertTrue(nearCharge.chatContains("Cinder primed"),
+                    "14/16-charge third hit must still prime Cinder instead of being dropped by a stricter gate");
+            nz.discard();
+            f.remove(nearCharge);
+
             // Mythic Cinder uses the same 3-hit threshold as base and blasts for 4.5.
             Bot ma = f.botWithRelic("bfmy", RelicType.BLOODFANG_MACE, true);
             Zombie mz = f.zombie(p.add(0, 0, 2.0), 100f, 100f, 0f);
@@ -1910,9 +1930,18 @@ public class WeaponEcosystemPlaytestGameTest {
     }
 
     private static void meleeHit(Fixture f, Bot bot, LivingEntity target) {
+        bot.player.fillAttack();
+        meleeHitPrepared(f, bot, target);
+    }
+
+    private static void meleeHitAtCharge(Fixture f, Bot bot, LivingEntity target, int chargeTicks) {
+        bot.player.setAttackCharge(chargeTicks);
+        meleeHitPrepared(f, bot, target);
+    }
+
+    private static void meleeHitPrepared(Fixture f, Bot bot, LivingEntity target) {
         target.invulnerableTime = 0;
         f.resetCombatFeedback();
-        bot.player.fillAttack();
         RelicboundMod.RELICS.onAttackEntity(bot.player, f.level,
                 InteractionHand.MAIN_HAND, target);
         // Drive ONE real PLAYER_ATTACK hurtServer packet. LokaDamageMixin folds
@@ -2274,6 +2303,10 @@ public class WeaponEcosystemPlaytestGameTest {
 
         void fillAttack() {
             this.attackStrengthTicker = 200;
+        }
+
+        void setAttackCharge(int ticks) {
+            this.attackStrengthTicker = ticks;
         }
 
         void zeroCharge() {

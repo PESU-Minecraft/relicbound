@@ -130,6 +130,10 @@ Day-1 policy in that file:
 * **Alert thresholds by group:** `Simulation` `15:15`, `Knockback` `10:10`, `Post`
   `20:20`, `BadPackets` `10:10`, `Reach` `5:5`, `Hitboxes` `10:5`, `Misc` `15:10`,
   `Combat` `20:20`, `Autoclicker` `20:20`.
+* **Reach never cancels hits.** `config.yml` sets `Reach.block-impossible-hits: false`
+  so Better Combat arc/reach swings, knockback movement and modded mobile hitboxes are
+  still checked and alerted but never silently dropped. `Reach` and `Hitboxes` remain
+  alert/log-only; vanilla and Better Combat attack handling stay authoritative.
 * **Setbacks stay in `config.yml`.** Grim's automatic movement setback is controlled by
   `Simulation.setback-violation-threshold`, `max-advantage` and `max-ceiling`; this file
   does not and cannot change those values. Leave them at the conservative defaults for
