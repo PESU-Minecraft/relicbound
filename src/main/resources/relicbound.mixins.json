@@ -49,6 +49,7 @@
     "TravelersBackpackOcelotPerfMixin",
     "PacketEventsModdedBlockStateMixin",
     "GrimModdedBlockBreakGuardMixin",
+    "GrimCollisionDataOverrideMixin",
     "GrimBlockBreakCancelLogMixin",
     "ServerBlockBreakDiagMixin"
   ],

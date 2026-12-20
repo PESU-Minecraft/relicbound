@@ -9,10 +9,15 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -51,6 +56,8 @@ public final class GrimModdedBlockProxy {
             new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Object, Object> AIR_PROXIES =
             new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Integer, Object> EXACT_COLLISION_BOXES =
+            new ConcurrentHashMap<>();
     private static final Set<Object> MARKED_MODDED_BREAKS =
             Collections.newSetFromMap(new WeakHashMap<>());
 
@@ -63,6 +70,15 @@ public final class GrimModdedBlockProxy {
 
     private static volatile Field proxyMarkerField;
     private static volatile Field proxySourceIdField;
+
+    private static volatile boolean collisionBridgeResolved;
+    private static volatile Constructor<?> simpleCollisionBoxCtor;
+    private static volatile Constructor<?> complexCollisionBoxCtor;
+    private static volatile Method addSimpleCollisionBox;
+    private static volatile Method collisionBoxCopy;
+    private static volatile Method collisionBoxOffset;
+    private static volatile Method complexDownCastList;
+    private static volatile Class<?> collisionBoxClass;
 
     public enum DecisionKind {
         VANILLA,
@@ -123,8 +139,8 @@ public final class GrimModdedBlockProxy {
         if (prototype == null) return mapped;
 
         // Always clone: PacketEvents callers must never receive or mutate a
-        // shared prototype, and every clone must be marked explicitly because
-        // WrappedBlockState.clone() does not copy the mixin-added marker field.
+        // shared prototype; mark and stamp the source id on every returned clone
+        // explicitly as well (belt-and-braces with the clone mixin).
         Object cloned = cloneProxy(prototype);
         if (cloned == null) return mapped;
         if (!setModdedProxyMarker(cloned)) return mapped;
@@ -152,6 +168,185 @@ public final class GrimModdedBlockProxy {
         }
     }
 
+    /**
+     * Exact collision box override for GrimAC. Returns an offset copy of the
+     * precomputed modded collision shape, or {@code null} when the state is not
+     * a marked modded proxy or its shape is dynamic/unregistered.
+     */
+    public static Object exactCollisionBox(Object state, int x, int y, int z) {
+        if (state == null || !isModdedProxy(state)) return null;
+        int sourceId = getProxySourceGlobalId(state);
+        if (sourceId <= 0) return null;
+        Object template = EXACT_COLLISION_BOXES.get(sourceId);
+        if (template == null) return null;
+        Method copy = collisionBoxCopy;
+        Method offset = collisionBoxOffset;
+        if (copy == null || offset == null) return null;
+        try {
+            Object box = copy.invoke(template);
+            if (box == null) return null;
+            if (x != 0 || y != 0 || z != 0) {
+                offset.invoke(box, (double) x, (double) y, (double) z);
+            }
+            return box;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** Copies marker/source-id fields onto a freshly cloned PacketEvents state. */
+    public static void copyProxyIdentity(Object source, Object target) {
+        if (source == null || target == null || source == target) return;
+        if (!isModdedProxy(source)) return;
+        setModdedProxyMarker(target);
+        int sourceId = getProxySourceGlobalId(source);
+        if (sourceId > 0) setProxySourceGlobalId(target, sourceId);
+    }
+
+    /**
+     * Wraps ComplexCollisionBox so the array downCast variant safely fits
+     * 15-slot caller arrays (some modded chair/couch shapes have up to 19
+     * boxes), while the List downCast used by movement keeps every box.
+     */
+    private static Object safeComplexBox(Object complexBox) {
+        if (complexBox == null || collisionBoxClass == null) return complexBox;
+        ClassLoader loader = collisionBoxClass.getClassLoader();
+        if (loader == null) loader = GrimModdedBlockProxy.class.getClassLoader();
+        return Proxy.newProxyInstance(loader, new Class<?>[]{collisionBoxClass},
+                new SafeComplexCollisionHandler(complexBox));
+    }
+
+    private static final class SafeComplexCollisionHandler implements InvocationHandler {
+        private final Object delegate;
+
+        SafeComplexCollisionHandler(Object delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            String name = method.getName();
+            if ("downCast".equals(name) && args != null && args.length == 1
+                    && args[0] != null && args[0].getClass().isArray()) {
+                List<Object> boxes = new ArrayList<>();
+                Method listDownCast = complexDownCastList;
+                if (listDownCast == null) {
+                    listDownCast = collisionBoxClass.getMethod("downCast", List.class);
+                    complexDownCastList = listDownCast;
+                }
+                invokeUnwrapped(listDownCast, delegate, new Object[]{boxes});
+                int max = java.lang.reflect.Array.getLength(args[0]);
+                int count = Math.min(max, boxes.size());
+                for (int i = 0; i < count; i++) {
+                    java.lang.reflect.Array.set(args[0], i, boxes.get(i));
+                }
+                return count;
+            }
+            if ("copy".equals(name) && (args == null || args.length == 0)) {
+                Object copied = invokeUnwrapped(method, delegate, null);
+                return copied == null ? null : safeComplexBox(copied);
+            }
+            if ("offset".equals(name) && args != null && args.length == 3) {
+                invokeUnwrapped(method, delegate, args);
+                return proxy;
+            }
+            return invokeUnwrapped(method, delegate, args);
+        }
+
+        private static Object invokeUnwrapped(Method method, Object target, Object[] args) throws Throwable {
+            try {
+                return method.invoke(target, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private static int getProxySourceGlobalId(Object state) {
+        Field field = proxySourceIdField();
+        if (field == null) return 0;
+        try {
+            return field.getInt(state);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static void registerExactCollisionShape(int globalId, VoxelShape shape) {
+        if (globalId <= 0 || shape == null || shape.isEmpty()) return;
+        if (!resolveCollisionBridge()) return;
+        try {
+            List<AABB> aabbs = shape.toAabbs();
+            if (aabbs.isEmpty()) return;
+            List<AABB> valid = new ArrayList<>(aabbs.size());
+            for (AABB box : aabbs) {
+                if (!Double.isFinite(box.minX) || !Double.isFinite(box.minY) || !Double.isFinite(box.minZ)
+                        || !Double.isFinite(box.maxX) || !Double.isFinite(box.maxY) || !Double.isFinite(box.maxZ)
+                        || box.maxX <= box.minX || box.maxY <= box.minY || box.maxZ <= box.minZ) {
+                    return;
+                }
+                valid.add(box);
+            }
+            Object template;
+            if (valid.size() == 1) {
+                AABB box = valid.get(0);
+                template = simpleCollisionBoxCtor.newInstance(
+                        box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+            } else {
+                Object complex = complexCollisionBoxCtor.newInstance(valid.size());
+                for (AABB box : valid) {
+                    Object simple = simpleCollisionBoxCtor.newInstance(
+                            box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
+                    addSimpleCollisionBox.invoke(complex, simple);
+                }
+                template = valid.size() > 15 ? safeComplexBox(complex) : complex;
+            }
+            if (template != null) EXACT_COLLISION_BOXES.put(globalId, template);
+        } catch (Throwable ignored) {
+            // Keep the approximate proxy collision if exact boxes cannot be built.
+        }
+    }
+
+    private static boolean resolveCollisionBridge() {
+        if (collisionBridgeResolved) return true;
+        synchronized (GrimModdedBlockProxy.class) {
+            if (collisionBridgeResolved) return true;
+            try {
+                Class<?> simple = Class.forName(
+                        "ac.grim.grimac.utils.collisions.datatypes.SimpleCollisionBox");
+                Class<?> complex = Class.forName(
+                        "ac.grim.grimac.utils.collisions.datatypes.ComplexCollisionBox");
+                Class<?> collisionBox = Class.forName(
+                        "ac.grim.grimac.utils.collisions.datatypes.CollisionBox");
+                collisionBoxClass = collisionBox;
+                Constructor<?> simpleCtor = simple.getConstructor(
+                        double.class, double.class, double.class,
+                        double.class, double.class, double.class);
+                Constructor<?> complexCtor = complex.getConstructor(int.class);
+                Method addMethod = complex.getMethod("add", simple);
+                Method copyMethod = collisionBox.getMethod("copy");
+                Method offsetMethod = collisionBox.getMethod(
+                        "offset", double.class, double.class, double.class);
+                simpleCollisionBoxCtor = simpleCtor;
+                complexCollisionBoxCtor = complexCtor;
+                addSimpleCollisionBox = addMethod;
+                collisionBoxCopy = copyMethod;
+                collisionBoxOffset = offsetMethod;
+                collisionBridgeResolved = true;
+            } catch (Throwable ignored) {
+                simpleCollisionBoxCtor = null;
+                complexCollisionBoxCtor = null;
+                addSimpleCollisionBox = null;
+                collisionBoxCopy = null;
+                collisionBoxOffset = null;
+                collisionBoxClass = null;
+            }
+        }
+        return collisionBridgeResolved;
+    }
+
     /** True when the state carries the marker added by the PacketEvents mixin. */
     public static boolean isModdedProxy(Object state) {
         if (state == null) return false;
@@ -173,6 +368,22 @@ public final class GrimModdedBlockProxy {
     public static boolean isProxyBridgeReady() {
         resolveBridge();
         return bridgeResolved;
+    }
+
+    /** True when the exact GrimAC collision-box override is available. */
+    public static boolean isExactCollisionOverrideActive() {
+        return resolveCollisionBridge();
+    }
+
+    /** True when this modded block state has a precomputed exact collision box. */
+    public static boolean hasExactCollisionBox(BlockState state) {
+        if (state == null) return false;
+        return EXACT_COLLISION_BOXES.containsKey(Block.getId(state));
+    }
+
+    /** Number of modded states with exact collision boxes registered. */
+    public static int exactCollisionBoxCount() {
+        return EXACT_COLLISION_BOXES.size();
     }
 
     /**
@@ -246,6 +457,7 @@ public final class GrimModdedBlockProxy {
                     + " fallback=" + counts[DecisionKind.FALLBACK_FULL.ordinal()]
                     + " dynamic=" + counts[DecisionKind.DYNAMIC.ordinal()]
                     + " empty=" + counts[DecisionKind.EMPTY.ordinal()]
+                    + " exactBoxes=" + EXACT_COLLISION_BOXES.size()
                     + " in " + elapsedMs + "ms");
         } catch (Throwable t) {
             LOGGER.log(Level.WARNING, "relicbound: modded block shape-aware proxy warmup failed", t);
@@ -291,6 +503,7 @@ public final class GrimModdedBlockProxy {
             if (!shouldProxyModdedBlock(true, shape == null || shape.isEmpty())) {
                 return new ProxyDecision(DecisionKind.EMPTY, null, 0.0);
             }
+            registerExactCollisionShape(Block.getId(state), shape);
             ModdedBlockShapeCatalog.Match match = ModdedBlockShapeCatalog.find(shape);
             DecisionKind kind = switch (match.kind()) {
                 case EXACT -> DecisionKind.EXACT;

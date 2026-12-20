@@ -262,9 +262,13 @@ public final class ModdedBlockTestCourse {
 
     public static List<String> report() {
         Map<String, Integer> counts = new LinkedHashMap<>();
-        Map<String, AuditSample> worstByProxy = new LinkedHashMap<>();
+        Map<String, AuditSample> uncovered = new LinkedHashMap<>();
         int total = 0;
         int blocks = 0;
+        int exactCollision = 0;
+        int emptyStates = 0;
+        int dynamicStates = 0;
+        boolean overrideActive = GrimModdedBlockProxy.isExactCollisionOverrideActive();
         List<Identifier> ids = new ArrayList<>();
         for (Identifier id : BuiltInRegistries.BLOCK.keySet()) {
             if (!"minecraft".equals(id.getNamespace())) ids.add(id);
@@ -281,43 +285,61 @@ public final class ModdedBlockTestCourse {
                 anyModded = true;
                 total++;
                 counts.merge(audit.kind(), 1, Integer::sum);
-                if (!"EXACT".equals(audit.kind())) {
-                    String proxy = audit.proxyDisplay() == null ? "<none>" : audit.proxyDisplay();
-                    AuditSample sample = new AuditSample(audit.kind(), audit.mismatch(), id, proxy);
-                    String key = audit.kind() + "|" + proxy;
-                    AuditSample existing = worstByProxy.get(key);
-                    if (existing == null || sample.mismatch() > existing.mismatch()
-                            || (sample.mismatch() == existing.mismatch()
-                            && sample.id.toString().compareTo(existing.id.toString()) < 0)) {
-                        worstByProxy.put(key, sample);
-                    }
+                if ("EMPTY".equals(audit.kind())) {
+                    emptyStates++;
+                    continue;
+                }
+                if ("DYNAMIC".equals(audit.kind())) dynamicStates++;
+                if (GrimModdedBlockProxy.hasExactCollisionBox(state)) {
+                    exactCollision++;
+                    continue;
+                }
+                if (overrideActive && !"DYNAMIC".equals(audit.kind())) {
+                    // Static shape without exact boxes indicates warmup failed.
+                    continue;
+                }
+                String proxy = audit.proxyDisplay() == null ? "<none>" : audit.proxyDisplay();
+                AuditSample sample = new AuditSample(audit.kind(), audit.mismatch(), id, proxy);
+                String key = audit.kind() + "|" + proxy;
+                AuditSample existing = uncovered.get(key);
+                if (existing == null || sample.mismatch() > existing.mismatch()
+                        || (sample.mismatch() == existing.mismatch()
+                        && sample.id.toString().compareTo(existing.id.toString()) < 0)) {
+                    uncovered.put(key, sample);
                 }
             }
             if (anyModded) blocks++;
         }
-        List<AuditSample> worst = new ArrayList<>(worstByProxy.values());
+        List<AuditSample> worst = new ArrayList<>(uncovered.values());
         worst.sort(Comparator.comparingDouble(AuditSample::mismatch).reversed()
                 .thenComparing(sample -> sample.id.toString()));
 
         List<String> lines = new ArrayList<>();
         lines.add("[BlockTest] Modded blocks: " + blocks + " states: " + total
-                + " | exact=" + counts.getOrDefault("EXACT", 0)
-                + " nearest=" + counts.getOrDefault("NEAREST", 0)
-                + " fallback=" + counts.getOrDefault("FALLBACK_FULL", 0)
-                + " dynamic=" + counts.getOrDefault("DYNAMIC", 0)
-                + " empty=" + counts.getOrDefault("EMPTY", 0));
-        if (!GrimModdedBlockProxy.isProxyMarkerAvailable()
-                || !GrimModdedBlockProxy.isProxyBridgeReady()) {
-            lines.add("[BlockTest] WARNING: proxy marker or PacketEvents bridge is not ready; warmup may have been skipped.");
+                + " | exactCollision=" + exactCollision
+                + " empty=" + emptyStates
+                + " dynamic=" + dynamicStates
+                + " uncovered=" + (total - exactCollision - emptyStates)
+                + " | proxyExact=" + counts.getOrDefault("EXACT", 0)
+                + " proxyApprox=" + (counts.getOrDefault("NEAREST", 0)
+                + counts.getOrDefault("FALLBACK_FULL", 0)));
+        if (!overrideActive) {
+            lines.add("[BlockTest] WARNING: GrimAC exact-collision override is NOT active; movement uses approximate proxy shapes.");
+        } else if (total - exactCollision - emptyStates <= dynamicStates) {
+            lines.add("[BlockTest] Exact collision boxes cover every non-empty static modded block state; only dynamic states use the proxy fallback.");
+        } else {
+            lines.add("[BlockTest] WARNING: " + (total - exactCollision - emptyStates - dynamicStates)
+                    + " non-empty states have neither exact boxes nor a dynamic fallback record.");
         }
         int shown = 0;
         for (AuditSample sample : worst) {
-            if (shown++ >= 12) break;
-            lines.add("[BlockTest] " + sample.kind + " mismatch=" + String.format(Locale.ROOT, "%.2f", sample.mismatch)
+            if (shown++ >= 8) break;
+            lines.add("[BlockTest] uncovered " + sample.kind + " mismatch="
+                    + String.format(Locale.ROOT, "%.2f", sample.mismatch)
                     + " " + sample.id + " -> " + sample.proxy);
         }
         if (worst.isEmpty()) {
-            lines.add("[BlockTest] All modded states matched an exact neutral vanilla collision shape.");
+            lines.add("[BlockTest] No uncovered non-empty modded block states.");
         }
         return lines;
     }

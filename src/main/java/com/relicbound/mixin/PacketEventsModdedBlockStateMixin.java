@@ -67,4 +67,23 @@ public class PacketEventsModdedBlockStateMixin {
             callbackInfo.setReturnValue(this.relicbound$sourceGlobalId);
         }
     }
+
+    /**
+     * WrappedBlockState.clone() constructs a fresh object and loses the
+     * mixin-added marker/source-id fields. Preserve them when Grim clones a
+     * proxy state (for example during piston handling).
+     */
+    @Inject(
+            method = "clone()Lcom/github/retrooper/packetevents/protocol/world/states/WrappedBlockState;",
+            at = @At("RETURN"),
+            require = 0,
+            remap = false
+    )
+    private void relicbound$copyProxyIdentity(
+            CallbackInfoReturnable<Object> callbackInfo) {
+        Object clone = callbackInfo.getReturnValue();
+        if (clone != null && clone != this && this.relicbound$moddedProxy) {
+            GrimModdedBlockProxy.copyProxyIdentity(this, clone);
+        }
+    }
 }
