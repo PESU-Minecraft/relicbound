@@ -23,18 +23,25 @@ and the vanilla whitelist remains the admission gate. It is still optional in Mo
 
 EasyAuth writes its config on first start:
 
-* `config/EasyAuth/main.conf` — HOCON main settings (auth, sessions, storage).
+* `config/EasyAuth/main.conf` — HOCON main settings (auth, sessions, spawn).
 * `config/EasyAuth/extended.conf` — extended/client-companion settings.
+* `config/EasyAuth/storage.conf` — database type/path (`sqlite` →
+  `EasyAuth/easyauth.db`) plus unused MySQL/MongoDB/PostgreSQL defaults.
+* `config/EasyAuth/technical.conf` — technical settings.
+* `config/EasyAuth/translation.conf` — server-side translation message defaults.
 * `EasyAuth/easyauth.db` — SQLite database at the **server root** (not under `config/`),
   matching EasyAuth's default `EasyAuth/easyauth.db` `sqlitePath`.
 
-The S4 bundle ships `main.conf` and `extended.conf` as partial pre-boot overlays
-(`session-timeout=0`, `max-login-tries=5`, `kick-timeout=120`,
+EasyAuth 3.5.2 refuses to start with "`storage.conf was not found`" when a
+pre-seeded `main.conf` exists without the companion configs, so the S4 bundle
+ships **all five** config files. `main.conf` and `extended.conf` are hardened
+overlays (`session-timeout=0`, `max-login-tries=5`, `kick-timeout=120`,
 `reset-login-attempts-timeout=120`, `min-password-length=8` (minimum 8
 characters), `hide-player-coords=false`,
 `allowed-custom-packets=["relicbound:mod_check"]`, and a NAT-safe `ip-limit`
-block). EasyAuth fills any missing keys from its own defaults. Do not commit
-player databases; let the first boot create them, then edit the generated files.
+block); `storage.conf`, `technical.conf`, and `translation.conf` are the matching
+generated defaults. Do not commit player databases; let the first boot create
+them, then edit the generated files.
 
 Every key in the shipped template was checked against EasyAuth `3.5.2` before writing:
 
@@ -43,6 +50,8 @@ Every key in the shipped template was checked against EasyAuth `3.5.2` before wr
 | `main.conf` | `xyz.nikitacartes.easyauth.config.MainConfigV1` | `premiumAutoLogin`, `offlineByDefault`, `floodgateAutoLogin`, `sessionTimeout`, `maxLoginTries`, `kickTimeout`, `resetLoginAttemptsTimeout`, `enableGlobalPassword`, `singleUseGlobalPassword`, `hidePlayerCoords`, `vanishUntilAuth`, `worldSpawn`, `debug`, `configVersion` |
 | `extended.conf` | `xyz.nikitacartes.easyauth.config.ExtendedConfigV1` | `allow*`, `allowedCustomPackets`, `teleportationTimeoutMs`, `minPasswordLength`, `maxPasswordLength`, `usernameRegexp`, `allowCaseInsensitiveUsername`, `preventOfflinePlayersWithOnlineUsernames`, `checkOfflinePlayersWithOnlineUsernames`, `ipLimit` |
 | `extended.conf` (`ip-limit`) | `ExtendedConfigV1$IpLimitSettings` | `enabled`, `maxAccountsPerIp`, `blockExcessRegistration`, `notifyAdmins`, `exemptIps`, `cacheExpirySeconds`, `maxConcurrentSessionsPerIp`, `exemptOnlinePlayers` |
+| `storage.conf` | `xyz.nikitacartes.easyauth.config.StorageConfigV1` | `database-type`, `sqlite.*`, `mysql.*`, `mongodb.*`, `postgresql.*` (SQLite default `EasyAuth/easyauth.db`) |
+| `technical.conf` / `translation.conf` | EasyAuth 3.5.2 generated defaults | server-side translation on (`en_us`) with empty `text` overrides |
 
 The class field names are serialised by EasyAuth's Configurate/HOCON layer as
 lower-case-dashed keys, so `teleportationTimeoutMs` → `teleportation-timeout-ms`,
