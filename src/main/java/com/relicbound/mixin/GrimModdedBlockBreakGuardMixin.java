@@ -1,6 +1,7 @@
 package com.relicbound.mixin;
 
 import com.relicbound.compat.GrimModdedBlockProxy;
+import com.relicbound.compat.ModdedBlockBreakDiagnostics;
 
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -28,7 +29,9 @@ public class GrimModdedBlockBreakGuardMixin {
     private void relicbound$skipModdedBlockBreak(
             @Coerce Object blockBreak,
             CallbackInfo callbackInfo) {
-        if (GrimModdedBlockProxy.isModdedBlockBreak(blockBreak)) {
+        boolean modded = GrimModdedBlockProxy.isModdedBlockBreak(blockBreak);
+        ModdedBlockBreakDiagnostics.logGrimBreak(blockBreak, modded, modded);
+        if (modded) {
             GrimModdedBlockProxy.markModdedBlockBreak(blockBreak);
             callbackInfo.cancel();
         }

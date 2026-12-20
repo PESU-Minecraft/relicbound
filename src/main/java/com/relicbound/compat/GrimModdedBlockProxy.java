@@ -3,12 +3,9 @@ package com.relicbound.compat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.lang.reflect.Field;
@@ -27,9 +24,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * terrain is air, rejecting movement on it and cancelling block breaks via
  * checks such as {@code AirLiquidBreak}. This bridge maps modded server block
  * states with collision to a benign solid vanilla proxy ({@code STONE}) and
- * leaves non-colliding modded states as air for movement parity. Block-break
- * checks for modded targets are skipped separately so proxy hardness never
- * false-flags/cancels tool-dependent blocks.</p>
+ * leaves non-colliding modded states as air for movement parity. Both kinds of
+ * proxy carry the mixin-added {@code relicbound$moddedProxy} marker so the
+ * break guard can recognize a modded target directly from the deserialized
+ * {@code BlockBreak.block} state without touching a server chunk off-thread.
+ * Block-break checks for modded targets are skipped separately so proxy
+ * hardness never false-flags/cancels tool-dependent blocks.</p>
  *
  * <p>All PacketEvents/GrimAC classes are optional server-side runtime types
  * and are accessed reflectively; the class is safe on the client where they
@@ -37,10 +37,13 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class GrimModdedBlockProxy {
     private static final String MINECRAFT_NAMESPACE = "minecraft";
+    private static final String PROXY_MARKER_FIELD = "relicbound$moddedProxy";
 
     private static final ConcurrentHashMap<Integer, BlockKind> BLOCK_KINDS =
             new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<Object, Object> STONE_PROXIES =
+            new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Object, Object> AIR_PROXIES =
             new ConcurrentHashMap<>();
     private static final Set<Object> MARKED_MODDED_BREAKS =
             Collections.newSetFromMap(new WeakHashMap<>());
@@ -49,6 +52,9 @@ public final class GrimModdedBlockProxy {
     private static volatile Field stoneField;
     private static volatile Method createBlockState;
     private static volatile Method cloneState;
+
+    private static volatile boolean markerFieldResolved;
+    private static volatile Field proxyMarkerField;
 
     private enum BlockKind {
         VANILLA,
@@ -60,9 +66,9 @@ public final class GrimModdedBlockProxy {
     }
 
     /**
-     * Returns {@code mapped} for vanilla/unknown entries, otherwise a solid
-     * vanilla proxy state for modded blocks that have collision, or the
-     * original AIR mapping for non-colliding modded blocks (plants, etc.).
+     * Returns {@code mapped} for vanilla/unknown entries, otherwise a marked
+     * proxy state: solid for modded blocks that have collision, or an AIR
+     * clone for non-colliding modded blocks (plants, etc.).
      */
     public static Object proxyModdedBlockState(Object clientVersion, int globalId,
                                                Object mapped, boolean copy) {
@@ -73,13 +79,18 @@ public final class GrimModdedBlockProxy {
         } catch (RuntimeException ignored) {
             return mapped;
         }
-        if (kind != BlockKind.COLLIDING_MODDED) return mapped;
+        if (kind == BlockKind.VANILLA) return mapped;
 
-        Object proxy = stoneProxy(clientVersion);
-        if (proxy == null) return mapped;
-        if (!copy) return proxy;
-        Object cloned = cloneProxy(proxy);
-        return cloned != null ? cloned : proxy;
+        Object prototype = kind == BlockKind.COLLIDING_MODDED
+                ? stoneProxy(clientVersion)
+                : airProxy(clientVersion, mapped);
+        if (prototype == null) return mapped;
+        if (!copy) return prototype;
+
+        Object cloned = cloneProxy(prototype);
+        if (cloned == null) return prototype;
+        setModdedProxyMarker(cloned);
+        return cloned;
     }
 
     /** Package-private for unit testing the proxy-selection policy. */
@@ -87,35 +98,36 @@ public final class GrimModdedBlockProxy {
         return modded && !collisionEmpty;
     }
 
-    /** True when the target of a GrimAC {@code BlockBreak} is a modded block. */
+    /**
+     * True when the target of a GrimAC {@code BlockBreak} is a modded block.
+     * Uses only the proxy marker on the already-decoded block state, so it is
+     * safe to call from the Netty packet thread.
+     */
     public static boolean isModdedBlockBreak(Object blockBreak) {
         if (blockBreak == null) return false;
         try {
-            Object grimPlayer = GrimPacketEventsGuardRules.readField(blockBreak, "player");
-            if (grimPlayer == null) return false;
-            Object platformPlayer = GrimPacketEventsGuardRules.readField(grimPlayer, "platformPlayer");
-            Object nativePlayer = GrimPacketEventsGuardRules.invokeNoArg(platformPlayer, "getNative");
-            if (!(nativePlayer instanceof ServerPlayer serverPlayer)) return false;
-
-            Object position = GrimPacketEventsGuardRules.readField(blockBreak, "position");
-            if (position == null) return false;
-            Object x = GrimPacketEventsGuardRules.readField(position, "x");
-            Object y = GrimPacketEventsGuardRules.readField(position, "y");
-            Object z = GrimPacketEventsGuardRules.readField(position, "z");
-            if (!(x instanceof Integer ix) || !(y instanceof Integer iy) || !(z instanceof Integer iz)) {
-                return false;
-            }
-            BlockPos pos = new BlockPos(ix, iy, iz);
-            ServerLevel level = serverPlayer.level();
-            LevelChunk chunk = level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4);
-            BlockState state = chunk != null
-                    ? chunk.getBlockState(pos)
-                    : level.getBlockState(pos);
-            Identifier id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
-            return id != null && !MINECRAFT_NAMESPACE.equals(id.getNamespace());
+            Object block = GrimPacketEventsGuardRules.readField(blockBreak, "block");
+            return isModdedProxy(block);
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    /** True when the state carries the marker added by the PacketEvents mixin. */
+    public static boolean isModdedProxy(Object state) {
+        if (state == null) return false;
+        Field field = proxyMarkerField();
+        if (field == null) return false;
+        try {
+            return field.getBoolean(state);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Diagnostic helper: whether the mixin-added marker field is resolvable. */
+    public static boolean isProxyMarkerAvailable() {
+        return proxyMarkerField() != null;
     }
 
     /**
@@ -176,8 +188,59 @@ public final class GrimModdedBlockProxy {
         if (cached != null) return cached;
         Object created = createStoneProxy(clientVersion);
         if (created == null) return null;
+        setModdedProxyMarker(created);
         Object existing = STONE_PROXIES.putIfAbsent(clientVersion, created);
         return existing != null ? existing : created;
+    }
+
+    private static Object airProxy(Object clientVersion, Object mapped) {
+        Object cached = AIR_PROXIES.get(clientVersion);
+        if (cached != null) return cached;
+        Object created = cloneProxy(mapped);
+        if (created == null) return null;
+        setModdedProxyMarker(created);
+        Object existing = AIR_PROXIES.putIfAbsent(clientVersion, created);
+        return existing != null ? existing : created;
+    }
+
+    private static boolean setModdedProxyMarker(Object proxy) {
+        if (proxy == null) return false;
+        Field field = proxyMarkerField();
+        if (field == null) return false;
+        try {
+            field.setBoolean(proxy, true);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static Field proxyMarkerField() {
+        if (markerFieldResolved) return proxyMarkerField;
+        synchronized (GrimModdedBlockProxy.class) {
+            if (markerFieldResolved) return proxyMarkerField;
+            try {
+                Class<?> wrappedState = Class.forName(
+                        "com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState");
+                Field found = null;
+                for (Field candidate : wrappedState.getDeclaredFields()) {
+                    if (candidate.getType() == boolean.class
+                            && candidate.getName().contains("moddedProxy")) {
+                        found = candidate;
+                        break;
+                    }
+                }
+                if (found != null) {
+                    found.setAccessible(true);
+                    proxyMarkerField = found;
+                }
+            } catch (Throwable ignored) {
+                proxyMarkerField = null;
+            } finally {
+                markerFieldResolved = true;
+            }
+        }
+        return proxyMarkerField;
     }
 
     private static Object createStoneProxy(Object clientVersion) {
@@ -195,6 +258,8 @@ public final class GrimModdedBlockProxy {
     }
 
     private static Object cloneProxy(Object proxy) {
+        if (proxy == null) return null;
+        resolveBridge();
         Method clone = cloneState;
         if (clone == null) return null;
         try {

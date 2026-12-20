@@ -60,6 +60,10 @@ class RelicboundMixinPluginTest {
                 "GrimModdedBlockBreakGuardMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
                 "com.relicbound.mixin.GrimModdedBlockBreakGuardMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "GrimBlockBreakCancelLogMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "com.relicbound.mixin.GrimBlockBreakCancelLogMixin"));
     }
 
     @Test
@@ -243,6 +247,8 @@ class RelicboundMixinPluginTest {
                     "PacketEventsInventoryReencodeGuardMixin",
                     "PacketEventsModdedBlockStateMixin",
                     "GrimModdedBlockBreakGuardMixin",
+                    "GrimBlockBreakCancelLogMixin",
+                    "ServerBlockBreakDiagMixin",
                     "ParkourMobBlockMixin",
                     "RecipeManagerCacheMixin",
                     "SelectableRecipeCacheMixin",

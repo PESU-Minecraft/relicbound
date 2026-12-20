@@ -27,6 +27,8 @@ class GrimModdedBlockProxyTest {
     @Test
     void nullBlockBreakIsNotModded() {
         assertFalse(GrimModdedBlockProxy.isModdedBlockBreak(null));
+        assertFalse(GrimModdedBlockProxy.isModdedProxy(null));
+        assertFalse(GrimModdedBlockProxy.isModdedProxy(new Object()));
     }
 
     @Test

@@ -48,7 +48,9 @@
     "TomsStorageBeaconPerfMixin",
     "TravelersBackpackOcelotPerfMixin",
     "PacketEventsModdedBlockStateMixin",
-    "GrimModdedBlockBreakGuardMixin"
+    "GrimModdedBlockBreakGuardMixin",
+    "GrimBlockBreakCancelLogMixin",
+    "ServerBlockBreakDiagMixin"
   ],
   "client": [
     "BlightScytheSwingLockMixin"
