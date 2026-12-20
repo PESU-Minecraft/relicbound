@@ -68,9 +68,11 @@ jobs:
             server/quiesce-backup.sh \
             server/restore-drill.sh \
             server/preflight-world.sh \
-            server/setup-server.sh
+            server/setup-server.sh \
+            server/update-server.sh
           bash -n server/start.sh server/run-server.sh
           sh server/setup-server.sh --help >/dev/null
+          sh server/update-server.sh --help >/dev/null
 
       - name: Upload test reports (JUnit + GameTest)
         if: always()

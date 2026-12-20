@@ -52,6 +52,28 @@ optionally `--bind-ip`, `--port`, `--voice-host`, `--voice-port`,
 > libraries, mods, world, auth/account databases, logs, backups) stay local and
 > are gitignored; never commit them.
 
+## Updating an existing server (mods only)
+
+To update only the server mods and ModCheck hash metadata on an existing
+server — without changing settings, configs, world, ops/whitelist, EasyAuth or
+disabled-mod state — from a clone of the repo:
+
+```bash
+./server/update-server.sh
+# or target a separate live server folder:
+./server/update-server.sh --target /path/to/server-folder
+```
+
+Stop the server first, run the script, then start it with your own launcher or
+panel. For a Crafty Controller server, stop it in Crafty, run this from your
+repo clone with `--target /path/to/crafty/server/folder`, then start it in
+Crafty again. The script fetches the latest `origin/main` commit into Git
+objects (without touching your working-tree settings), downloads/verifies the
+new jar and server mods via `sync-mods.sh`, updates
+`config/relicbound.json` **only** for `allowedJarHashes`, and keeps
+`mods-disabled/` jars disabled. `--local`, `--branch`, `--source` and
+`--dry-run` are available; see `--help`.
+
 ## Required edits before first launch
 
 If you launch manually instead of using `setup-server.sh`, you **must** edit
