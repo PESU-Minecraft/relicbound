@@ -67,7 +67,10 @@ jobs:
             server/install-parkour-dimension.sh \
             server/quiesce-backup.sh \
             server/restore-drill.sh \
-            server/preflight-world.sh
+            server/preflight-world.sh \
+            server/setup-server.sh
+          bash -n server/start.sh server/run-server.sh
+          sh server/setup-server.sh --help >/dev/null
 
       - name: Upload test reports (JUnit + GameTest)
         if: always()

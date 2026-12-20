@@ -133,6 +133,8 @@ server/
 ├── mods/luckperms/                # runtime LuckPerms H2 database (mods/luckperms/luckperms-h2-v2.mv.db)
 ├── EasyAuth/easyauth.db           # runtime EasyAuth SQLite database (server root, not config/)
 ├── mods-manifest.tsv              # file, size, SHA-512, source, URL — source of truth
+├── setup-server.sh                # one-command bootstrap (Fabric + mods + IP/ports + EULA + first boot/parkour)
+├── start.sh / run-server.sh       # launch helpers (FIFO console server.in; XMS/XMX overrides)
 ├── sync-mods.sh                   # idempotent download + SHA-512 verification
 ├── install-parkour-dimension.sh   # installs relicbound:parkour regions into a world
 ├── parkour-world/
@@ -165,7 +167,28 @@ docs/PLAYER_GUIDE.md               # student install/auth/gameplay guide
 * The server bundle in `server/` copied to the server working directory (or run directly
   from a checkout of this repo).
 
-### Install the Fabric server
+### One-command bootstrap (recommended)
+
+From a repo checkout (or a copied bundle with `relicbound-1.0.0.jar` beside it):
+
+```bash
+cd chaos-protocol-26.2/server
+./setup-server.sh
+./start.sh
+```
+
+`setup-server.sh` checks Java 25, installs Fabric `1.1.2` server loader `0.20.1`
+for MC `26.2` + the vanilla server jar, downloads and SHA-512-verifies all 97
+server mods via `sync-mods.sh`, prompts for bind IP/ports/voice-chat host and
+EULA, replaces the `YOUR_SERVER_IP_HERE` placeholders, runs `preflight-world.sh`,
+boots once to generate `world/` with the starter 20,000-block border, installs the
+parkour dimension, and re-runs preflight against the world. See
+[`server/README.md`](../server/README.md) for interactive and
+`--non-interactive` options. For a production host, run it in the copied bundle
+at `/srv/minecraft/pesu-mc-s4` (large runtime files, mods, world and auth data
+stay local and gitignored).
+
+### Manual install (alternative)
 
 ```bash
 # From an empty server directory:
@@ -180,7 +203,9 @@ Then copy the bundle:
 cp -a /path/to/relicbound-26.2/server/. /srv/minecraft/pesu-mc-s4/
 cd /srv/minecraft/pesu-mc-s4
 sh sync-mods.sh          # downloads/copies all 97 jars and verifies SHA-512
-sh install-parkour-dimension.sh world   # installs relicbound:parkour regions
+# Replace YOUR_SERVER_IP_HERE in server.properties and
+# config/voicechat/voicechat-server.properties before launching.
+sh install-parkour-dimension.sh world   # installs relicbound:parkour regions (after first boot)
 sh preflight-world.sh world              # static + world checks; exits nonzero on FAIL
 ```
 

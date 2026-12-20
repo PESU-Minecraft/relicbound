@@ -55,6 +55,14 @@ Related docs:
 
 ### 1.2 Server bundle
 
+**Automated path:** copy `chaos-protocol-26.2/server/` to `/srv/minecraft/pesu-mc-s4`
+(with `dist/relicbound-1.0.0.jar` available or `RELICBOUND_JAR=...`) and run
+`./setup-server.sh` there. It installs Fabric 26.2 + the vanilla server jar,
+verifies all 97 mods, prompts for the bind IP/ports/voice-chat host and EULA,
+replaces the `YOUR_SERVER_IP_HERE` placeholders, generates the first-boot world
+with the 20,000-block border, installs the parkour dimension, and runs preflight.
+The manual steps below remain the reference/fallback:
+
 ```bash
 # On the build host (repo root):
 rsync -av --delete server/ minecraft@pesumc.top:/srv/minecraft/pesu-mc-s4/
@@ -96,7 +104,7 @@ allow-flight=true
 max-players=100
 max-world-size=29999984
 spawn-protection=16
-server-ip=
+server-ip=YOUR_SERVER_IP_HERE
 server-port=25565
 view-distance=12
 simulation-distance=12
@@ -109,8 +117,10 @@ level-type=wover\:normal
       the whitelist is the only admission gate.
 - [ ] `level-type=wover\:normal` (WorldWeaver preset) is required for BetterEnd/BetterNether
       biomes; plain `minecraft\:normal` disables them.
-- [ ] Keep `server-ip=` blank and bind all interfaces; the firewall/reverse proxy decides
-      the public address. Never put a private/public IP in the committed template.
+- [ ] Replace `server-ip=YOUR_SERVER_IP_HERE` (and the matching voice-chat placeholders
+      in `config/voicechat/voicechat-server.properties`) before launching; `setup-server.sh`
+      prompts for these. Use `0.0.0.0` to bind all interfaces (the firewall/reverse proxy
+      decides the public address). Never put a real IP in the committed template.
 - [ ] `max-world-size=29999984` is vanilla's max **radius** cap, so the **20,000-block
       initial border** (`worldborder set 20000`, ±10,000 radius) and any future expansion
       are never clipped at 5,000 without a restart.

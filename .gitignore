@@ -41,6 +41,38 @@ logs/
 server/mods/
 server/backups/
 
+# self-contained server runtime (generated locally by server/setup-server.sh; never commit)
+server/.setup-cache/
+server/fabric-server-launch.jar
+server/server.jar
+server/libraries/
+server/versions/
+server/.fabric/
+server/eula.txt
+server/fabric-server-launcher.properties
+server/world/
+server/mods-disabled/
+server/logs/
+server/cache/
+server/crash-reports/
+server/EasyAuth/
+server/sdlinkstorage/
+server/usercache.json
+server/usernamecache.json
+server/banned-ips.json
+server/banned-players.json
+server/server.in
+server/server.out*
+server/run-server.pid
+server/setup-first-boot.log
+server/audioplayer_uploads/
+server/config/skinrestorer/mojang_profile_cache.json
+server/config/relicbound.json.pre-relics-only.bak
+server/*.bak
+server/*.old
+server/config/**/*.bak
+server/config/**/*.old
+
 # extracted mrpack work copy (repack source is regenerated)
 
 pack/extracted/

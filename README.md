@@ -60,14 +60,14 @@ Player install, controls, relic kits, quests, events, and fixes:
 
 ### Server
 
-1. Copy the `server/` bundle to a dedicated runtime folder outside the git checkout.
-   Populate and verify mods with `sh sync-mods.sh`, then run
-   `sh preflight-world.sh world` (install the preloaded parkour dimension with
-   `sh install-parkour-dimension.sh world`).
-2. Confirm **Java 25**, keep `level-type=wover\:normal` in `server.properties`, and accept
-   the EULA (`echo "eula=true" > eula.txt` after reading it).
-3. Launch with `fabric-server-launch.jar` or install the bundled `pesu-mc-s4.service`
-   systemd unit. Configure whitelist/ops, auth, pre-generation, and backups before opening.
+1. Install **Java 25**, then from `chaos-protocol-26.2/server/` run
+   **`./setup-server.sh`**. It prompts for the bind IP, ports, voice-chat host and
+   EULA, downloads/verifies Fabric 26.2 + all server mods, generates the first-boot
+   world and preloaded parkour dimension, and runs preflight. For automation use
+   `--non-interactive --accept-eula` (see [`server/README.md`](server/README.md)).
+2. Start with `./start.sh` or install the bundled `pesu-mc-s4.service` systemd unit
+   for `/srv/minecraft/pesu-mc-s4`. Configure whitelist/ops, auth, pre-generation,
+   and backups before opening.
 
 Server architecture, config, and operations:
 [`docs/SERVER_OPS.md`](docs/SERVER_OPS.md). Day-0/Day-1 launch steps:
