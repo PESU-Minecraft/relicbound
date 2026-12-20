@@ -179,11 +179,15 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
                 || simpleName.equals("GrimItemConversionGuardMixin")
                 || simpleName.equals("GrimFabricConversionProxyMixin")
                 || simpleName.equals("PacketEventsInventoryReencodeGuardMixin")
+                || simpleName.equals("PacketEventsModdedBlockStateMixin")
+                || simpleName.equals("GrimModdedBlockBreakGuardMixin")
                 || mixinClassName.contains("GrimPacketEvents")
                 || mixinClassName.contains("PacketEventsEncoderGuard")
                 || mixinClassName.contains("GrimItemConversion")
                 || mixinClassName.contains("GrimFabricConversion")
-                || mixinClassName.contains("PacketEventsInventoryReencode");
+                || mixinClassName.contains("PacketEventsInventoryReencode")
+                || mixinClassName.contains("PacketEventsModdedBlockState")
+                || mixinClassName.contains("GrimModdedBlockBreak");
     }
 
     /**

@@ -46,7 +46,9 @@
     "EntityIdlePerfMixin",
     "FarmersDelightBasketPerfMixin",
     "TomsStorageBeaconPerfMixin",
-    "TravelersBackpackOcelotPerfMixin"
+    "TravelersBackpackOcelotPerfMixin",
+    "PacketEventsModdedBlockStateMixin",
+    "GrimModdedBlockBreakGuardMixin"
   ],
   "client": [
     "BlightScytheSwingLockMixin"

@@ -1225,7 +1225,7 @@
     {
       "name": "mrpack_match",
       "ok": true,
-      "detail": "both present (2099125/2099125 bytes); SHA-512 match",
+      "detail": "both present (2106354/2106354 bytes); SHA-512 match",
       "errors": []
     },
     {
