@@ -225,7 +225,8 @@ public final class GrimModdedBlockProxy {
                 Field found = null;
                 for (Field candidate : wrappedState.getDeclaredFields()) {
                     if (candidate.getType() == boolean.class
-                            && candidate.getName().contains("moddedProxy")) {
+                            && (candidate.getName().equals(PROXY_MARKER_FIELD)
+                            || candidate.getName().contains("moddedProxy"))) {
                         found = candidate;
                         break;
                     }

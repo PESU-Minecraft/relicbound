@@ -30,7 +30,7 @@ public final class ModdedBlockBreakDiagnostics {
     }
 
     public static void logGrimBreak(Object blockBreak, boolean modded, boolean skipped) {
-        if (!modded) return;
+        if (!modded || atCap()) return;
         String action = String.valueOf(GrimPacketEventsGuardRules.readField(blockBreak, "action"));
         String pos = describePosition(blockBreak);
         String block = describeState(GrimPacketEventsGuardRules.readField(blockBreak, "block"));
@@ -44,6 +44,7 @@ public final class ModdedBlockBreakDiagnostics {
     }
 
     public static void logGrimCancel(Object blockBreak) {
+        if (atCap()) return;
         String action = String.valueOf(GrimPacketEventsGuardRules.readField(blockBreak, "action"));
         String pos = describePosition(blockBreak);
         Object block = GrimPacketEventsGuardRules.readField(blockBreak, "block");
@@ -60,7 +61,8 @@ public final class ModdedBlockBreakDiagnostics {
 
     public static void logServerActionHead(ServerPlayer player, ServerLevel level, BlockPos pos,
                                            Object action, int sequence) {
-        if (player == null || level == null || pos == null) return;
+        if (player == null || level == null || pos == null || atCap()) return;
+        if (!level.isLoaded(pos)) return;
         BlockState state = level.getBlockState(pos);
         if (!isModdedBlock(state)) return;
         String message = "ServerPlayerGameMode action=" + action
@@ -74,7 +76,8 @@ public final class ModdedBlockBreakDiagnostics {
 
     public static void logServerActionReturn(ServerPlayer player, ServerLevel level, BlockPos pos,
                                              Object action) {
-        if (player == null || level == null || pos == null) return;
+        if (player == null || level == null || pos == null || atCap()) return;
+        if (!level.isLoaded(pos)) return;
         BlockState state = level.getBlockState(pos);
         if (!isModdedBlock(state)) return;
         String message = "ServerPlayerGameMode action=" + action
@@ -85,7 +88,8 @@ public final class ModdedBlockBreakDiagnostics {
     }
 
     public static void logServerDestroyEnter(ServerPlayer player, ServerLevel level, BlockPos pos) {
-        if (player == null || level == null || pos == null) return;
+        if (player == null || level == null || pos == null || atCap()) return;
+        if (!level.isLoaded(pos)) return;
         BlockState state = level.getBlockState(pos);
         if (!isModdedBlock(state)) return;
         DESTROY_ENTERED.add(destroyKey(player, pos));
@@ -99,6 +103,7 @@ public final class ModdedBlockBreakDiagnostics {
                                               boolean result) {
         if (player == null || level == null || pos == null) return;
         boolean moddedTarget = DESTROY_ENTERED.remove(destroyKey(player, pos));
+        if (atCap()) return;
         if (result) {
             if (!moddedTarget) return;
             String message = "ServerPlayerGameMode.destroyBlock result=true target=" + formatPos(pos)
@@ -106,6 +111,7 @@ public final class ModdedBlockBreakDiagnostics {
             logOnce("destroy-true:" + player.getUUID() + ":" + pos, message);
             return;
         }
+        if (!level.isLoaded(pos)) return;
         BlockState state = level.getBlockState(pos);
         if (!moddedTarget && !isModdedBlock(state)) return;
         String message = "ServerPlayerGameMode.destroyBlock REJECTED result=false target="
@@ -163,8 +169,12 @@ public final class ModdedBlockBreakDiagnostics {
         return "<unknown>";
     }
 
+    private static boolean atCap() {
+        return LOGGED.size() >= MAX_LOGGED_KEYS;
+    }
+
     private static void logOnce(String key, String message) {
-        if (LOGGED.size() >= MAX_LOGGED_KEYS) return;
+        if (atCap()) return;
         if (!LOGGED.add(key)) return;
         LOGGER.info("relicbound: [ModdedBlockDiag] " + message);
     }
