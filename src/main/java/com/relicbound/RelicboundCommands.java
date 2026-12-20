@@ -1,4 +1,5 @@
 package com.relicbound;
+import com.relicbound.compat.ModdedBlockTestCourse;
 import com.relicbound.util.JsonSaveQueue;
 import com.relicbound.util.BackpackSupport;
 import com.relicbound.util.WaystoneGuard;
@@ -559,6 +560,61 @@ public class RelicboundCommands {
         );
     }
 
+    private static boolean hasAdminPermission(CommandSourceStack source) {
+        return source != null && source.permissions().hasPermission(
+                net.minecraft.server.permissions.Permissions.COMMANDS_ADMIN);
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
+    blockTestSubcommand() {
+        return Commands.literal("blocktest")
+                .requires(RelicboundCommands::hasAdminPermission)
+                .executes(ctx -> {
+                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    ModdedBlockTestCourse.BuildResult result =
+                            ModdedBlockTestCourse.build(sp.level(), sp);
+                    if (result.error() != null) {
+                        ctx.getSource().sendFailure(Component.literal(
+                                "[BlockTest] " + result.error()));
+                        return 0;
+                    }
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[BlockTest] Built " + result.placed()
+                                            + " test blocks in front of you.")
+                            .withStyle(ChatFormatting.GREEN), false);
+                    for (String category : result.categories()) {
+                        ctx.getSource().sendSuccess(() -> Component.literal("  - " + category)
+                                .withStyle(ChatFormatting.AQUA), false);
+                    }
+                    if (!result.missing().isEmpty()) {
+                        ctx.getSource().sendSuccess(() -> Component.literal(
+                                        "  Missing categories: " + String.join(", ", result.missing()))
+                                .withStyle(ChatFormatting.YELLOW), false);
+                    }
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                                    "[BlockTest] Walk/jump/break/place on them; use /relics blocktest undo to restore.")
+                            .withStyle(ChatFormatting.GRAY), false);
+                    return 1;
+                })
+                .then(Commands.literal("report").executes(ctx -> {
+                    for (String line : ModdedBlockTestCourse.report()) {
+                        ctx.getSource().sendSuccess(() -> Component.literal(line), false);
+                    }
+                    return 1;
+                }))
+                .then(Commands.literal("undo").executes(ctx -> {
+                    ServerPlayer sp = ctx.getSource().getPlayerOrException();
+                    if (!ModdedBlockTestCourse.undo(sp)) {
+                        ctx.getSource().sendFailure(Component.literal(
+                                "[BlockTest] No recent test platform to restore."));
+                        return 0;
+                    }
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            "[BlockTest] Restored blocks touched by your last test platform."), false);
+                    return 1;
+                }));
+    }
+
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack>
     relicsCommandTree(String root) {
         return Commands.literal(root)
@@ -808,6 +864,7 @@ public class RelicboundCommands {
                             sp.sendSystemMessage(Component.literal("[Relicbound Testkit] Relics UNLOCKED, Test Chest placed in front of you, and 5 Test Dummies spawned! Use /relics skip and /relics tp to test events fast.").withStyle(ChatFormatting.GREEN));
                             return 1;
                         }))
+                .then(blockTestSubcommand())
                 .then(Commands.literal("start")
                         .requires(src -> src.permissions().hasPermission(net.minecraft.server.permissions.Permissions.COMMANDS_GAMEMASTER))
                         .then(Commands.argument("event", StringArgumentType.word())

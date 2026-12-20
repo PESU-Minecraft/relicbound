@@ -155,6 +155,7 @@ spam-clicking does not stack them. Press **`R`** for Ability 2.
 /relics status               Active event + timer
 /relics submit               Turn in Scavenger Rush items / claim Structure Hunt
 /relics                      Relic codex, Mythic holders, your Shards/Tokens
+/relics blocktest [report|undo]  Admin: place/restore modded shape test lane; audit proxy shapes
 /quests                      Quest Book (also J)
 /quests eyes                 End-eye checklist: found / hinted / locked
 /quests unlockhint <eye_id>  Reveal one locked eye hint for 1 Relic Shard

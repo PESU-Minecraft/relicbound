@@ -1,5 +1,7 @@
 package com.relicbound;
 import com.relicbound.config.RelicboundConfig;
+import com.relicbound.compat.GrimModdedBlockProxy;
+import com.relicbound.compat.ModdedBlockTestCourse;
 import com.relicbound.duel.DuelManager;
 import com.relicbound.util.RelicboundSounds;
 import com.relicbound.util.JsonSaveQueue;
@@ -28,6 +30,7 @@ import com.relicbound.net.ModCheckPayload;
 import com.relicbound.net.RelicGuideOpenPayload;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
@@ -214,6 +217,10 @@ public class RelicboundMod implements ModInitializer {
             EVENTS.clearCombatTags();
             EVENTS.scheduleNextEvent(server);
             WaystoneGuard.registerHooks();
+            if (FabricLoader.getInstance().isModLoaded("grimac")
+                    && FabricLoader.getInstance().isModLoaded("packetevents")) {
+                GrimModdedBlockProxy.warmUp();
+            }
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
@@ -223,6 +230,7 @@ public class RelicboundMod implements ModInitializer {
             DUELS.onServerStopping(server);
             EVENTS.finishCurrentEvent(server, true);
             EVENTS.clearCombatTags();
+            ModdedBlockTestCourse.restoreAll(server);
             if (STATE != null) STATE.saveNow(server);
             QUESTS.saveNow(server);
             // Final barrier: writes any snapshot that raced with stop and makes

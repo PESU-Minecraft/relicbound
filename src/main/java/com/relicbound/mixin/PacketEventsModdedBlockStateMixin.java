@@ -11,10 +11,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Replaces PacketEvents' AIR fallback for modded block-state ids with a
- * marked proxy state. Every lookup overload funnels through this
- * three-argument method, so chunk palettes, block updates and GrimAC's
- * server-world fallback all see the same marked proxy.
+ * Replaces PacketEvents' block-state lookup for modded global state ids with
+ * a marked proxy state. The injection is at HEAD so modded ids are handled
+ * before PacketEvents' vanilla-only id table is consulted (which also avoids
+ * its off-by-one crash on the last valid table index). Every lookup overload
+ * funnels through this three-argument method.
  *
  * <p>The unique boolean field is merged into {@code WrappedBlockState}; the
  * break guard reads it through {@link GrimModdedBlockProxy} to recognize
@@ -29,7 +30,7 @@ public class PacketEventsModdedBlockStateMixin {
 
     @Inject(
             method = "getByGlobalId(Lcom/github/retrooper/packetevents/protocol/player/ClientVersion;IZ)Lcom/github/retrooper/packetevents/protocol/world/states/WrappedBlockState;",
-            at = @At("RETURN"),
+            at = @At("HEAD"),
             cancellable = true,
             require = 0,
             remap = false
@@ -39,9 +40,8 @@ public class PacketEventsModdedBlockStateMixin {
             int globalId,
             boolean copy,
             CallbackInfoReturnable<Object> callbackInfo) {
-        Object mapped = callbackInfo.getReturnValue();
         Object proxy = GrimModdedBlockProxy.proxyModdedBlockState(
-                clientVersion, globalId, mapped, copy);
-        if (proxy != mapped) callbackInfo.setReturnValue(proxy);
+                clientVersion, globalId, null, copy);
+        if (proxy != null) callbackInfo.setReturnValue(proxy);
     }
 }

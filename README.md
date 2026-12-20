@@ -90,6 +90,7 @@ Server architecture, config, and operations:
 | `/party` | Party management (or press `Home` for the OPAC party screen) |
 | `/quests` | Open the Quest Book (also `J`) |
 | `/relics selftest` | Staff: run the live vault/structure/relics self-test |
+| `/relics blocktest [report\|undo]` | Admin (permission level 3+): build/restore a modded shape test lane and audit proxy shape matching |
 
 More player and staff commands, configuration, and rules live in the docs below.
 

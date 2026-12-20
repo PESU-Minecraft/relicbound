@@ -51,6 +51,9 @@ class RelicboundCommandsParityTest {
         Set<String> expectedPaths = new LinkedHashSet<>(List.of(
                 "literal:arena",
                 "literal:arena/argument:id",
+                "literal:blocktest",
+                "literal:blocktest/literal:report",
+                "literal:blocktest/literal:undo",
                 "literal:choose",
                 "literal:choose/argument:relic_id",
                 "literal:craft",
