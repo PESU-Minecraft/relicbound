@@ -76,6 +76,8 @@ public final class ModdedBlockShapeCatalog {
         PALETTE.put("end_rod", 220);
         PALETTE.put("ladder", 230);
         PALETTE.put("lightning_rod", 240);
+        PALETTE.put("dirt_path", 250);
+        PALETTE.put("chorus_plant", 260);
     }
 
     public enum PropertyKind {

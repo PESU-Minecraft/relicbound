@@ -28,6 +28,9 @@ public class PacketEventsModdedBlockStateMixin {
     @Unique
     private boolean relicbound$moddedProxy;
 
+    @Unique
+    private int relicbound$sourceGlobalId;
+
     @Inject(
             method = "getByGlobalId(Lcom/github/retrooper/packetevents/protocol/player/ClientVersion;IZ)Lcom/github/retrooper/packetevents/protocol/world/states/WrappedBlockState;",
             at = @At("HEAD"),
@@ -43,5 +46,25 @@ public class PacketEventsModdedBlockStateMixin {
         Object proxy = GrimModdedBlockProxy.proxyModdedBlockState(
                 clientVersion, globalId, null, copy);
         if (proxy != null) callbackInfo.setReturnValue(proxy);
+    }
+
+    /**
+     * Keeps the original modded global state id visible to PacketEvents and
+     * GrimAC. Chunk section updates write a looked-up state's id back into the
+     * palette; exposing the vanilla proxy id there permanently degrades a
+     * freshly placed/replaced modded block into an unmarked vanilla state.
+     */
+    @Inject(
+            method = "getGlobalId()I",
+            at = @At("HEAD"),
+            cancellable = true,
+            require = 0,
+            remap = false
+    )
+    private void relicbound$returnSourceGlobalId(
+            CallbackInfoReturnable<Integer> callbackInfo) {
+        if (this.relicbound$sourceGlobalId != 0) {
+            callbackInfo.setReturnValue(this.relicbound$sourceGlobalId);
+        }
     }
 }

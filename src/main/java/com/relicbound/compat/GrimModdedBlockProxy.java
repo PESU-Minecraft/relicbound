@@ -43,6 +43,7 @@ public final class GrimModdedBlockProxy {
     private static final Logger LOGGER = Logger.getLogger("relicbound");
     private static final String MINECRAFT_NAMESPACE = "minecraft";
     private static final String PROXY_MARKER_FIELD = "relicbound$moddedProxy";
+    private static final String PROXY_SOURCE_ID_FIELD = "relicbound$sourceGlobalId";
 
     private static final ConcurrentHashMap<Integer, ProxyDecision> STATE_DECISIONS =
             new ConcurrentHashMap<>();
@@ -61,6 +62,7 @@ public final class GrimModdedBlockProxy {
     private static volatile Object airStateType;
 
     private static volatile Field proxyMarkerField;
+    private static volatile Field proxySourceIdField;
 
     public enum DecisionKind {
         VANILLA,
@@ -126,6 +128,7 @@ public final class GrimModdedBlockProxy {
         Object cloned = cloneProxy(prototype);
         if (cloned == null) return mapped;
         if (!setModdedProxyMarker(cloned)) return mapped;
+        setProxySourceGlobalId(cloned, globalId);
         return cloned;
     }
 
@@ -411,6 +414,18 @@ public final class GrimModdedBlockProxy {
         }
     }
 
+    private static boolean setProxySourceGlobalId(Object proxy, int globalId) {
+        if (proxy == null || globalId <= 0) return false;
+        Field field = proxySourceIdField();
+        if (field == null) return false;
+        try {
+            field.setInt(proxy, globalId);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static Field proxyMarkerField() {
         Field local = proxyMarkerField;
         if (local != null) return local;
@@ -437,6 +452,34 @@ public final class GrimModdedBlockProxy {
             }
         }
         return proxyMarkerField;
+    }
+
+    private static Field proxySourceIdField() {
+        Field local = proxySourceIdField;
+        if (local != null) return local;
+        synchronized (GrimModdedBlockProxy.class) {
+            if (proxySourceIdField != null) return proxySourceIdField;
+            try {
+                Class<?> wrappedState = Class.forName(
+                        "com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState");
+                Field found = null;
+                for (Field candidate : wrappedState.getDeclaredFields()) {
+                    if (candidate.getType() == int.class
+                            && (candidate.getName().equals(PROXY_SOURCE_ID_FIELD)
+                            || candidate.getName().contains("sourceGlobalId"))) {
+                        found = candidate;
+                        break;
+                    }
+                }
+                if (found != null) {
+                    found.setAccessible(true);
+                    proxySourceIdField = found;
+                }
+            } catch (Throwable ignored) {
+                // Leave unresolved so a later call after PacketEvents loads can retry.
+            }
+        }
+        return proxySourceIdField;
     }
 
     private static Object cloneProxy(Object proxy) {

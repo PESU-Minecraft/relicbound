@@ -87,6 +87,20 @@ class ModdedBlockShapeCatalogTest {
     }
 
     @Test
+    void pathShapeMatchesDirtPathAndLanternUsesChorusPlantProxy() {
+        ModdedBlockShapeCatalog.Match path =
+                ModdedBlockShapeCatalog.find(Shapes.box(0, 0, 0, 1, 0.9375, 1));
+        assertEquals(ModdedBlockShapeCatalog.MatchKind.EXACT, path.kind());
+        assertEquals("DIRT_PATH", path.spec().stateTypeField());
+
+        ModdedBlockShapeCatalog.Match lantern =
+                ModdedBlockShapeCatalog.find(Shapes.box(0.1875, 0, 0.1875, 0.8125, 0.9375, 0.8125));
+        assertEquals(ModdedBlockShapeCatalog.MatchKind.NEAREST, lantern.kind());
+        assertEquals("CHORUS_PLANT", lantern.spec().stateTypeField());
+        assertTrue(lantern.mismatch() <= 0.07, () -> "unexpected lantern match " + lantern);
+    }
+
+    @Test
     void elevatedFullFootprintShapePrefersCloserTopSlabOverFullCube() {
         // Occupies y in [0.5,1.5]: IoU with the y in [0,1] full cube is 1/3,
         // while a top slab has IoU 1/2. The old 24-cell denominator wrongly
