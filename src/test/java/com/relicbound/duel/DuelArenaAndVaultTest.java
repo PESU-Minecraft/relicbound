@@ -3,10 +3,15 @@ package com.relicbound.duel;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -229,6 +234,26 @@ class DuelArenaAndVaultTest {
         assertNotNull(pending);
         assertEquals(List.of("a1", "b1"), pending.get(b));
         assertEquals(List.of("a1", "b1"), DuelVault.pendingPayoutsFor(back, b));
+    }
+
+    @Test
+    void bundledStructureArenasNeverContainPowderSnowTraps() throws Exception {
+        for (DuelArenaSpec spec : DuelArenaSpec.builtInList()) {
+            if (spec.isProcedural()) continue;
+            String resource = "/data/relicbound/structure/" + spec.structure + ".nbt";
+            try (InputStream in = DuelArenaAndVaultTest.class.getResourceAsStream(resource)) {
+                assertNotNull(in, "missing bundled arena " + resource);
+                CompoundTag root = NbtIo.readCompressed(in, NbtAccounter.unlimitedHeap());
+                assertNotNull(root, "unreadable bundled arena " + resource);
+                ListTag palette = root.getListOrEmpty("palette");
+                assertFalse(palette.isEmpty(), spec.id + " has an empty palette");
+                for (int i = 0; i < palette.size(); i++) {
+                    String name = palette.getCompoundOrEmpty(i).getStringOr("Name", "");
+                    assertFalse("minecraft:powder_snow".equals(name),
+                            spec.id + " must not contain powder snow: it traps fighters in pits");
+                }
+            }
+        }
     }
 
     @Test
