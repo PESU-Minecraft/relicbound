@@ -67,9 +67,20 @@ public final class GrimModdedBlockProxy {
     /** Modded states whose block.entityInside applies a custom velocity effect. */
     private static final ConcurrentHashMap<Integer, InsideEffect> MODDED_INSIDE_EFFECTS =
             new ConcurrentHashMap<>();
+    /** Modded states whose Block.stepOn multiplies horizontal delta each tick. */
+    private static final ConcurrentHashMap<Integer, double[]> MODDED_STEP_ON_EFFECTS =
+            new ConcurrentHashMap<>();
     private static volatile Field grimStuckSpeedField;
     private static volatile Constructor<?> indexedVectorCtor;
     private static volatile boolean stuckSpeedBridgeResolved;
+    private static volatile boolean stepOnBridgeResolved;
+    private static volatile Field grimOnGroundField;
+    private static volatile Field grimXField;
+    private static volatile Field grimYField;
+    private static volatile Field grimZField;
+    private static volatile Field grimCompensatedWorldField;
+    private static volatile Field grimClientVelocityField;
+    private static volatile Method grimWorldGetBlock;
     private static volatile Method vectorGetX;
     private static volatile Method vectorGetY;
     private static volatile Method vectorGetZ;
@@ -150,6 +161,19 @@ public final class GrimModdedBlockProxy {
             "biomesoplenty:webbing", new InsideEffect(new double[]{0.625, 0.75, 0.625}, false),
             "biomesoplenty:hanging_cobweb", new InsideEffect(new double[]{0.75, 0.5, 0.75}, true),
             "biomesoplenty:hanging_cobweb_strand", new InsideEffect(new double[]{0.75, 0.5, 0.75}, true)
+    );
+
+    /**
+     * Modded blocks whose {@code Block.stepOn} dampens horizontal delta
+     * movement each tick while the entity stands on them. Biomes O' Plenty's
+     * {@code FleshBlock} (used for both flesh and porous flesh) applies
+     * {@code delta.multiply(0.95, 1.0, 0.95)}; Grim has no vanilla equivalent
+     * to predict, so its velocity must be damped at the same point as vanilla
+     * {@code Entity.applyEffectsFromBlocks}.
+     */
+    private static final java.util.Map<String, double[]> BLOCK_STEP_ON_EFFECTS = java.util.Map.of(
+            "biomesoplenty:flesh", new double[]{0.95, 1.0, 0.95},
+            "biomesoplenty:porous_flesh", new double[]{0.95, 1.0, 0.95}
     );
 
     /** Modded bubble-column clones (entityInside mirrors vanilla bubble columns). */
@@ -406,6 +430,77 @@ public final class GrimModdedBlockProxy {
         int sourceId = getProxySourceGlobalId(state);
         if (sourceId <= 0) return null;
         return MODDED_INSIDE_EFFECTS.get(sourceId);
+    }
+
+    /** Returns the modded stepOn velocity multiplier for a marked proxy, or null. */
+    public static double[] stepOnEffectForProxy(Object state) {
+        if (state == null || !isModdedProxy(state)) return null;
+        int sourceId = getProxySourceGlobalId(state);
+        if (sourceId <= 0) return null;
+        return MODDED_STEP_ON_EFFECTS.get(sourceId);
+    }
+
+    /**
+     * Applies a modded {@code Block.stepOn} horizontal damping to Grim's
+     * end-of-tick predicted velocity before block effects run, matching
+     * vanilla {@code Entity.applyEffectsFromBlocks}. Runs on the Netty/server
+     * prediction path so it must never throw or log.
+     */
+    public static void applyModdedStepOnEffect(Object grimPlayer) {
+        if (grimPlayer == null || MODDED_STEP_ON_EFFECTS.isEmpty()) return;
+        if (!resolveStepOnBridge(grimPlayer.getClass())) return;
+        try {
+            if (!grimOnGroundField.getBoolean(grimPlayer)) return;
+            double x = grimXField.getDouble(grimPlayer);
+            double y = grimYField.getDouble(grimPlayer);
+            double z = grimZField.getDouble(grimPlayer);
+            if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) return;
+            Object world = grimCompensatedWorldField.get(grimPlayer);
+            Object velocity = grimClientVelocityField.get(grimPlayer);
+            if (world == null || velocity == null) return;
+            int bx = (int) Math.floor(x);
+            int by = (int) Math.floor(y - (double) 0.2f);
+            int bz = (int) Math.floor(z);
+            Object state = grimWorldGetBlock.invoke(world, bx, by, bz);
+            double[] effect = stepOnEffectForProxy(state);
+            if (effect != null) multiplyVelocity(velocity, effect);
+        } catch (Throwable ignored) {
+            // Prediction simply keeps vanilla behavior if Grim shape changes.
+        }
+    }
+
+    private static boolean resolveStepOnBridge(Class<?> playerClass) {
+        if (stepOnBridgeResolved) return true;
+        synchronized (GrimModdedBlockProxy.class) {
+            if (stepOnBridgeResolved) return true;
+            try {
+                Field onGround = playerClass.getField("onGround");
+                Field x = playerClass.getField("x");
+                Field y = playerClass.getField("y");
+                Field z = playerClass.getField("z");
+                Field world = playerClass.getField("compensatedWorld");
+                Field velocity = playerClass.getField("clientVelocity");
+                Method getBlock = world.getType().getMethod(
+                        "getBlock", int.class, int.class, int.class);
+                grimOnGroundField = onGround;
+                grimXField = x;
+                grimYField = y;
+                grimZField = z;
+                grimCompensatedWorldField = world;
+                grimClientVelocityField = velocity;
+                grimWorldGetBlock = getBlock;
+                stepOnBridgeResolved = true;
+            } catch (Throwable ignored) {
+                grimOnGroundField = null;
+                grimXField = null;
+                grimYField = null;
+                grimZField = null;
+                grimCompensatedWorldField = null;
+                grimClientVelocityField = null;
+                grimWorldGetBlock = null;
+            }
+        }
+        return stepOnBridgeResolved;
     }
 
     /** Multiplies a Grim velocity vector in-place for setDeltaMovement-style effects. */
@@ -756,6 +851,10 @@ public final class GrimModdedBlockProxy {
             int globalId = Block.getId(state);
             if (insideEffect != null) {
                 MODDED_INSIDE_EFFECTS.put(globalId, insideEffect);
+            }
+            double[] stepOnEffect = BLOCK_STEP_ON_EFFECTS.get(idString);
+            if (stepOnEffect != null) {
+                MODDED_STEP_ON_EFFECTS.put(globalId, stepOnEffect);
             }
             boolean waterFluid = false;
             boolean lavaFluid = false;

@@ -51,6 +51,7 @@
     "GrimModdedBlockBreakGuardMixin",
     "GrimCollisionDataOverrideMixin",
     "GrimInsideBlockOverrideMixin",
+    "GrimStepOnOverrideMixin",
     "GrimBlockBreakCancelLogMixin",
     "ServerBlockBreakDiagMixin"
   ],

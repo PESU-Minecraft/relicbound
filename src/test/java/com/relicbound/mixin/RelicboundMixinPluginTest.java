@@ -68,6 +68,9 @@ class RelicboundMixinPluginTest {
                 "GrimBlockBreakCancelLogMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
                 "com.relicbound.mixin.GrimBlockBreakCancelLogMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimStepOnOverrideMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "com.relicbound.mixin.GrimStepOnOverrideMixin"));
     }
 
     @Test

@@ -46,6 +46,14 @@ class GrimModdedBlockProxyTest {
     }
 
     @Test
+    void stepOnHelpersFailClosedForUnknownStatesAndPlayers() {
+        assertNull(GrimModdedBlockProxy.stepOnEffectForProxy(null));
+        assertNull(GrimModdedBlockProxy.stepOnEffectForProxy(new Object()));
+        assertDoesNotThrow(() -> GrimModdedBlockProxy.applyModdedStepOnEffect(null));
+        assertDoesNotThrow(() -> GrimModdedBlockProxy.applyModdedStepOnEffect(new Object()));
+    }
+
+    @Test
     void moddedBreakMarkerIsKeyedByIdentityAndConsumedOnce() {
         Object first = new Object();
         Object second = new Object();
