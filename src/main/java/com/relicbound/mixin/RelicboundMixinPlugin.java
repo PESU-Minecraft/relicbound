@@ -30,6 +30,7 @@ import java.util.Set;
  */
 public class RelicboundMixinPlugin implements IMixinConfigPlugin {
     private static final String WAYSTONES_MOD_ID = "waystones";
+    private static final String BETTERCOMBAT_MOD_ID = "bettercombat";
     private static final String GRIMAC_MOD_ID = "grimac";
     private static final String PACKETEVENTS_MOD_ID = "packetevents";
     private static final String INVENTORYSORTER_MOD_ID = "inventorysorter";
@@ -55,6 +56,9 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         }
         if (isWaystonesMixin(mixinClassName)) {
             return FabricLoader.getInstance().isModLoaded(WAYSTONES_MOD_ID);
+        }
+        if (isBetterCombatMixin(mixinClassName)) {
+            return FabricLoader.getInstance().isModLoaded(BETTERCOMBAT_MOD_ID);
         }
         if (isGrimPacketEventsMixin(mixinClassName)) {
             FabricLoader loader = FabricLoader.getInstance();
@@ -86,6 +90,14 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
         return simpleName.equals("WaystonesWarpPlateMixin")
                 || simpleName.equals("WaystonesWarpPortalMixin")
                 || mixinClassName.contains("Waystones");
+    }
+
+    /** True for the optional Better Combat relic-weapon-only whitelist. */
+    static boolean isBetterCombatMixin(String mixinClassName) {
+        if (mixinClassName == null) return false;
+        String simpleName = mixinClassName.substring(mixinClassName.lastIndexOf('.') + 1);
+        return simpleName.equals("BetterCombatWeaponWhitelistMixin")
+                || mixinClassName.contains("BetterCombatWeaponWhitelist");
     }
 
     /** True for the optional Inventory Sorter server-side sort guard. */

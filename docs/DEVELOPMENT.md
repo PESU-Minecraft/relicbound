@@ -282,6 +282,14 @@ These files are inert without Better Combat, so the mod has no hard dependency.
 The item attack-speed modifiers themselves stay in `RelicboundItems` (the parent
 file only controls reach, hitbox shape, and swing animation).
 
+`betterCombatOnlyRelicWeapons=true` (the default in `config/relicbound.json`)
+whitelists Better Combat weapon attributes to `relicbound:*` items only. Vanilla
+swords/axes/tridents/bows/maces and other modded weapons resolve `null` weapon
+attributes and fall through to vanilla animations, reach, cooldowns and hitboxes.
+Set it to `false` on both sides to restore the old all-weapon Better Combat
+behavior. The filter is applied in `BetterCombatWeaponWhitelistMixin` and skips
+non-Relicbound registration/sync as well as item lookup.
+
 ### Weapon models and combat implementation
 
 All relic weapons use 3D Blockbench item models (not flat sprites), including

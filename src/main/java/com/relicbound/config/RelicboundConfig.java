@@ -32,6 +32,13 @@ public class RelicboundConfig {
     public double highStakesRelicDropChance = 0.15;
     /** Bonus multiplier applied to Zephyr Boots mace damage (0.1..1.0). */
     public double zephyrMaceBonusMultiplier = 0.75;
+    /**
+     * When true, Better Combat animations/hitboxes only drive Relicbound
+     * ({@code relicbound:*}) weapons; vanilla and other modded weapons fall
+     * through to normal vanilla attacks. Set false to restore the old
+     * Better Combat behavior for every weapon.
+     */
+    public boolean betterCombatOnlyRelicWeapons = true;
 
     // Boss Summon Totem (Relic Shard sink)
     public int bossTotemShardCost = 8;

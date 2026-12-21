@@ -171,6 +171,16 @@ class ServerConfigSanityTest {
     }
 
     @Test
+    void relicboundConfigEnablesRelicOnlyBetterCombatWhitelistByDefault() throws Exception {
+        JsonObject config = JsonParser.parseString(
+                Files.readString(Path.of("server/config/relicbound.json"))).getAsJsonObject();
+        assertTrue(config.has("betterCombatOnlyRelicWeapons"),
+                "relicbound.json must declare betterCombatOnlyRelicWeapons");
+        assertTrue(config.get("betterCombatOnlyRelicWeapons").getAsBoolean(),
+                "betterCombatOnlyRelicWeapons must default to true so only Relicbound weapons animate");
+    }
+
+    @Test
     void betterCombatServerConfigUsesFullSpeedAttackingForGrimParity() throws Exception {
         Path file = Path.of("server/config/bettercombat/server.json5");
         assertTrue(Files.isRegularFile(file),

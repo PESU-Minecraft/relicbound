@@ -74,6 +74,15 @@ class RelicboundMixinPluginTest {
     }
 
     @Test
+    void betterCombatWhitelistMixinIsDetectedBySimpleAndQualifiedName() {
+        assertTrue(RelicboundMixinPlugin.isBetterCombatMixin("BetterCombatWeaponWhitelistMixin"));
+        assertTrue(RelicboundMixinPlugin.isBetterCombatMixin(
+                "com.relicbound.mixin.BetterCombatWeaponWhitelistMixin"));
+        assertFalse(RelicboundMixinPlugin.isBetterCombatMixin("GrimPacketEventsGuardMixin"));
+        assertFalse(RelicboundMixinPlugin.isBetterCombatMixin("ServerExplosionMixin"));
+    }
+
+    @Test
     void grimPacketEventsDetectionIgnoresUnrelatedMixins() {
         assertFalse(RelicboundMixinPlugin.isGrimPacketEventsMixin("ServerExplosionMixin"));
         assertFalse(RelicboundMixinPlugin.isGrimPacketEventsMixin("WaystonesWarpPlateMixin"));
