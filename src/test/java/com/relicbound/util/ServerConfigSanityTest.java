@@ -181,6 +181,14 @@ class ServerConfigSanityTest {
     }
 
     @Test
+    void relicboundConfigDoesNotAdvertiseHealthTimeoutDuels() throws Exception {
+        JsonObject config = JsonParser.parseString(
+                Files.readString(Path.of("server/config/relicbound.json"))).getAsJsonObject();
+        assertFalse(config.has("duelMaxDurationSeconds"),
+                "duels must not expose a health-winner timeout; finish by elimination/forfeit");
+    }
+
+    @Test
     void betterCombatServerConfigUsesFullSpeedAttackingForGrimParity() throws Exception {
         Path file = Path.of("server/config/bettercombat/server.json5");
         assertTrue(Files.isRegularFile(file),

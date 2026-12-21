@@ -208,7 +208,8 @@ markers still show through OPAC location sharing.
 
 - **Practice duels:** **`/duel`** opens the menu; `/duel <player> [kit]` challenges someone and
   defaults to **1 round** (Bo1). Sumo is always **Best-of-3**, and you can toggle **Bo3** in the
-  `/duel` GUI for other kits. `/duel spectate [player]` or `/spec [player]` watches; `/queue`
+  `/duel` GUI for other kits. Duels end by elimination or forfeit/disconnect — there is no
+  health-percentage timeout winner. `/duel spectate [player]` or `/spec [player]` watches; `/queue`
   joins open queues. Use `/party` or **`Home`** (OPAC party screen) for parties; party AoE is
   ally-safe.
 - **Kit editor:** `/kit list`, `/kit edit <kit>`, `/kit save`, `/kit cancel` (or `/kit reset`),
@@ -222,8 +223,9 @@ markers still show through OPAC location sharing.
   **`/relics leaderboard`**.
 - **Tournaments:** opt in with `/tourney join`, leave with `/tourney leave`, vote in a Build
   Challenge with `/tourney vote <player> <1-5>`. Modes include PvP Arena, PvP Bracket, Parkour
-  Race and Building Challenge. PvP arenas use themed **Fire**, **Ice**, **Plains**, or **Water**
-  maps pasted for the match and cleared afterwards. Build Challenge uses one protected
+  Race and Building Challenge. PvP bracket bouts have no clock and finish by elimination or
+  forfeit (never a higher-health timeout winner). PvP arenas use themed **Fire**, **Ice**,
+  **Plains**, or **Water** maps pasted for the match and cleared afterwards. Build Challenge uses one protected
   26×27×26 plot per player; explosions are suppressed and you cannot edit another player's plot.
   Inventories, XP, effects, and position are snapshotted to disk before each match (surviving a
   server crash) and restored after the match.

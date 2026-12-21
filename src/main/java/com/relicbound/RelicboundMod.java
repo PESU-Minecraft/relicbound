@@ -725,7 +725,6 @@ public class RelicboundMod implements ModInitializer {
             if (entity instanceof ServerPlayer victim && attacker != null
                     && !attacker.getUUID().equals(victim.getUUID())) {
                 DUELS.onAfterDamage(victim.level().getServer(), attacker, victim, damageTaken);
-                TOURNAMENTS.recordBoutDamage(attacker.getUUID(), damageTaken);
             }
             if (blocked) return;
             // Soul Mark is an archer mechanic: only real arrows count. Tridents,

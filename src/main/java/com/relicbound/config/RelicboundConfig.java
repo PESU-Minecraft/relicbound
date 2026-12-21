@@ -200,7 +200,6 @@ public class RelicboundConfig {
     // Duel / 1v1 settings
     public boolean duelsEnabled = true;
     public int duelCountdownSeconds = 5;
-    public int duelMaxDurationSeconds = 300;
     public int duelDefaultRating = 1400;
     public int duelKFactor = 32;
     public int duelMaxEloDifference = 400;
@@ -364,7 +363,6 @@ public class RelicboundConfig {
         buildVotingSeconds = Math.max(10, Math.min(600, buildVotingSeconds));
         parkourDurationMinutes = Math.max(3, Math.min(30, parkourDurationMinutes));
         duelCountdownSeconds = Math.max(1, Math.min(30, duelCountdownSeconds));
-        duelMaxDurationSeconds = Math.max(30, Math.min(3600, duelMaxDurationSeconds));
         duelDefaultRating = Math.max(100, Math.min(4000, duelDefaultRating));
         duelKFactor = Math.max(1, Math.min(200, duelKFactor));
         duelMaxEloDifference = Math.max(0, Math.min(2000, duelMaxEloDifference));

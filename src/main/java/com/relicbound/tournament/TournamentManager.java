@@ -402,20 +402,16 @@ public class TournamentManager {
     // ---- PvP / PvP bracket state (Phase 2D) ----
     /** Countdown before FFA PvP and before every bracket bout. */
     private static final int PVP_FREEZE_TICKS = 5 * 20;
-    /** Hard cap for a single bracket bout. */
-    private static final int BOUT_MAX_TICKS = 3 * 60 * 20;
     /** Short breather between bracket bouts so results can be read. */
     private static final int BOUT_BREATHER_TICKS = 3 * 20;
 
     private String selectedPvpKitId = "iron";
     private long lastKnownTick = 0L;
     private long pvpFreezeEndTick = 0L;
-    private long boutEndTick = 0L;
     private long boutBreatherUntilTick = 0L;
     private int lastFreezeCountdownSecond = -1;
     private boolean pvpFightAnnounced = false;
     private final Map<UUID, Vec3> pvpFreezeAnchors = new HashMap<>();
-    private final Map<UUID, Double> boutDamageDealt = new HashMap<>();
     private final Map<UUID, Long> combatLogForfeits = new HashMap<>();
     private final Set<BlockPos> playerPlacedArenaBlocks = new LinkedHashSet<>();
     private TournamentBracket bracket = null;
@@ -1569,9 +1565,6 @@ public class TournamentManager {
         if (bossBar != null && tick % 20 == 0) {
             for (ServerPlayer p : server.getPlayerList().getPlayers()) bossBar.addPlayer(p);
             long rem = Math.max(0, (phaseEndTick - tick) / 20);
-            if (phase == Phase.RUNNING && mode == Mode.PVP_BRACKET) {
-                rem = boutEndTick > tick ? (boutEndTick - tick) / 20 : 0;
-            }
             String label = (grand ? "GRAND " : "") + mode.label;
             if (phase == Phase.RUNNING && mode == Mode.BUILD && buildTheme != null && !buildTheme.isEmpty()) {
                 label = "BUILD: '" + buildTheme + "'";
@@ -1580,7 +1573,11 @@ public class TournamentManager {
                 label = (grand ? "GRAND " : "") + mode.label + " — "
                         + TournamentBracket.roundLabel(round, bracket.totalRounds());
             }
-            bossBar.setName(Component.literal(label + " [" + phase.name() + "] (" + (rem / 60) + ":" + String.format("%02d", rem % 60) + ")").withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
+            // PvP bracket bouts have no clock: show the round without a
+            // countdown so players cannot mistake it for an HP-winner timer.
+            String clock = (phase == Phase.RUNNING && mode == Mode.PVP_BRACKET)
+                    ? "" : " (" + (rem / 60) + ":" + String.format("%02d", rem % 60) + ")";
+            bossBar.setName(Component.literal(label + " [" + phase.name() + "]" + clock).withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
         }
 
         if (phase == Phase.SIGNUP && tick >= phaseEndTick) {
@@ -2934,10 +2931,6 @@ public class TournamentManager {
             pvpFightAnnounced = true;
             pvpFreezeEndTick = 0;
             pvpFreezeAnchors.clear();
-            if (mode == Mode.PVP_BRACKET) {
-                // The 3-minute clock starts at FIGHT!, not during the countdown.
-                boutEndTick = tick + BOUT_MAX_TICKS;
-            }
             Component fight = Component.literal("FIGHT!")
                     .withStyle(ChatFormatting.RED, ChatFormatting.BOLD);
             for (UUID id : alivePvp) {
@@ -3233,12 +3226,6 @@ public class TournamentManager {
                 || kit.equals(DuelKitRegistry.OWN_INVENTORY_ID);
     }
 
-    /** Wave 2 may report dealt damage for the timeout tiebreak. */
-    public void recordBoutDamage(UUID attacker, double amount) {
-        if (attacker == null || amount <= 0.0 || phase != Phase.RUNNING || !isPvpMode()) return;
-        boutDamageDealt.merge(attacker, amount, Double::sum);
-    }
-
     // ------------------------------------------------------------------
     // PvP bracket lifecycle
     // ------------------------------------------------------------------
@@ -3248,8 +3235,8 @@ public class TournamentManager {
     }
 
     private void beginBracketMatch(MinecraftServer server, ServerLevel level, List<ServerPlayer> active) {
-        // Bracket progression is governed by boutEndTick, never the generic
-        // tournament draw timer.
+        // Bracket progression is governed by elimination/forfeit, never the
+        // generic tournament draw timer.
         phaseEndTick = Long.MAX_VALUE;
         List<UUID> ids = new ArrayList<>(active.size());
         for (ServerPlayer p : active) ids.add(p.getUUID());
@@ -3266,7 +3253,6 @@ public class TournamentManager {
         }
 
         bracket = new TournamentBracket(ids);
-        boutDamageDealt.clear();
         for (ServerPlayer p : active) {
             p.setGameMode(GameType.SPECTATOR);
             p.getInventory().clearContent();
@@ -3313,9 +3299,7 @@ public class TournamentManager {
         prepareBracketFighter(server, level, bout.playerA(), positions.a(), positions.yawA());
         prepareBracketFighter(server, level, bout.playerB(), positions.b(), positions.yawB());
 
-        boutEndTick = server.getTickCount() + BOUT_MAX_TICKS;
         boutBreatherUntilTick = 0L;
-        boutDamageDealt.clear();
         beginPvpFreeze(server, alivePvp);
         broadcast(server, TournamentBracket.roundLabel(bout.roundIndex(), bracket.totalRounds())
                         + ": " + nameOf(server, bout.playerA()) + " vs " + nameOf(server, bout.playerB()),
@@ -3396,10 +3380,6 @@ public class TournamentManager {
                 return;
             }
         }
-        if (active != null && tick >= boutEndTick) {
-            resolveBracketBout(server, chooseTimeoutWinner(server, active), "Bout timed out");
-            return;
-        }
         if (active == null) {
             if (bracket.isComplete()) {
                 finishBracket(server);
@@ -3407,32 +3387,6 @@ public class TournamentManager {
                 startNextBracketBout(server, server.overworld());
             }
         }
-    }
-
-    private UUID chooseTimeoutWinner(MinecraftServer server, TournamentBracket.Bout bout) {
-        UUID a = bout.playerA();
-        UUID b = bout.playerB();
-        double ratioA = healthRatio(server, a);
-        double ratioB = healthRatio(server, b);
-        if (Math.abs(ratioA - ratioB) > 1.0e-6) return ratioA > ratioB ? a : b;
-        double damageA = boutDamageDealt.getOrDefault(a, 0.0);
-        double damageB = boutDamageDealt.getOrDefault(b, 0.0);
-        if (Math.abs(damageA - damageB) > 1.0e-6) return damageA > damageB ? a : b;
-        return (bout.roundIndex() + bout.boutIndex()) % 2 == 0 ? a : b;
-    }
-
-    private double healthRatio(MinecraftServer server, UUID id) {
-        if (id == null) return -1.0;
-        if (id.equals(soloPvpBotUuid)) {
-            var entity = server.overworld().getEntity(id);
-            if (entity instanceof net.minecraft.world.entity.LivingEntity living
-                    && living.getMaxHealth() > 0.0f) {
-                return living.getHealth() / living.getMaxHealth();
-            }
-            return -1.0;
-        }
-        ServerPlayer p = server.getPlayerList().getPlayer(id);
-        return p != null && p.getMaxHealth() > 0.0f ? p.getHealth() / p.getMaxHealth() : -1.0;
     }
 
     private boolean handleBracketDeath(MinecraftServer server, ServerPlayer p,
@@ -3462,7 +3416,6 @@ public class TournamentManager {
                 ChatFormatting.YELLOW);
         bracket.recordBoutResult(winner);
         boutBreatherUntilTick = server.getTickCount() + BOUT_BREATHER_TICKS;
-        boutDamageDealt.clear();
         return true; // cancel real death
     }
 
@@ -3491,7 +3444,6 @@ public class TournamentManager {
                 + nameOf(server, winnerId) + " advances!", ChatFormatting.GOLD);
         bracket.recordBoutResult(winnerId);
         boutBreatherUntilTick = server.getTickCount() + BOUT_BREATHER_TICKS;
-        boutDamageDealt.clear();
     }
 
     private void finishBracket(MinecraftServer server) {
@@ -3627,12 +3579,10 @@ public class TournamentManager {
     private void resetPvpRuntimeState() {
         bracket = null;
         pvpFreezeEndTick = 0L;
-        boutEndTick = 0L;
         boutBreatherUntilTick = 0L;
         lastFreezeCountdownSecond = -1;
         pvpFightAnnounced = false;
         pvpFreezeAnchors.clear();
-        boutDamageDealt.clear();
         playerPlacedArenaBlocks.clear();
         activeArenaOrigin = null;
         activeArenaSize = null;

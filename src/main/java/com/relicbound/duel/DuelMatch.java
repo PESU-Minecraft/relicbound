@@ -63,18 +63,10 @@ public final class DuelMatch {
     private static final int START_COUNTDOWN_TICKS = 5 * 20;
     private static final int ROUND_COUNTDOWN_TICKS = 3 * 20;
     private static final int ENDGAME_TICKS = 5 * 20;
-    /** Safety valve for a stalled match; defaults to the configured 5 minutes. */
-    private static final int MATCH_TIMEOUT_TICKS = 20 * 60 * 20;
 
     private static int startCountdownSeconds() {
         return RelicboundMod.CONFIG == null ? 5
                 : Math.max(1, Math.min(30, RelicboundMod.CONFIG.duelCountdownSeconds));
-    }
-
-    private static int matchTimeoutTicks() {
-        int seconds = RelicboundMod.CONFIG == null ? 300
-                : Math.max(30, Math.min(3600, RelicboundMod.CONFIG.duelMaxDurationSeconds));
-        return seconds * 20;
     }
 
     private final DuelManager manager;
@@ -223,11 +215,9 @@ public final class DuelMatch {
     }
 
     private void tickFighting(long now) {
-        if (now - fightStartTick > matchTimeoutTicks()) {
-            // Timeout: the team with the higher combined health percentage wins.
-            finish(higherHealthTeam(), "time");
-            return;
-        }
+        // Duels end by elimination or forfeit/disconnect only. Deliberately no
+        // health-percentage timeout winner: fights with golden apples, totems
+        // or healing kits should finish by an actual kill, not a clock.
         for (Fighter fighter : fighters) {
             if (fighter.eliminated) continue;
             ServerPlayer p = online(fighter);
@@ -469,19 +459,6 @@ public final class DuelMatch {
         }
         teleportToSpawn(p, fighter.spawn);
         p.setHealth(p.getMaxHealth());
-    }
-
-    private int higherHealthTeam() {
-        double a = 0;
-        double b = 0;
-        for (Fighter fighter : fighters) {
-            if (fighter.eliminated || fighter.left) continue;
-            ServerPlayer p = online(fighter);
-            if (p == null) continue;
-            double pct = p.getMaxHealth() <= 0 ? 0 : p.getHealth() / p.getMaxHealth();
-            if (fighter.team == 0) a += pct; else b += pct;
-        }
-        return a >= b ? 0 : 1;
     }
 
     /** Enter the 5 second winner celebration. */
