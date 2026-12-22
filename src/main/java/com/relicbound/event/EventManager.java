@@ -1065,7 +1065,7 @@ public class EventManager {
             case BLOOD_MOON -> {
                 eventEndTick = tick + 15 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("BLOOD MOON"), BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
-                broadcast(server, "A BLOOD MOON rises! Hostile mobs are enraged (Speed) and drop 2x loot for 15 minutes. Survivors gain Resistance; top slayer wins a Relic Shard!", ChatFormatting.RED);
+                broadcast(server, "A BLOOD MOON rises! Hostile mobs are enraged (Speed I) and drop 2x loot for 15 minutes. Top slayer wins a Relic Shard!", ChatFormatting.RED);
                 DiscordEventWebhook.postBloodMoon(true, false);
             }
             case BLACKOUT -> {
@@ -1126,7 +1126,7 @@ public class EventManager {
             case MYTHIC_BLOOD_MOON -> {
                 eventEndTick = tick + 20 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("MYTHIC BLOOD MOON"), BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS);
-                broadcast(server, "MYTHIC BLOOD MOON! Mobs are enraged (Strength + Speed) for 20 minutes. Survivors gain Resistance; top slayer wins 3 Relic Shards + 12 Diamonds!", ChatFormatting.DARK_PURPLE);
+                broadcast(server, "MYTHIC BLOOD MOON! Mobs are enraged (Strength I + Speed II) for 20 minutes. Top slayer wins 3 Relic Shards + 12 Diamonds!", ChatFormatting.DARK_PURPLE);
                 DiscordEventWebhook.postBloodMoon(true, true);
             }
             case MYTHIC_SUPPLY_DROP -> {
@@ -2993,14 +2993,10 @@ public class EventManager {
     private void buffNearbyMonsters(MinecraftServer server, boolean mythic) {
         RelicboundConfig cfg = RelicboundMod.CONFIG;
         int strengthAmp = mythic ? cfg.mythicBloodMoonMonsterStrengthAmplifier : cfg.bloodMoonMonsterStrengthAmplifier;
-        int speedAmp = cfg.bloodMoonMonsterSpeedAmplifier;
-        int resistanceAmp = cfg.bloodMoonPlayerResistanceAmplifier;
+        int speedAmp = mythic ? cfg.mythicBloodMoonMonsterSpeedAmplifier : cfg.bloodMoonMonsterSpeedAmplifier;
         boolean emitParticles = server.getTickCount() % 40 == 0;
         Set<UUID> buffedThisTick = new HashSet<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            if (isEligible(p) && resistanceAmp >= 0) {
-                p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 60, resistanceAmp, true, false));
-            }
             ServerLevel sl = (ServerLevel) p.level();
             AABB box = p.getBoundingBox().inflate(32);
             for (Monster m : sl.getEntitiesOfClass(Monster.class, box)) {

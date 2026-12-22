@@ -57,13 +57,13 @@ public class RelicboundConfig {
     public int mythicWarningSeconds = 300; // 5 minutes
 
     // Blood Moon tuning: keep the event dangerous through Speed + 2x drops,
-    // without giant flat Strength damage that overwhelms armor. Survival
-    // players receive a small Resistance effect while the event is active.
-    // Amplifier -1 disables that buff.
+    // without giant flat Strength damage that overwhelms armor. Normal mobs
+    // get Speed I; mythic mobs get Strength I + Speed II. Amplifier -1
+    // disables a buff. Players deliberately receive no Resistance buff.
     public int bloodMoonMonsterStrengthAmplifier = -1;
     public int mythicBloodMoonMonsterStrengthAmplifier = 0;
     public int bloodMoonMonsterSpeedAmplifier = 0;
-    public int bloodMoonPlayerResistanceAmplifier = 0;
+    public int mythicBloodMoonMonsterSpeedAmplifier = 1;
     // Modded boss entity IDs (auto-used when the mod is installed).
     // The Lich is the giant 3-phase 3D Corrupted Champion and is reserved for
     // Mythic raids. Mutant Monsters adds four large 3D beasts: the zombie,
@@ -437,7 +437,7 @@ public class RelicboundConfig {
         bloodMoonMonsterStrengthAmplifier = Math.max(-1, Math.min(4, bloodMoonMonsterStrengthAmplifier));
         mythicBloodMoonMonsterStrengthAmplifier = Math.max(-1, Math.min(4, mythicBloodMoonMonsterStrengthAmplifier));
         bloodMoonMonsterSpeedAmplifier = Math.max(-1, Math.min(4, bloodMoonMonsterSpeedAmplifier));
-        bloodMoonPlayerResistanceAmplifier = Math.max(-1, Math.min(4, bloodMoonPlayerResistanceAmplifier));
+        mythicBloodMoonMonsterSpeedAmplifier = Math.max(-1, Math.min(4, mythicBloodMoonMonsterSpeedAmplifier));
         builderMaxBlocks = Math.max(1, Math.min(4096, builderMaxBlocks));
         builderMaxFillBlocks = Math.max(1, Math.min(16384, builderMaxFillBlocks));
         builderReach = Math.max(1.0, Math.min(32.0, builderReach));

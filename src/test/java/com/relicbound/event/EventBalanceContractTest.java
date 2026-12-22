@@ -43,8 +43,10 @@ class EventBalanceContractTest {
                 "normal Blood Moon must not grant flat Strength damage");
         assertTrue(config.get("mythicBloodMoonMonsterStrengthAmplifier").getAsInt() <= 0,
                 "mythic Blood Moon Strength must be capped at level I");
-        assertTrue(config.get("bloodMoonPlayerResistanceAmplifier").getAsInt() >= 0,
-                "Blood Moon must grant survival players damage resistance");
+        assertFalse(config.has("bloodMoonPlayerResistanceAmplifier"),
+                "Blood Moon must not grant players a hidden damage-resistance buff");
+        assertEquals(1, config.get("mythicBloodMoonMonsterSpeedAmplifier").getAsInt(),
+                "Mythic Blood Moon must keep Speed II (amplifier 1)");
     }
 
     @Test
@@ -64,8 +66,12 @@ class EventBalanceContractTest {
                 "blood moon Strength must be config-controlled");
         assertTrue(buff.contains("if (strengthAmp >= 0)"),
                 "blood moon Strength must be optional/absent for normal events");
-        assertTrue(buff.contains("MobEffects.RESISTANCE"),
-                "blood moon must apply Resistance to survival players");
+        assertFalse(buff.contains("MobEffects.RESISTANCE"),
+                "Blood Moon must not give players Resistance");
+        assertTrue(buff.contains("int speedAmp = mythic ? cfg.mythicBloodMoonMonsterSpeedAmplifier : cfg.bloodMoonMonsterSpeedAmplifier;"),
+                "Blood Moon Speed must use separate normal/mythic amplifiers");
+        assertTrue(buff.contains("MobEffects.SPEED, 60, speedAmp"),
+                "Blood Moon must still apply Speed to mobs");
         assertFalse(buff.contains("MobEffects.STRENGTH, 60, amp"),
                 "old always-on Strength amplifier buff must be gone");
 
