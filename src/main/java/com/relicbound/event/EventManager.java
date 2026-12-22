@@ -708,7 +708,7 @@ public class EventManager {
         hazardBlastAtTick = -1L;
         hazardBlastCenter = null;
         nextEnrageBlastTick = tick + ENRAGE_BLAST_INTERVAL_TICKS;
-        boss.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 20 * 600, 2, false, false));
+        boss.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 20 * 600, 1, false, false));
         boss.addEffect(new MobEffectInstance(MobEffects.SPEED, 20 * 600, 1, false, false));
         level.playSound(null, boss.blockPosition(), SoundEvents.WITHER_SPAWN,
                 SoundSource.HOSTILE, 1.4f, 0.85f);
@@ -1300,10 +1300,9 @@ public class EventManager {
             }
         }
         RelicboundConfig cfg = RelicboundMod.CONFIG;
-        int scaledPlayers = Math.min(Math.max(1, nearby), Math.max(1, cfg.bossMaxNearbyScalingPlayers));
         double maxHp = mythic
-                ? cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * scaledPlayers
-                : cfg.bossBaseHp + cfg.bossHpPerNearbyPlayer * scaledPlayers;
+                ? cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * Math.max(1, nearby)
+                : cfg.bossBaseHp + cfg.bossHpPerNearbyPlayer * Math.max(1, nearby);
 
         LivingEntity boss = trySpawnModdedBoss(overworld, mythic);
         boolean moddedBoss = boss != null;
@@ -1364,7 +1363,10 @@ public class EventManager {
         boss.setCustomNameVisible(true);
         boss.addEffect(new MobEffectInstance(MobEffects.GLOWING, 20 * 1800, 0, false, false));
         boss.addEffect(new MobEffectInstance(MobEffects.SPEED, 20 * 1800, 0, false, false));
-        boss.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 20 * 1800, mythic ? 1 : 0, false, false));
+        // Mythic bosses used to spawn with Strength II (amp 1) and reach
+        // Strength III (amp 2) when enraged; one level lower avoids one-shots
+        // without defusing the raid.
+        boss.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 20 * 1800, 0, false, false));
         // Undead Graveyard bosses must NEVER burn in daylight, even when their
         // custom aiStep tries to ignite them. The Lich overrides addEffect as a
         // no-op, so force the resistance when the normal path declines it.

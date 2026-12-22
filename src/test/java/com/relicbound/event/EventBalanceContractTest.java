@@ -12,10 +12,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Balance contract for the post-playtest event fixes: boss HP is capped/lowered,
- * Blood Moon no longer piles huge flat Strength damage onto every mob (players
- * get Resistance instead), and event rewards are logged/paid even when an event
- * ends silently.
+ * Balance contract for the post-playtest event fixes: original boss HP is
+ * restored, Mythic boss Strength is one level lower, Blood Moon no longer
+ * piles flat Strength damage onto every mob (and gives players no Resistance),
+ * and event rewards are logged/paid even when an event ends silently.
  */
 class EventBalanceContractTest {
 
@@ -27,17 +27,16 @@ class EventBalanceContractTest {
     void shippedBossHpAndBloodMoonTuningAreModerate() throws Exception {
         JsonObject config = JsonParser.parseString(
                 read("server/config/relicbound.json")).getAsJsonObject();
-        assertTrue(config.get("bossBaseHp").getAsDouble() <= 200.0,
-                "normal boss base HP must stay moderate");
-        assertTrue(config.get("bossHpPerNearbyPlayer").getAsDouble() <= 60.0,
-                "normal boss per-player HP scaling must stay moderate");
-        assertTrue(config.get("mythicBossBaseHp").getAsDouble() <= 320.0,
-                "mythic boss base HP must stay moderate");
-        assertTrue(config.get("mythicBossHpPerNearbyPlayer").getAsDouble() <= 100.0,
-                "mythic boss per-player HP scaling must stay moderate");
-        int cap = config.get("bossMaxNearbyScalingPlayers").getAsInt();
-        assertTrue(cap >= 1 && cap <= 8,
-                "boss nearby-player scaling must be capped to a small party, got " + cap);
+        assertEquals(250.0, config.get("bossBaseHp").getAsDouble(),
+                "normal boss base HP must be restored to the original value");
+        assertEquals(100.0, config.get("bossHpPerNearbyPlayer").getAsDouble(),
+                "normal boss per-player HP scaling must be restored");
+        assertEquals(450.0, config.get("mythicBossBaseHp").getAsDouble(),
+                "mythic boss base HP must be restored to the original value");
+        assertEquals(150.0, config.get("mythicBossHpPerNearbyPlayer").getAsDouble(),
+                "mythic boss per-player HP scaling must be restored");
+        assertFalse(config.has("bossMaxNearbyScalingPlayers"),
+                "boss HP scaling must be uncapped again");
 
         assertEquals(-1, config.get("bloodMoonMonsterStrengthAmplifier").getAsInt(),
                 "normal Blood Moon must not grant flat Strength damage");
@@ -52,10 +51,14 @@ class EventBalanceContractTest {
     @Test
     void eventManagerUsesConfigCapsResistanceAndSilentRewardSafety() throws Exception {
         String event = read("src/main/java/com/relicbound/event/EventManager.java");
-        assertTrue(event.contains("int scaledPlayers = Math.min(Math.max(1, nearby), Math.max(1, cfg.bossMaxNearbyScalingPlayers));"),
-                "spawnWorldBoss must cap nearby-player HP scaling");
-        assertTrue(event.contains("cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * scaledPlayers"),
-                "mythic boss HP must use the capped player scale");
+        assertFalse(event.contains("bossMaxNearbyScalingPlayers"),
+                "spawnWorldBoss must not cap nearby-player HP scaling anymore");
+        assertTrue(event.contains("cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * Math.max(1, nearby)"),
+                "mythic boss HP must use the original uncapped nearby player count");
+        assertTrue(event.contains("new MobEffectInstance(MobEffects.STRENGTH, 20 * 1800, 0, false, false)"),
+                "mythic boss spawn Strength must be reduced to level I");
+        assertTrue(event.contains("new MobEffectInstance(MobEffects.STRENGTH, 20 * 600, 1, false, false)"),
+                "boss enrage Strength must be reduced to level II");
 
         int buffStart = event.indexOf("private void buffNearbyMonsters(MinecraftServer server, boolean mythic)");
         int buffEnd = event.indexOf("private void applyBlackoutTeam", buffStart);

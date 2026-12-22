@@ -48,12 +48,11 @@ public class RelicboundConfig {
     public double normalBossEyeDropChance = 0.05;
     public double mythicBossEyeDropChance = 0.50;
 
-    // Boss scaling (down-tuned after raids felt too spongy; max nearby scaling is capped)
-    public double bossBaseHp = 160.0;
-    public double bossHpPerNearbyPlayer = 50.0;
-    public double mythicBossBaseHp = 280.0;
-    public double mythicBossHpPerNearbyPlayer = 80.0;
-    public int bossMaxNearbyScalingPlayers = 6;
+    // Boss scaling (original values restored; scaling is uncapped)
+    public double bossBaseHp = 250.0;
+    public double bossHpPerNearbyPlayer = 100.0;
+    public double mythicBossBaseHp = 450.0;
+    public double mythicBossHpPerNearbyPlayer = 150.0;
     public int mythicWarningSeconds = 300; // 5 minutes
 
     // Blood Moon tuning: keep the event dangerous through Speed + 2x drops,
@@ -420,10 +419,10 @@ public class RelicboundConfig {
         zephyrMaceBonusMultiplier = Math.max(0.1, Math.min(1.0, zephyrMaceBonusMultiplier));
         bossTotemShardCost = Math.max(1, bossTotemShardCost);
         bossTotemCooldownMinutes = Math.max(0, bossTotemCooldownMinutes);
-        // Migrate the original overtuned boss HP defaults once so existing
-        // worlds get the rebalanced raid values without hand-editing configs.
-        if (bossBaseHp == 250.0 && bossHpPerNearbyPlayer == 100.0
-                && mythicBossBaseHp == 450.0 && mythicBossHpPerNearbyPlayer == 150.0) {
+        // Restore the original boss HP values for worlds that picked up the
+        // temporary 160/50 and 280/80 rebalance defaults.
+        if (bossBaseHp == 160.0 && bossHpPerNearbyPlayer == 50.0
+                && mythicBossBaseHp == 280.0 && mythicBossHpPerNearbyPlayer == 80.0) {
             bossBaseHp = def.bossBaseHp;
             bossHpPerNearbyPlayer = def.bossHpPerNearbyPlayer;
             mythicBossBaseHp = def.mythicBossBaseHp;
@@ -433,7 +432,6 @@ public class RelicboundConfig {
         bossHpPerNearbyPlayer = Math.max(0.0, bossHpPerNearbyPlayer);
         mythicBossBaseHp = Math.max(1.0, mythicBossBaseHp);
         mythicBossHpPerNearbyPlayer = Math.max(0.0, mythicBossHpPerNearbyPlayer);
-        bossMaxNearbyScalingPlayers = Math.max(1, Math.min(32, bossMaxNearbyScalingPlayers));
         bloodMoonMonsterStrengthAmplifier = Math.max(-1, Math.min(4, bloodMoonMonsterStrengthAmplifier));
         mythicBloodMoonMonsterStrengthAmplifier = Math.max(-1, Math.min(4, mythicBloodMoonMonsterStrengthAmplifier));
         bloodMoonMonsterSpeedAmplifier = Math.max(-1, Math.min(4, bloodMoonMonsterSpeedAmplifier));

@@ -268,7 +268,7 @@ Normal Boss Raid and **50%** per Mythic Boss Raid. Eye hints are locked by defau
    ground inside the ring, and **3 thematic minions** spawn nearby. Jump over the wave or leave
    the ring.
 2. **Phase 2 — 25% HP (Enrage):** the boss announces *"🔥 Mythic Boss is ENRAGED!"*, gains
-   Strength/Speed and pulses red energy every **8 ticks**. Every **12 seconds (240t)** it marks a
+   Strength II + Speed II and pulses red energy every **8 ticks**. Every **12 seconds (240t)** it marks a
    **4.5-block ground hazard blast** with a **20-tick warning ring** first — step out before it
    detonates.
 
