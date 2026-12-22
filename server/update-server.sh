@@ -198,6 +198,16 @@ if [ -d "$TARGET/mods-disabled" ]; then
 fi
 
 mkdir -p "$TARGET/mods"
+if [ -s "$DISABLED_LIST" ]; then
+    # Seed disabled jars back into mods/ before sync so sync-mods verifies them
+    # locally instead of downloading a copy only to disable it again below.
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if [ ! -f "$TARGET/mods/$name" ] && [ -f "$TARGET/mods-disabled/$name" ]; then
+            cp "$TARGET/mods-disabled/$name" "$TARGET/mods/$name"
+        fi
+    done < "$DISABLED_LIST"
+fi
 cp "$TMP/relicbound.jar" "$TARGET/mods/relicbound-1.0.0.jar"
 cp "$TMP/relicbound.patched.json" "$TARGET/config/relicbound.json"
 cp "$TMP/mods-manifest.tsv" "$TARGET/mods-manifest.tsv"
