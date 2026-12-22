@@ -1065,7 +1065,7 @@ public class EventManager {
             case BLOOD_MOON -> {
                 eventEndTick = tick + 15 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("BLOOD MOON"), BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
-                broadcast(server, "A BLOOD MOON rises! Hostile mobs are enraged and drop 2x loot for 15 minutes. Top slayer wins a Relic Shard!", ChatFormatting.RED);
+                broadcast(server, "A BLOOD MOON rises! Hostile mobs are enraged (Speed) and drop 2x loot for 15 minutes. Survivors gain Resistance; top slayer wins a Relic Shard!", ChatFormatting.RED);
                 DiscordEventWebhook.postBloodMoon(true, false);
             }
             case BLACKOUT -> {
@@ -1126,7 +1126,7 @@ public class EventManager {
             case MYTHIC_BLOOD_MOON -> {
                 eventEndTick = tick + 20 * 60 * 20;
                 bossBar = new ServerBossEvent(UUID.randomUUID(), Component.literal("MYTHIC BLOOD MOON"), BossEvent.BossBarColor.PURPLE, BossEvent.BossBarOverlay.PROGRESS);
-                broadcast(server, "MYTHIC BLOOD MOON! Mobs are hyper-enraged (Strength II + Speed II) for 20 minutes. Top slayer wins 3 Relic Shards + 12 Diamonds!", ChatFormatting.DARK_PURPLE);
+                broadcast(server, "MYTHIC BLOOD MOON! Mobs are enraged (Strength + Speed) for 20 minutes. Survivors gain Resistance; top slayer wins 3 Relic Shards + 12 Diamonds!", ChatFormatting.DARK_PURPLE);
                 DiscordEventWebhook.postBloodMoon(true, true);
             }
             case MYTHIC_SUPPLY_DROP -> {
@@ -1213,6 +1213,10 @@ public class EventManager {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (isEligible(p) && !SessionLock.isProtectedTemporaryInventory(p)) {
                 RelicboundMod.QUESTS.onEventParticipated(p);
+            } else if (p.isCreative() || p.isSpectator()) {
+                p.sendSystemMessage(Component.literal(
+                                "[Relicbound] Event rewards are only paid to Survival players; Creative/Spectator players are ineligible.")
+                        .withStyle(ChatFormatting.GRAY));
             }
         }
     }
@@ -1296,9 +1300,10 @@ public class EventManager {
             }
         }
         RelicboundConfig cfg = RelicboundMod.CONFIG;
+        int scaledPlayers = Math.min(Math.max(1, nearby), Math.max(1, cfg.bossMaxNearbyScalingPlayers));
         double maxHp = mythic
-                ? cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * Math.max(1, nearby)
-                : cfg.bossBaseHp + cfg.bossHpPerNearbyPlayer * Math.max(1, nearby);
+                ? cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * scaledPlayers
+                : cfg.bossBaseHp + cfg.bossHpPerNearbyPlayer * scaledPlayers;
 
         LivingEntity boss = trySpawnModdedBoss(overworld, mythic);
         boolean moddedBoss = boss != null;
@@ -2786,7 +2791,7 @@ public class EventManager {
         boolean wasBloodMoon = endingEvent == EventKind.BLOOD_MOON
                 || endingEvent == EventKind.MYTHIC_BLOOD_MOON;
         boolean wasMythicBloodMoon = endingEvent == EventKind.MYTHIC_BLOOD_MOON;
-        if ((activeEvent == EventKind.BLOOD_MOON || activeEvent == EventKind.MYTHIC_BLOOD_MOON) && !silent && !bloodMoonKills.isEmpty()) {
+        if ((activeEvent == EventKind.BLOOD_MOON || activeEvent == EventKind.MYTHIC_BLOOD_MOON) && !bloodMoonKills.isEmpty()) {
             boolean mythic = (activeEvent == EventKind.MYTHIC_BLOOD_MOON);
             UUID top = bloodMoonKills.entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
             if (top != null) {
@@ -2794,6 +2799,9 @@ public class EventManager {
                 if (isEligible(winner)) {
                     giveOrDrop(winner, RelicboundMod.RELICS.createShardStack(mythic ? 3 : 1));
                     if (mythic) giveOrDrop(winner, new ItemStack(Items.DIAMOND, 12));
+                    RelicboundMod.LOGGER.info("[Relicbound] Blood Moon top slayer reward: {} ({} kills) -> {}",
+                            winner.getName().getString(), bloodMoonKills.get(top),
+                            mythic ? "3 Relic Shards + 12 Diamonds" : "1 Relic Shard");
                     broadcast(server, (mythic ? "Mythic " : "") + "Blood Moon ended! Top slayer: " + winner.getName().getString()
                             + " (" + bloodMoonKills.get(top) + " kills) — awarded " + (mythic ? "3 Relic Shards + 12 Diamonds!" : "1 Relic Shard!"),
                             mythic ? ChatFormatting.DARK_PURPLE : ChatFormatting.RED);
@@ -2802,6 +2810,9 @@ public class EventManager {
         }
         // Participation reward must run while event location/damage maps are intact.
         if (endingEvent != null && endingEvent != EventKind.NONE) {
+            if (wasBloodMoon && bloodMoonKills.isEmpty()) {
+                RelicboundMod.LOGGER.info("[Relicbound] Blood Moon ended with no credited hostile kills; no kill rewards paid.");
+            }
             awardEventParticipation(server, endingEvent);
         }
         if (activeEvent == EventKind.BLACKOUT) {
@@ -2932,9 +2943,17 @@ public class EventManager {
         for (UUID id : attendees) {
             if (id == null || !eventParticipationAwarded.add(id)) continue;
             ServerPlayer p = server.getPlayerList().getPlayer(id);
-            if (!isEligible(p)) continue;
+            if (!isEligible(p)) {
+                if (p != null) {
+                    RelicboundMod.LOGGER.info("[Relicbound] Event participation reward skipped for {} (only Survival players receive event rewards).",
+                            p.getName().getString());
+                }
+                continue;
+            }
             if (SessionLock.isProtectedTemporaryInventory(p) || SessionLock.hasExclusiveSession(p)) continue;
             giveOrDrop(p, RelicboundMod.RELICS.createShardStack(1));
+            RelicboundMod.LOGGER.info("[Relicbound] Event participation reward: {} ({}) -> 1 Relic Shard",
+                    p.getName().getString(), endingEvent);
             p.sendSystemMessage(Component.literal("[Relicbound] Event participation reward: +1 Relic Shard!")
                     .withStyle(ChatFormatting.AQUA));
         }
@@ -2972,16 +2991,26 @@ public class EventManager {
     }
 
     private void buffNearbyMonsters(MinecraftServer server, boolean mythic) {
-        int amp = mythic ? 1 : 0;
+        RelicboundConfig cfg = RelicboundMod.CONFIG;
+        int strengthAmp = mythic ? cfg.mythicBloodMoonMonsterStrengthAmplifier : cfg.bloodMoonMonsterStrengthAmplifier;
+        int speedAmp = cfg.bloodMoonMonsterSpeedAmplifier;
+        int resistanceAmp = cfg.bloodMoonPlayerResistanceAmplifier;
         boolean emitParticles = server.getTickCount() % 40 == 0;
         Set<UUID> buffedThisTick = new HashSet<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (isEligible(p) && resistanceAmp >= 0) {
+                p.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 60, resistanceAmp, true, false));
+            }
             ServerLevel sl = (ServerLevel) p.level();
             AABB box = p.getBoundingBox().inflate(32);
             for (Monster m : sl.getEntitiesOfClass(Monster.class, box)) {
                 if (!buffedThisTick.add(m.getUUID())) continue;
-                m.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 60, amp, true, false));
-                m.addEffect(new MobEffectInstance(MobEffects.SPEED, 60, amp, true, false));
+                if (strengthAmp >= 0) {
+                    m.addEffect(new MobEffectInstance(MobEffects.STRENGTH, 60, strengthAmp, true, false));
+                }
+                if (speedAmp >= 0) {
+                    m.addEffect(new MobEffectInstance(MobEffects.SPEED, 60, speedAmp, true, false));
+                }
                 if (emitParticles) {
                     sl.sendParticles(mythic ? ParticleTypes.WITCH : ParticleTypes.FLAME, m.getX(), m.getY() + 1.0, m.getZ(), 4, 0.35, 0.5, 0.35, 0.02);
                     sl.sendParticles(ParticleTypes.CRIMSON_SPORE, m.getX(), m.getY() + 1.0, m.getZ(), 6, 0.4, 0.6, 0.4, 0.02);

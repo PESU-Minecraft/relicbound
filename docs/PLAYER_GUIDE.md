@@ -239,6 +239,9 @@ markers still show through OPAC location sharing.
 Hourly events include Blood Moon, Blackout, Supply Drop, Scavenger Rush, Structure Hunt, King of
 the Hill, Bounty Hunt, Meteor Shower and **Boss Raids** (Mythic variants included). Events show
 server-wide boss bars, titles, countdowns, and atmospheric Blood Moon / Blackout screen vignettes.
+Event rewards are paid only to **Survival** players (Creative/Spectator are for testing only).
+Blood Moon monsters gain Speed and drop 2x loot; survival players get Resistance during the event,
+and the top slayer earns a Relic Shard. Boss HP scales with nearby players up to a cap.
 Grab a **Boss Summon Totem** from `/relics craft totem` (**8 Shards**) and right-click in the
 Overworld when no event is running to start a raid on demand.
 

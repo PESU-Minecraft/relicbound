@@ -1,23 +1,23 @@
 {
   "pack": "PESU-MC-S4-26.2.mrpack",
   "versionId": "26.2-s4-1.8.0",
-  "generated": "2026-12-20",
+  "generated": "2026-12-22",
   "game": {
     "minecraft": "26.2",
     "fabric-loader": "0.20.1"
   },
   "archive": {
     "pack": "PESU-MC-S4-26.2.mrpack",
-    "sha256": "3bb85de02c207716dc7e5b19b1bbdea12ec892cbd742763747d1587da9a2a24a",
-    "sha512": "cd49a1e7cf74a536ac7b38cfb9dfe152cfb5d487227740a6d21d842755ae8bb1f27cb7d95194b6a3eec3878064e38246388762017dcf668ba94be33ed97c093f",
-    "size": 2190255
+    "sha256": "31fe1cc25de7837ea3efcb64bf3f9fbc4a16938ae227362a50af4e3a7d7c6392",
+    "sha512": "8d3d2e67c229bbaba19c7c3f44ae385fd2d020729cbc1de9f6cb675f22eda042be99d85e17c3af00b95b88bd39cf6eb7b1a7f69c5cb7fe2564673875fdc1e901",
+    "size": 2191460
   },
   "bundledMod": {
     "path": "overrides/mods/relicbound-1.0.0.jar",
-    "sha1": "8d32e34ffb7307ca4ba65436343d0bd682870c9a",
-    "sha256": "78d335d40e5f0fb292afb4b7afc5210999672ab99c09fbd7b82cde967a81e886",
-    "sha512": "27e79d804dad45a4a31ab1c87e3cf07141fc40e3eab843c9b7a4883d7b2dba1b2e49f4ee501558455a297c5fa12fc4e2042c6d3f5e297983271be99a0ba1da50",
-    "size": 2283810
+    "sha1": "b19ea040242f80a3da94991c26082230cb921602",
+    "sha256": "57c4666262da7f81a99db32b6ecd4398efa6fda3adb65ea21175d37e9c6f6dd0",
+    "sha512": "ffac5864b2a7004ad335c8d5b59f3e711d2db6bf865f4ed45afa405e7395ad8eac9980d19ad07a3642134d21a856b041188ed07782fc7550fb37e1f58276be2b",
+    "size": 2284777
   },
   "replaced": [
     {
