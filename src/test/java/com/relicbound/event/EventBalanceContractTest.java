@@ -35,8 +35,10 @@ class EventBalanceContractTest {
                 "mythic boss base HP must be restored to the original value");
         assertEquals(150.0, config.get("mythicBossHpPerNearbyPlayer").getAsDouble(),
                 "mythic boss per-player HP scaling must be restored");
-        assertFalse(config.has("bossMaxNearbyScalingPlayers"),
-                "boss HP scaling must be uncapped again");
+        assertEquals(6, config.get("bossMaxNearbyScalingPlayers").getAsInt(),
+                "boss HP scaling must be capped at 6 nearby players");
+        assertEquals(55.0, config.get("bossMaxHitDamage").getAsDouble(),
+                "active raid boss direct hits must be capped at 55 raw damage");
 
         assertEquals(-1, config.get("bloodMoonMonsterStrengthAmplifier").getAsInt(),
                 "normal Blood Moon must not grant flat Strength damage");
@@ -51,10 +53,21 @@ class EventBalanceContractTest {
     @Test
     void eventManagerUsesConfigCapsResistanceAndSilentRewardSafety() throws Exception {
         String event = read("src/main/java/com/relicbound/event/EventManager.java");
-        assertFalse(event.contains("bossMaxNearbyScalingPlayers"),
-                "spawnWorldBoss must not cap nearby-player HP scaling anymore");
-        assertTrue(event.contains("cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * Math.max(1, nearby)"),
-                "mythic boss HP must use the original uncapped nearby player count");
+        assertTrue(event.contains("int scaledPlayers = scaledBossPlayers(countNearbyEligiblePlayers(server, overworld, eventPos));"),
+                "spawnWorldBoss must count eligible nearby players with the configured cap");
+        assertTrue(event.contains("double maxHp = bossMaxHpFor(mythic, scaledPlayers);"),
+                "spawnWorldBoss must use the shared capped HP helper");
+        assertTrue(event.contains("rescaleBossToNearbyPlayers(server, overworld, boss, mythic, bossPos);"),
+                "boss HP must rescale dynamically while the fight is active");
+        assertTrue(event.contains("activeBossScaledPlayers = scaled;"),
+                "dynamic scaling must remember the applied player count");
+        assertTrue(event.contains("Math.min(Math.max(1, nearby), cap)"),
+                "nearby eligible players must be clamped to the configured cap");
+        assertTrue(event.contains("return capBossHitDamage(amount, cfg.bossMaxHitDamage);"),
+                "active boss direct hits must be clamped to bossMaxHitDamage");
+        String mixin = read("src/main/java/com/relicbound/mixin/LokaDamageMixin.java");
+        assertTrue(mixin.contains("RelicboundMod.EVENTS.modifyBossIncomingDamage(victim, source, out);"),
+                "LokaDamageMixin must route player damage through the active-boss hit cap");
         assertTrue(event.contains("new MobEffectInstance(MobEffects.STRENGTH, 20 * 1800, 0, false, false)"),
                 "mythic boss spawn Strength must be reduced to level I");
         assertTrue(event.contains("new MobEffectInstance(MobEffects.STRENGTH, 20 * 600, 1, false, false)"),
@@ -99,6 +112,18 @@ class EventBalanceContractTest {
                 "participation rewards must be written to the server log");
         assertTrue(award.contains("only Survival players receive event rewards"),
                 "skipped Creative/Spectator rewards must be explained in the log");
+    }
+
+    @Test
+    void bossHitCapClampsHighHitsButLeavesNormalDamageAlone() {
+        assertEquals(55.0f, EventManager.capBossHitDamage(105.0f, 55.0), 0.001f,
+                "Hard-mode Lich hunting hit must be clamped to the raw cap");
+        assertEquals(55.0f, EventManager.capBossHitDamage(70.0f, 55.0), 0.001f,
+                "Normal Lich hunting hit must also be clamped");
+        assertEquals(12.0f, EventManager.capBossHitDamage(12.0f, 55.0), 0.001f,
+                "hits below the cap must be unchanged");
+        assertEquals(105.0f, EventManager.capBossHitDamage(105.0f, 0.0), 0.001f,
+                "a zero cap disables the clamp");
     }
 
     @Test

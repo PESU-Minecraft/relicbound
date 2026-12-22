@@ -53,6 +53,9 @@ public class LokaDamageMixin {
                 out = RelicboundMod.DUELS.modifyLokaDamage(victim, source, out);
             }
             out = RelicboundMod.RELICS.modifyIncomingDamage(victim, level, source, out);
+            if (RelicboundMod.EVENTS != null) {
+                out = RelicboundMod.EVENTS.modifyBossIncomingDamage(victim, source, out);
+            }
         }
 
         // Outgoing single-swing melee scaler for player attackers. Internal

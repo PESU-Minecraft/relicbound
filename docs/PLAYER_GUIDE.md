@@ -242,7 +242,9 @@ server-wide boss bars, titles, countdowns, and atmospheric Blood Moon / Blackout
 Event rewards are paid only to **Survival** players (Creative/Spectator are for testing only).
 Blood Moon monsters gain **Speed I** (mythic: **Strength I + Speed II**) and drop 2x loot; the top
 slayer earns a Relic Shard. Players get no damage-reduction buff during the event. Boss HP scales
-with nearby players up to a cap.
+with the eligible Survival players within 64 blocks, capped at **6** (850 normal / 1,350 mythic max),
+updating while the fight is active. Direct raid-boss hits are capped at 55 raw damage (~6.3 hearts
+through full Prot IV netherite on Hard) so a single hit cannot one-shot a geared player.
 Grab a **Boss Summon Totem** from `/relics craft totem` (**8 Shards**) and right-click in the
 Overworld when no event is running to start a raid on demand.
 

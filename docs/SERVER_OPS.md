@@ -978,6 +978,12 @@ allowlist entries shown shortened here):
   "bossTotemCooldownMinutes": 10,
   "normalBossEyeDropChance": 0.05,
   "mythicBossEyeDropChance": 0.50,
+  "bossBaseHp": 250.0,
+  "bossHpPerNearbyPlayer": 100.0,
+  "mythicBossBaseHp": 450.0,
+  "mythicBossHpPerNearbyPlayer": 150.0,
+  "bossMaxNearbyScalingPlayers": 6,
+  "bossMaxHitDamage": 55.0,
   "bossEntityIds": [
     "graveyard:nightmare",
     "graveyard:corrupted_vindicator",
@@ -1849,10 +1855,16 @@ start/finish. Phase thresholds are pure helpers (`EventManager.bossPhaseForHealt
   pulsing every 4t. On impact it resolves a **jumpable 6.0b shockwave** (±2.0y vertical
   envelope, **5.0 damage** + knockback, line-of-sight checked) and spawns **3 thematic
   minions** nearby (tracked as event guards and cleaned up with the event).
-* **Phase 2 (HP ≤ 25%):** broadcasts `🔥 Mythic Boss is ENRAGED!`, applies Strength/Speed,
+* **Phase 2 (HP ≤ 25%):** broadcasts `🔥 Mythic Boss is ENRAGED!`, applies Strength II/Speed II,
   emits red/glowing dust pulses every **8t**, and every **12s (240t)** starts a **20t
   warning ring** followed by a **4.5b ground hazard blast** (line-of-sight checked). Pending
   telegraphs clear on boss death/event end.
+* **Boss scaling and hit cap:** `bossMaxNearbyScalingPlayers` (default **6**) caps HP scaling
+  to the eligible Survival players within 64 blocks of the boss's current position; health is
+  rescaled once per second while preserving the health fraction. `bossMaxHitDamage` (default
+  **55** raw, after difficulty scaling, before armor; 0 disables) clamps direct hits from the
+  active boss, preventing the Graveyard Lich's 70-damage hunting hit from one-shotting full
+  Prot IV netherite.
 * **Boss death:** `bossDamageByPlayer` (`Map<UUID, Double>`) determines the **MVP** (top
   damage contributor). The kill is recorded with `RelicboundMod.STATE.recordBossKill(uuid,
   name)` and MVP with `recordBossMvp(uuid, name)`, announced in chat, and posted to the

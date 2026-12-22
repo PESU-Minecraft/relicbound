@@ -126,6 +126,8 @@ public class EventManager {
     private long mythicSpawnAtTick = 0;
     private UUID activeBossUuid = null;
     private String activeBossName = "";
+    /** Scaled player count currently reflected in the active boss's max HP. */
+    private int activeBossScaledPlayers = -1;
     private final Map<UUID, Integer> bloodMoonKills = new HashMap<>();
     private final Map<UUID, Double> bossDamageByPlayer = new HashMap<>();
     private final Map<UUID, String> bossDamagerNames = new HashMap<>();
@@ -270,6 +272,32 @@ public class EventManager {
     /** Current phase of the active boss (0 normal, 1 shockwave, 2 enrage). */
     public int getBossPhase() {
         return bossPhase;
+    }
+
+    /**
+     * Caps a single incoming hit from the active raid boss. {@code amount} is
+     * the post-difficulty raw damage received at HurTServer HEAD; armor and
+     * enchantments still reduce it normally afterwards.
+     */
+    public static float capBossHitDamage(float amount, double maxHitDamage) {
+        if (amount <= 0.0f || !(maxHitDamage > 0.0)) return amount;
+        return amount > maxHitDamage ? (float) maxHitDamage : amount;
+    }
+
+    /**
+     * Raw-damage safeguard for one-shots from the active raid boss (notably the
+     * Graveyard Lich's 70-damage hunting phase, which ignores Strength effects).
+     */
+    public float modifyBossIncomingDamage(ServerPlayer victim, DamageSource source, float amount) {
+        if (victim == null || source == null || amount <= 0.0f) return amount;
+        if (activeBossUuid == null || activeEvent == EventKind.NONE) return amount;
+        if (activeEvent != EventKind.BOSS_RAID && activeEvent != EventKind.MYTHIC_BOSS_RAID) return amount;
+        if (!isEligible(victim)) return amount;
+        Entity attacker = source.getEntity();
+        if (attacker == null || !activeBossUuid.equals(attacker.getUUID())) return amount;
+        RelicboundConfig cfg = RelicboundMod.CONFIG;
+        if (cfg == null) return amount;
+        return capBossHitDamage(amount, cfg.bossMaxHitDamage);
     }
 
     /** Read-only snapshot of damage per player for the active boss. */
@@ -618,6 +646,10 @@ public class EventManager {
         lastBossPos = bossPos;
         if (ChunkPos.pack(bossPos) != lastBossMarkerChunk) {
             writeEventMarker(server);
+        }
+        boolean mythic = activeEvent == EventKind.MYTHIC_BOSS_RAID;
+        if (tick % 20L == 0L) {
+            rescaleBossToNearbyPlayers(server, overworld, boss, mythic, bossPos);
         }
 
         float maxHp = Math.max(1.0f, boss.getMaxHealth());
@@ -1290,19 +1322,59 @@ public class EventManager {
         }
     }
 
+    private static final double BOSS_SCALING_RADIUS = 64.0;
+
+    private int countNearbyEligiblePlayers(MinecraftServer server, ServerLevel level, BlockPos center) {
+        if (server == null || level == null || center == null) return 0;
+        double radiusSq = BOSS_SCALING_RADIUS * BOSS_SCALING_RADIUS;
+        int nearby = 0;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.level() != level || !isEligible(p)) continue;
+            if (p.blockPosition().distSqr(center) <= radiusSq) nearby++;
+        }
+        return nearby;
+    }
+
+    private static int scaledBossPlayers(int nearby) {
+        int cap = RelicboundMod.CONFIG != null
+                ? Math.max(1, RelicboundMod.CONFIG.bossMaxNearbyScalingPlayers)
+                : 1;
+        return Math.min(Math.max(1, nearby), cap);
+    }
+
+    private static double bossMaxHpFor(boolean mythic, int scaledPlayers) {
+        RelicboundConfig cfg = RelicboundMod.CONFIG;
+        return mythic
+                ? cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * scaledPlayers
+                : cfg.bossBaseHp + cfg.bossHpPerNearbyPlayer * scaledPlayers;
+    }
+
+    /**
+     * Keeps boss HP scaled to the eligible Survival players currently within
+     * 64 blocks of the boss (capped by bossMaxNearbyScalingPlayers), while
+     * preserving the current health fraction so phase thresholds never jump.
+     */
+    private void rescaleBossToNearbyPlayers(MinecraftServer server, ServerLevel level,
+                                            LivingEntity boss, boolean mythic, BlockPos bossPos) {
+        if (boss == null || !boss.isAlive()) return;
+        int scaled = scaledBossPlayers(countNearbyEligiblePlayers(server, level, bossPos));
+        if (scaled == activeBossScaledPlayers) return;
+        var hpAttr = boss.getAttribute(Attributes.MAX_HEALTH);
+        if (hpAttr == null) return;
+        double targetMax = bossMaxHpFor(mythic, scaled);
+        float oldMax = boss.getMaxHealth();
+        float oldHealth = boss.getHealth();
+        float fraction = oldMax > 0.0f ? Math.max(0.0f, Math.min(1.0f, oldHealth / oldMax)) : 1.0f;
+        hpAttr.setBaseValue(targetMax);
+        boss.setHealth(Math.max(1.0f, Math.min((float) targetMax, (float) targetMax * fraction)));
+        activeBossScaledPlayers = scaled;
+    }
+
     private void spawnWorldBoss(MinecraftServer server, boolean mythic) {
         ServerLevel overworld = server.overworld();
         overworld.getChunk(eventPos.getX() >> 4, eventPos.getZ() >> 4);
-        int nearby = 0;
-        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            if (p.level() == overworld && p.blockPosition().distSqr(eventPos) <= 64 * 64) {
-                nearby++;
-            }
-        }
-        RelicboundConfig cfg = RelicboundMod.CONFIG;
-        double maxHp = mythic
-                ? cfg.mythicBossBaseHp + cfg.mythicBossHpPerNearbyPlayer * Math.max(1, nearby)
-                : cfg.bossBaseHp + cfg.bossHpPerNearbyPlayer * Math.max(1, nearby);
+        int scaledPlayers = scaledBossPlayers(countNearbyEligiblePlayers(server, overworld, eventPos));
+        double maxHp = bossMaxHpFor(mythic, scaledPlayers);
 
         LivingEntity boss = trySpawnModdedBoss(overworld, mythic);
         boolean moddedBoss = boss != null;
@@ -1399,6 +1471,7 @@ public class EventManager {
         suppressInternalBossBar(boss);
         activeBossUuid = boss.getUUID();
         activeBossName = bossName;
+        activeBossScaledPlayers = scaledPlayers;
         lastBossPos = boss.blockPosition().immutable();
         bossPhase = 0;
         bossDamageByPlayer.clear();
@@ -2860,6 +2933,7 @@ public class EventManager {
         activeEvent = EventKind.NONE;
         activeBossUuid = null;
         activeBossName = "";
+        activeBossScaledPlayers = -1;
         bossPhase = 0;
         shockwaveAtTick = -1L;
         shockwaveCenter = null;

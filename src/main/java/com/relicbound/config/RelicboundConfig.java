@@ -48,11 +48,16 @@ public class RelicboundConfig {
     public double normalBossEyeDropChance = 0.05;
     public double mythicBossEyeDropChance = 0.50;
 
-    // Boss scaling (original values restored; scaling is uncapped)
+    // Boss scaling: original HP values, nearby eligible-survivor scaling capped at 6.
     public double bossBaseHp = 250.0;
     public double bossHpPerNearbyPlayer = 100.0;
     public double mythicBossBaseHp = 450.0;
     public double mythicBossHpPerNearbyPlayer = 150.0;
+    public int bossMaxNearbyScalingPlayers = 6;
+    // Per-hit cap for direct hits from the active raid boss, applied after
+    // difficulty scaling and before armor. 0 (or negative) disables the cap.
+    // 55 raw is about 6.3 hearts through full Prot IV netherite on Hard.
+    public double bossMaxHitDamage = 55.0;
     public int mythicWarningSeconds = 300; // 5 minutes
 
     // Blood Moon tuning: keep the event dangerous through Speed + 2x drops,
@@ -432,6 +437,9 @@ public class RelicboundConfig {
         bossHpPerNearbyPlayer = Math.max(0.0, bossHpPerNearbyPlayer);
         mythicBossBaseHp = Math.max(1.0, mythicBossBaseHp);
         mythicBossHpPerNearbyPlayer = Math.max(0.0, mythicBossHpPerNearbyPlayer);
+        bossMaxNearbyScalingPlayers = Math.max(1, Math.min(32, bossMaxNearbyScalingPlayers));
+        if (!Double.isFinite(bossMaxHitDamage)) bossMaxHitDamage = def.bossMaxHitDamage;
+        bossMaxHitDamage = Math.max(0.0, Math.min(10000.0, bossMaxHitDamage));
         bloodMoonMonsterStrengthAmplifier = Math.max(-1, Math.min(4, bloodMoonMonsterStrengthAmplifier));
         mythicBloodMoonMonsterStrengthAmplifier = Math.max(-1, Math.min(4, mythicBloodMoonMonsterStrengthAmplifier));
         bloodMoonMonsterSpeedAmplifier = Math.max(-1, Math.min(4, bloodMoonMonsterSpeedAmplifier));
