@@ -70,6 +70,12 @@ public final class GrimModdedItemProxy {
         if (item instanceof AxeItem) return Items.NETHERITE_AXE;
         if (item instanceof ShovelItem) return Items.NETHERITE_SHOVEL;
         if (item instanceof HoeItem) return Items.NETHERITE_HOE;
+        // Modded gliders (for example Better End's Armored/Crystalite Elytra)
+        // carry the vanilla GLIDER component but are not Items.ELYTRA.
+        // GrimAC's canGlide() accepts any chest-slot item with GLIDER+EQUIPPABLE,
+        // but the proxy must preserve that behavioural class or ElytraD cancels
+        // START_FLYING_WITH_ELYTRA and the client can never begin gliding.
+        if (stack.has(DataComponents.GLIDER)) return Items.ELYTRA;
         if (stack.has(DataComponents.EQUIPPABLE)) {
             Equippable equippable = stack.get(DataComponents.EQUIPPABLE);
             EquipmentSlot slot = equippable == null ? null : equippable.slot();

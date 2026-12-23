@@ -179,6 +179,19 @@ class GrimModdedItemProxyTest {
     }
 
     @Test
+    void moddedGlidersProxyToVanillaElytraForGrimCanGlide() {
+        ItemStack input = new ItemStack(RelicboundItems.ARCHITECTS_SCEPTER, 1);
+        input.set(net.minecraft.core.component.DataComponents.GLIDER,
+                net.minecraft.util.Unit.INSTANCE);
+        Object proxied = GrimModdedItemProxy.proxyForGrim(input);
+        ItemStack proxyStack = assertInstanceOf(ItemStack.class, proxied);
+        assertNotSame(input, proxyStack, "modded glider must be proxied without mutating the stack");
+        assertEquals(Items.ELYTRA, proxyStack.getItem(),
+                "GrimAC's canGlide() must receive a vanilla elytra proxy");
+        assertEquals(input.getCount(), proxyStack.getCount());
+    }
+
+    @Test
     void proxyPreservesStackCountAndNeverMutatesRealInventoryStack() {
         ItemStack real = new ItemStack(RelicboundItems.RELIC_SHARD, 17);
         Item originalItem = real.getItem();

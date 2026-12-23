@@ -105,6 +105,7 @@ More player and staff commands, configuration, and rules live in the docs below.
 | `Home` / `'` | OPAC party screen / OPAC main menu |
 | `C` | Hold to zoom (Zoomify) |
 | `F8` | Tom's Simple Storage terminal |
+| `/relicbound hud <corner>` | Move or hide the relic/event HUD (`bottom_right`, `bottom_left`, `top_right`, `top_left`, `off`) |
 
 ## Documentation
 

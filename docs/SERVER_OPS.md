@@ -128,7 +128,10 @@ server/
 │   ├── vmp.properties             # VMP networking defaults
 │   ├── sparsestructures.json5     # spreadFactor 2
 │   ├── invrestore/config.json     # snapshot retention
-│   └── skinrestorer/config.json   # Mojang auto-fetch, empty Mineskin key
+│   ├── skinrestorer/config.json   # Mojang auto-fetch, empty Mineskin key
+│   └── styledplayerlist/
+│       ├── config.json            # default style selection
+│       └── styles/default.json    # tab-list header/footer (PESU MC S4, not mod name)
 ├── mods/                          # 97 server jars (populated by sync-mods.sh)
 ├── mods/luckperms/                # runtime LuckPerms H2 database (mods/luckperms/luckperms-h2-v2.mv.db)
 ├── EasyAuth/easyauth.db           # runtime EasyAuth SQLite database (server root, not config/)
@@ -262,9 +265,12 @@ Shipped overlays include `config/GrimAC/{config,database,punishments}.yml`,
 `config/ledger.toml`, `config/toms_storage.json`,
 `config/travelersbackpack-server.toml`, `config/entity-view-distance.json`,
 `config/recipecooldown.toml`, `config/neruina.json5`, `config/vmp.properties`,
-`config/sparsestructures.json5`, `config/invrestore/config.json`, and
-`config/skinrestorer/config.json`. Let generated files appear before editing them; do not
-pre-create player databases.
+`config/sparsestructures.json5`, `config/invrestore/config.json`,
+`config/skinrestorer/config.json`, and `config/styledplayerlist/{config.json,styles/default.json}`
+(replacing the mod's generated "Styled Player List" tab header with the server name).
+Let generated files appear before editing them; do not pre-create player databases.
+Existing server folders that already generated the old `styledplayerlist/styles/default.json`
+should update that file from the shipped overlay so the tab list stops advertising the mod name.
 
 The production command and systemd unit use Java 25 Generational ZGC with
 `-XX:+UseTransparentHugePages` (pairs with `-XX:+AlwaysPreTouch` for 2M heap pages on

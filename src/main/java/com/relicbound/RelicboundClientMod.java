@@ -2,6 +2,8 @@ package com.relicbound;
 import com.relicbound.client.ArchitectClientState;
 import com.relicbound.client.ArchitectScreen;
 import com.relicbound.client.RelicGuideScreen;
+import com.relicbound.client.RelicHudLayout;
+import com.relicbound.client.RelicboundClientConfig;
 import com.relicbound.quest.QuestScreen;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicManager;
@@ -19,6 +21,8 @@ import com.relicbound.util.BlightScytheSwingGuard;
 import com.relicbound.util.ModCheckRetryPolicy;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -28,6 +32,8 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
 import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
 import net.fabricmc.loader.api.FabricLoader;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -117,6 +123,11 @@ public class RelicboundClientMod implements ClientModInitializer {
                 new KeyMapping("key.relicbound.relic_action", GLFW.GLFW_KEY_R, KeyMapping.Category.GAMEPLAY));
         openQuestsKey = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.relicbound.open_quests", GLFW.GLFW_KEY_J, KeyMapping.Category.GAMEPLAY));
+
+        // Create/load the client-only HUD preferences up front so players have
+        // a config file at config/relicbound-client.json to inspect or edit.
+        RelicboundClientConfig.get();
+        registerClientCommands();
 
         // 5-Second Rule relic tooltip card: compact by default, exact details
         // while Shift is held (verified MC 26.2 API: Minecraft#hasShiftDown()).
@@ -268,6 +279,56 @@ public class RelicboundClientMod implements ClientModInitializer {
         );
     }
 
+    private static void registerClientCommands() {
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            dispatcher.register(ClientCommands.literal("relicbound")
+                    .then(ClientCommands.literal("hud")
+                            .executes(ctx -> {
+                                RelicboundClientConfig cfg = RelicboundClientConfig.get();
+                                ctx.getSource().sendFeedback(Component.literal(
+                                        "[Relicbound] HUD corner: " + cfg.hudCorner
+                                                + " (offset " + cfg.hudOffsetX + ", "
+                                                + cfg.hudOffsetY + "). Use /relicbound hud "
+                                                + "<bottom_right|bottom_left|top_right|top_left|off>."));
+                                return 1;
+                            })
+                            .then(ClientCommands.literal("offset")
+                                    .then(ClientCommands.argument("x", IntegerArgumentType.integer(-1000, 1000))
+                                            .then(ClientCommands.argument("y", IntegerArgumentType.integer(-1000, 1000))
+                                                    .executes(ctx -> {
+                                                        int x = IntegerArgumentType.getInteger(ctx, "x");
+                                                        int y = IntegerArgumentType.getInteger(ctx, "y");
+                                                        RelicboundClientConfig.setHudOffset(x, y);
+                                                        RelicboundClientConfig cfg = RelicboundClientConfig.get();
+                                                        ctx.getSource().sendFeedback(Component.literal(
+                                                                "[Relicbound] HUD offset set to "
+                                                                        + cfg.hudOffsetX + ", " + cfg.hudOffsetY + "."));
+                                                        return 1;
+                                                    }))))
+                            .then(ClientCommands.argument("corner", StringArgumentType.word())
+                                    .suggests((ctx, builder) -> {
+                                        for (String option : new String[]{
+                                                "bottom_right", "bottom_left", "top_right", "top_left", "off"}) {
+                                            builder.suggest(option);
+                                        }
+                                        return builder.buildFuture();
+                                    })
+                                    .executes(ctx -> {
+                                        String raw = StringArgumentType.getString(ctx, "corner");
+                                        if (!RelicboundClientConfig.setHudCorner(raw)) {
+                                            ctx.getSource().sendError(Component.literal(
+                                                    "[Relicbound] Unknown HUD corner '" + raw
+                                                            + "'. Use bottom_right, bottom_left, top_right, top_left, or off."));
+                                            return 0;
+                                        }
+                                        RelicboundClientConfig cfg = RelicboundClientConfig.get();
+                                        ctx.getSource().sendFeedback(Component.literal(
+                                                "[Relicbound] HUD corner set to " + cfg.hudCorner + "."));
+                                        return 1;
+                                    }))));
+        });
+    }
+
     private static void renderHud(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null) return;
@@ -280,9 +341,12 @@ public class RelicboundClientMod implements ClientModInitializer {
         int screenW = g.guiWidth();
         int screenH = g.guiHeight();
         if (!hasEvent && !hasRelic) return;
+        RelicboundClientConfig clientConfig = RelicboundClientConfig.get();
+        RelicHudLayout.Corner corner = clientConfig.corner();
+        if (corner == null) return;
+        boolean top = RelicHudLayout.isTop(corner);
         int pad = 6;
-        // Anchor HUD cleanly in bottom-right (leaves top-left clear for Minimap & top-right clear!)
-        int bottomY = screenH - 8;
+        int stackY = top ? 8 : screenH - 8;
 
         if (hasRelic) {
             RelicType rt = hudRelicType(hud.relicName());
@@ -336,10 +400,9 @@ public class RelicboundClientMod implements ClientModInitializer {
                     : List.of();
             int h = 18 + abilityCount * 14 + statusLines.size() * 10 + 4;
 
-            int x = screenW - w - 8;
-            if (x + w > screenW - 4) x = screenW - w - 4;
-            if (x < 4) x = 4;
-            int y = Math.max(4, bottomY - h);
+            int baseY = top ? stackY : stackY - h;
+            int x = RelicHudLayout.panelX(corner, screenW, w, 8, clientConfig.hudOffsetX);
+            int y = RelicHudLayout.clampPanelY(baseY, h, screenH, clientConfig.hudOffsetY);
 
             g.fill(x, y, x + w, y + h, 0xAA101018);
             g.fill(x, y, x + 2, y + h, accent);
@@ -355,7 +418,7 @@ public class RelicboundClientMod implements ClientModInitializer {
                 g.text(font, line, x + pad, rowY + 1, 0xFFD8D8E8, true);
                 rowY += 10;
             }
-            bottomY = y - 5;
+            stackY = top ? baseY + h + 5 : baseY - 5;
         }
 
         if (hasEvent) {
@@ -366,11 +429,10 @@ public class RelicboundClientMod implements ClientModInitializer {
             int contentW = Math.max(20, w - pad * 2);
             String title = fitText(font, hud.eventTitle(), contentW);
             String subtitle = fitText(font, hud.eventSubtitle(), contentW);
-            int x = screenW - w - 8;
-            if (x + w > screenW - 4) x = screenW - w - 4;
-            if (x < 4) x = 4;
             int h = subtitle.isEmpty() ? 18 : 29;
-            int y = Math.max(4, bottomY - h);
+            int baseY = top ? stackY : stackY - h;
+            int x = RelicHudLayout.panelX(corner, screenW, w, 8, clientConfig.hudOffsetX);
+            int y = RelicHudLayout.clampPanelY(baseY, h, screenH, clientConfig.hudOffsetY);
             g.fill(x, y, x + w, y + h, 0xAA101018);
             g.fill(x, y, x + 2, y + h, 0xFFFFAA00);
             g.fill(x, y, x + w, y + 1, 0xFFFFAA00);

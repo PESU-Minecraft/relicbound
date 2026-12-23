@@ -52,11 +52,12 @@ optionally `--bind-ip`, `--port`, `--voice-host`, `--voice-port`,
 > libraries, mods, world, auth/account databases, logs, backups) stay local and
 > are gitignored; never commit them.
 
-## Updating an existing server (mods only)
+## Updating an existing server (mods and generated default tab style)
 
-To update only the server mods and ModCheck hash metadata on an existing
-server — without changing settings, configs, world, ops/whitelist, EasyAuth or
-disabled-mod state — from a clone of the repo:
+To update only the server mods, ModCheck hash metadata, and the generated
+default Styled Player List tab style on an existing server — without changing
+settings, configs, world, ops/whitelist, EasyAuth or disabled-mod state — from
+a clone of the repo:
 
 ```bash
 ./server/update-server.sh
@@ -70,9 +71,11 @@ repo clone with `--target /path/to/crafty/server/folder`, then start it in
 Crafty again. The script fetches the latest `origin/main` commit into Git
 objects (without touching your working-tree settings), downloads/verifies the
 new jar and server mods via `sync-mods.sh`, updates
-`config/relicbound.json` **only** for `allowedJarHashes`, and keeps
-`mods-disabled/` jars disabled. `--local`, `--branch`, `--source` and
-`--dry-run` are available; see `--help`.
+`config/relicbound.json` **only** for `allowedJarHashes`, keeps
+`mods-disabled/` jars disabled, and replaces the generated
+`config/styledplayerlist/styles/default.json` only while it still advertises
+the mod name (`Styled Player List`); custom headers are preserved. `--local`,
+`--branch`, `--source` and `--dry-run` are available; see `--help`.
 
 ## Required edits before first launch
 

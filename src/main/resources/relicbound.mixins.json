@@ -52,6 +52,8 @@
     "GrimCollisionDataOverrideMixin",
     "GrimInsideBlockOverrideMixin",
     "GrimStepOnOverrideMixin",
+    "GrimElytraMovementMixin",
+    "GrimHangGliderMovementMixin",
     "BetterCombatWeaponWhitelistMixin",
     "GrimBlockBreakCancelLogMixin",
     "ServerBlockBreakDiagMixin"

@@ -196,6 +196,8 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
                 || simpleName.equals("GrimCollisionDataOverrideMixin")
                 || simpleName.equals("GrimInsideBlockOverrideMixin")
                 || simpleName.equals("GrimStepOnOverrideMixin")
+                || simpleName.equals("GrimElytraMovementMixin")
+                || simpleName.equals("GrimHangGliderMovementMixin")
                 || simpleName.equals("GrimBlockBreakCancelLogMixin")
                 || mixinClassName.contains("GrimPacketEvents")
                 || mixinClassName.contains("PacketEventsEncoderGuard")
@@ -207,6 +209,8 @@ public class RelicboundMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.contains("GrimCollisionDataOverride")
                 || mixinClassName.contains("GrimInsideBlockOverride")
                 || mixinClassName.contains("GrimStepOnOverride")
+                || mixinClassName.contains("GrimElytraMovement")
+                || mixinClassName.contains("GrimHangGliderMovement")
                 || mixinClassName.contains("GrimBlockBreakCancelLog");
     }
 

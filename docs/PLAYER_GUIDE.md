@@ -145,6 +145,11 @@ spam-clicking does not stack them. Press **`R`** for Ability 2.
 | **`F12`** | Reload Iris shaders. |
 | **`[`** | Save toolbar activator (remapped). |
 
+The relic cooldown and active-event HUD panel defaults to the bottom-right corner.
+Move it with `/relicbound hud <bottom_right|bottom_left|top_right|top_left|off>`
+(for example `/relicbound hud top_right`), and fine-tune its position with
+`/relicbound hud offset <x> <y>`. The choice is saved in `config/relicbound-client.json`.
+
 ```text
 /relics guide                Visual Relic Codex
 /relics info <relic_id>      Open the Codex focused on one relic (e.g. phantom_blade)

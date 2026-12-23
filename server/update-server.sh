@@ -1,8 +1,10 @@
 #!/bin/sh
-# Update ONLY the mods and mod-check hash metadata of an existing Relicbound
-# server checkout. Safe to run even when the target working tree has local
-# edits: it fetches the latest repo commit into Git objects and copies only
-# mod-related files into the server folder.
+# Update ONLY the mods, mod-check hash metadata, and the generated default
+# Styled Player List tab style of an existing Relicbound server checkout.
+# Safe to run even when the target working tree has local edits: it fetches the
+# latest repo commit into Git objects and copies only mod-related files (plus a
+# presentation-only styledplayerlist default style when it is still the
+# unmodified "Styled Player List" template) into the server folder.
 #
 # It does NOT touch server.properties, voicechat settings, gameplay configs,
 # relic tuning, ops.json, whitelist.json, eula.txt, world/, EasyAuth/ or logs.
@@ -27,9 +29,10 @@ usage() {
     cat <<'EOF'
 Usage: update-server.sh [options]
 
-Updates mods and ModCheck hash metadata ONLY in an existing Relicbound server
-folder. Leaves all server/gameplay settings, configs, world, ops, whitelist and
-disabled-mod state untouched. Does not restart the server.
+Updates mods, ModCheck hash metadata and the generated default Styled Player
+List tab style ONLY in an existing Relicbound server folder. Leaves all other
+server/gameplay settings, configs, world, ops, whitelist and disabled-mod state
+untouched. Does not restart the server.
 
 Options:
   --target DIR       Server folder to update (default: folder containing this script).
@@ -133,11 +136,23 @@ fetch_file() {
         || die "missing ${PREFIX}${rel} in commit $COMMIT"
 }
 
+fetch_optional_file() {
+    rel=$1
+    out=$2
+    if git -C "$SOURCE_REPO" cat-file -e "${COMMIT}:${PREFIX}${rel}" 2>/dev/null; then
+        git -C "$SOURCE_REPO" show "${COMMIT}:${PREFIX}${rel}" > "$out"
+    else
+        : > "$out"
+    fi
+}
+
 fetch_file "dist/relicbound-1.0.0.jar" "$TMP/relicbound.jar"
 fetch_file "server/mods-manifest.tsv" "$TMP/mods-manifest.tsv"
 fetch_file "server/sync-mods.sh" "$TMP/sync-mods.sh"
 fetch_file "server/config/relicbound.json" "$TMP/relicbound.json"
 fetch_file "server/client-allowlist-sha256.tsv" "$TMP/client-allowlist-sha256.tsv"
+fetch_optional_file "server/config/styledplayerlist/config.json" "$TMP/spl-config.json"
+fetch_optional_file "server/config/styledplayerlist/styles/default.json" "$TMP/spl-default.json"
 
 NEW_JAR_SHA=$(sha256_file "$TMP/relicbound.jar")
 OLD_JAR_SHA=""
@@ -180,8 +195,8 @@ PY
 
 info "Jar:        ${OLD_JAR_SHA:-<none>} -> $NEW_JAR_SHA"
 info "Target:     $TARGET"
-info "Changed:    mods/relicbound-1.0.0.jar, mods-manifest.tsv, client-allowlist-sha256.tsv, sync-mods.sh, config/relicbound.json (allowedJarHashes only)"
-info "Untouched:  server.properties, ops.json, whitelist.json, eula.txt, world/, EasyAuth/, mods-disabled/, all other configs"
+info "Changed:    mods/relicbound-1.0.0.jar, mods-manifest.tsv, client-allowlist-sha256.tsv, sync-mods.sh, config/relicbound.json (allowedJarHashes only), generated styledplayerlist default header (if unmodified)"
+info "Untouched:  server.properties, ops.json, whitelist.json, eula.txt, world/, EasyAuth/, mods-disabled/, other configs"
 
 if [ "$DRY_RUN" = 1 ]; then
     info "Dry run complete; no files were written."
@@ -214,6 +229,26 @@ cp "$TMP/mods-manifest.tsv" "$TARGET/mods-manifest.tsv"
 cp "$TMP/client-allowlist-sha256.tsv" "$TARGET/client-allowlist-sha256.tsv"
 cp "$TMP/sync-mods.sh" "$TARGET/sync-mods.sh"
 chmod +x "$TARGET/sync-mods.sh"
+
+# Presentation-only Styled Player List migration: install the shipped config if
+# absent, and replace the generated style only while it still advertises the
+# mod name. Custom server headers are preserved byte-for-byte.
+if [ -s "$TMP/spl-config.json" ]; then
+    mkdir -p "$TARGET/config/styledplayerlist/styles"
+    if [ ! -f "$TARGET/config/styledplayerlist/config.json" ]; then
+        cp "$TMP/spl-config.json" "$TARGET/config/styledplayerlist/config.json"
+        info "installed styledplayerlist config.json"
+    fi
+    if [ -s "$TMP/spl-default.json" ]; then
+        if [ ! -f "$TARGET/config/styledplayerlist/styles/default.json" ]; then
+            cp "$TMP/spl-default.json" "$TARGET/config/styledplayerlist/styles/default.json"
+            info "installed styledplayerlist default style"
+        elif grep -q 'Styled Player List' "$TARGET/config/styledplayerlist/styles/default.json"; then
+            cp "$TMP/spl-default.json" "$TARGET/config/styledplayerlist/styles/default.json"
+            info "replaced generated styledplayerlist default header"
+        fi
+    fi
+fi
 
 info "Installing/verifying server mods via sync-mods.sh..."
 (cd "$TARGET" && sh ./sync-mods.sh) || die "sync-mods.sh failed; fix the reported error and re-run update-server.sh"

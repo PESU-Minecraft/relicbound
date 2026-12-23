@@ -10,6 +10,7 @@ import com.relicbound.util.RelicLootInjector;
 import com.relicbound.util.RelicTuning;
 import com.relicbound.util.WaystoneGuard;
 import com.relicbound.util.ProgressionGuard;
+import com.relicbound.compat.GrimGliderCompat;
 import com.relicbound.util.GrimExemption;
 import com.relicbound.relic.RelicboundItems;
 import com.relicbound.relic.RelicboundState;
@@ -217,6 +218,7 @@ public class RelicboundMod implements ModInitializer {
             EVENTS.clearCombatTags();
             EVENTS.scheduleNextEvent(server);
             WaystoneGuard.registerHooks();
+            GrimGliderCompat.reset();
             if (FabricLoader.getInstance().isModLoaded("grimac")
                     && FabricLoader.getInstance().isModLoaded("packetevents")) {
                 GrimModdedBlockProxy.warmUp();
@@ -228,6 +230,7 @@ public class RelicboundMod implements ModInitializer {
             TEST_RANGE.onServerStopping(server);
             TOURNAMENTS.cancel(server);
             DUELS.onServerStopping(server);
+            GrimGliderCompat.reset();
             EVENTS.finishCurrentEvent(server, true);
             EVENTS.clearCombatTags();
             ModdedBlockTestCourse.restoreAll(server);
@@ -259,6 +262,7 @@ public class RelicboundMod implements ModInitializer {
 
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             TEST_RANGE.tick(server);
+            GrimGliderCompat.tick(server);
             if (STATE == null) return;
             deliverPendingWelcomes(server);
             EVENTS.tick(server);
@@ -784,6 +788,7 @@ public class RelicboundMod implements ModInitializer {
             pendingWelcomes.removeIf(w -> w.uuid().equals(uuid));
             WaystoneGuard.clearPlayer(uuid);
             GrimExemption.onPlayerDisconnect(server, handler.player);
+            GrimGliderCompat.onPlayerDisconnect(uuid);
             // TournamentManager's constructor registered its preview cleanup
             // before this hook, and SessionLock makes test-range and parkour
             // preview sessions mutually exclusive, so these cleanups cannot

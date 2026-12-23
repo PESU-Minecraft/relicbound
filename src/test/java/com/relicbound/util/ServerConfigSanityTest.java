@@ -105,6 +105,27 @@ class ServerConfigSanityTest {
     }
 
     @Test
+    void styledPlayerListHeaderShowsServerNameNotModName() throws Exception {
+        Path configPath = Path.of("server/config/styledplayerlist/config.json");
+        Path stylePath = Path.of("server/config/styledplayerlist/styles/default.json");
+        assertTrue(Files.isRegularFile(configPath),
+                "server/config/styledplayerlist/config.json must be shipped");
+        assertTrue(Files.isRegularFile(stylePath),
+                "server/config/styledplayerlist/styles/default.json must be shipped");
+        JsonObject config = JsonParser.parseString(Files.readString(configPath)).getAsJsonObject();
+        JsonObject style = JsonParser.parseString(Files.readString(stylePath)).getAsJsonObject();
+        assertEquals("default", config.get("default_style").getAsString(),
+                "styledplayerlist must keep the shipped default style selected");
+        String header = style.getAsJsonArray("list_header").toString();
+        assertFalse(header.contains("Styled Player List"),
+                "tab-list header must not advertise the Styled Player List mod name");
+        assertTrue(header.contains("PESU MC S4"),
+                "tab-list header must show the server name");
+        assertTrue(header.contains("%server:online%") && header.contains("%server:max_players%"),
+                "tab-list header must keep the live player count placeholders");
+    }
+
+    @Test
     void grimPunishmentsNeverKickForSimulationOrReach() throws Exception {
         Map<String, List<String>> commands = parseGrimPunishments(
                 Files.readAllLines(Path.of("server/config/GrimAC/punishments.yml")));

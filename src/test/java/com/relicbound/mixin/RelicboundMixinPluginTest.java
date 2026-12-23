@@ -71,6 +71,12 @@ class RelicboundMixinPluginTest {
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimStepOnOverrideMixin"));
         assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
                 "com.relicbound.mixin.GrimStepOnOverrideMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimElytraMovementMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "com.relicbound.mixin.GrimElytraMovementMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin("GrimHangGliderMovementMixin"));
+        assertTrue(RelicboundMixinPlugin.isGrimPacketEventsMixin(
+                "com.relicbound.mixin.GrimHangGliderMovementMixin"));
     }
 
     @Test
@@ -264,6 +270,10 @@ class RelicboundMixinPluginTest {
                     "PacketEventsModdedBlockStateMixin",
                     "GrimModdedBlockBreakGuardMixin",
                     "GrimCollisionDataOverrideMixin",
+                    "GrimInsideBlockOverrideMixin",
+                    "GrimStepOnOverrideMixin",
+                    "GrimElytraMovementMixin",
+                    "GrimHangGliderMovementMixin",
                     "GrimBlockBreakCancelLogMixin",
                     "ServerBlockBreakDiagMixin",
                     "ParkourMobBlockMixin",
